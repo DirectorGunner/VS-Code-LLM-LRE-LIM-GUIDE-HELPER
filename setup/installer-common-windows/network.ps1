@@ -1,0 +1,101 @@
+# Shared bounded download implementation.
+
+function Invoke-AkDownload {
+    # Stream through a partial file, validate supplied length/hash and server length, then atomically promote; cached files are reused unless Force.
+    param(
+        [Parameter(Mandatory=$true)][string]$Uri,
+        [Parameter(Mandatory=$true)][string]$OutFile,
+        [string]$ExpectedSha256,
+        [Nullable[Int64]]$ExpectedLength,
+        [switch]$Force
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256) -and $ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+        throw 'ExpectedSha256 must contain exactly 64 hexadecimal characters.'
+    }
+    if ((Test-Path -LiteralPath $OutFile) -and (-not $Force)) {
+        $existing = Get-Item -LiteralPath $OutFile -ErrorAction Stop
+        if ($null -ne $ExpectedLength -and $existing.Length -ne [int64]$ExpectedLength) {
+            throw "Cached download length mismatch for ${OutFile}: expected $ExpectedLength, observed $($existing.Length)."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
+            $existingHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $OutFile -ErrorAction Stop).Hash
+            if ($existingHash -ine $ExpectedSha256) { throw "Cached download SHA-256 mismatch for ${OutFile}." }
+        }
+        Write-Host ("Already downloaded: {0}" -f $OutFile) -ForegroundColor Green
+        return
+    }
+    Assert-AkNetworkAllowed $Uri
+    $parent = Split-Path -Parent $OutFile
+    if (-not [string]::IsNullOrWhiteSpace($parent)) { New-AkDirectory $parent }
+    $partial = "$OutFile.partial"
+    if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue }
+    $log = Get-AkCommandLogPath 'download'
+    Add-Content -LiteralPath $log -Value ("DOWNLOAD: {0}" -f $Uri) -Encoding UTF8
+    Add-Content -LiteralPath $log -Value ("OUTFILE: {0}" -f $OutFile) -Encoding UTF8
+
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+    $request = [System.Net.HttpWebRequest]::Create($Uri)
+    $request.UserAgent = 'Agent-Kaizen-Installer'
+    $request.Timeout = 120000
+    $request.ReadWriteTimeout = 120000
+    $response = $null
+    $inStream = $null
+    $outStream = $null
+    $downloadComplete = $false
+    try {
+        $response = $request.GetResponse()
+        $total = [int64]$response.ContentLength
+        if ($total -lt 0) { $total = 0 }
+        $inStream = $response.GetResponseStream()
+        $outStream = [System.IO.File]::Open($partial, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $buffer = New-Object byte[] 1048576
+        [int64]$readTotal = 0
+        $start = Get-Date
+        $lastPaint = Get-Date
+        while (($n = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $outStream.Write($buffer, 0, $n)
+            $readTotal += $n
+            $now = Get-Date
+            if (($now - $lastPaint).TotalMilliseconds -ge 500) {
+                $elapsed = $now - $start
+                $rate = if ($elapsed.TotalSeconds -gt 0) { [int64]($readTotal / $elapsed.TotalSeconds) } else { [int64]0 }
+                if ($total -gt 0) {
+                    $remaining = $total - $readTotal
+                    $pct = [int][Math]::Floor(($readTotal / [double]$total) * 100)
+                    $eta = if ($rate -gt 0) { [TimeSpan]::FromSeconds($remaining / [double]$rate) } else { [TimeSpan]::Zero }
+                    $note = ('Downloaded {0} / {1} ({2}%), {3}/s, ETA {4}' -f (Format-AkBytes $readTotal), (Format-AkBytes $total), $pct, (Format-AkBytes $rate), $eta.ToString('hh\:mm\:ss'))
+                } else {
+                    $note = ('Downloaded {0}, {1}/s, total size unknown' -f (Format-AkBytes $readTotal), (Format-AkBytes $rate))
+                }
+                Add-Content -LiteralPath $log -Value $note -Encoding UTF8
+                Write-AkCommandDashboard -Display ("Download $Uri") -LogPath $log -Elapsed $elapsed -Spinner '>' -Status 'RUNNING' -Note $note
+                $lastPaint = $now
+            }
+        }
+        if ($total -gt 0 -and $readTotal -ne $total) {
+            throw "Download length mismatch for ${Uri}: expected $total bytes, received $readTotal."
+        }
+        $downloadComplete = $true
+    } finally {
+        if ($null -ne $outStream) { $outStream.Dispose() }
+        if ($null -ne $inStream) { $inStream.Dispose() }
+        if ($null -ne $response) { $response.Dispose() }
+        if (-not $downloadComplete) { Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue }
+    }
+    try {
+        $download = Get-Item -LiteralPath $partial -ErrorAction Stop
+        if ($null -ne $ExpectedLength -and $download.Length -ne [int64]$ExpectedLength) {
+            throw "Download length mismatch for ${Uri}: expected $ExpectedLength bytes, received $($download.Length)."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
+            $observedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $partial -ErrorAction Stop).Hash
+            if ($observedHash -ine $ExpectedSha256) { throw "Download SHA-256 mismatch for ${Uri}." }
+        }
+        Move-Item -LiteralPath $partial -Destination $OutFile -Force
+    } catch {
+        Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    Add-Content -LiteralPath $log -Value ("FINISHED: {0}" -f (Get-Date).ToString('s')) -Encoding UTF8
+    Write-AkCommandDashboard -Display ("Download $Uri") -LogPath $log -Elapsed ([TimeSpan]::Zero) -Spinner '*' -Status 'COMPLETE' -Note ('Saved {0}' -f $OutFile)
+}

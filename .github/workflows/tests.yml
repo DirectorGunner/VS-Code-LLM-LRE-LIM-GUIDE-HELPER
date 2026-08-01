@@ -1,0 +1,154 @@
+name: tests
+
+# One authoritative control per present risk. Do NOT add Socket, CodeQL, Bandit, OSV,
+# zizmor, Dependency Review, or a Dependabot bot lane to this workflow: those are deferred
+# controls, each enabled only for a named gap after its own review (see the v5 PR-standards
+# plan). Actions are pinned to full commit SHAs; review each update before replacing a pin.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_slow:
+        description: Run the explicit subprocess/concurrency/timeout/integration lane on both operating systems
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unittest:
+    name: unittest (${{ matrix.lane_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Both lanes run on both operating systems. The core lane was previously treated as portable and run
+          # only on POSIX, but it is not OS-independent in practice: it carries OS-conditional cases (for example
+          # the POSIX/Windows split in tests/claude_sdk/read_card.py), so running it on one platform leaves the
+          # other platform's branch of those cases permanently unexecuted. The defects this repository actually
+          # hits are Windows handle-release and path races, which is the side that was going uncovered.
+          - lane_name: linux-core-platform
+            os: ubuntu-latest
+            lane_args: --lane core --lane platform
+          - lane_name: windows-core-platform
+            os: windows-latest
+            lane_args: --lane core --lane platform
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements-kaizen.txt
+      - name: Run required bounded lanes
+        run: python tests/run_tests.py ${{ matrix.lane_args }}
+
+  slow:
+    name: slow explicit (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' && inputs.run_slow
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements-kaizen.txt
+      - name: Run explicitly requested slow lane
+        run: python tests/run_tests.py --lane slow
+
+  node-extension:
+    # The VS Code extension foundation remains in-tree, and this job compiles and tests it for visibility only.
+    # It is intentionally not a public CI gate and stays off branch protection until the owner declares the
+    # extension release-ready; promotion to a required check is an owner declaration, never a timer.
+    # `npm test` runs tests/extension/run-tests.mjs, which recompiles both TypeScript projects before the Node
+    # tests, so a separate `npm run compile` step would repeat that work rather than add a signal.
+    # setup-python is present because the runner also executes the VSIX packaging tests through a shared interpreter.
+    name: node-extension (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.21.1"
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install locked extension dependencies
+        working-directory: extension
+        run: npm ci
+      - name: Compile and test the extension
+        working-directory: extension
+        run: npm test
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Audit declared dependencies for known advisories
+        run: |
+          python -m pip install pip-audit==2.10.1
+          pip-audit -r requirements-kaizen.txt -r requirements-docs.txt -r requirements-pytorch.txt
+
+  dco:
+    # Developer Certificate of Origin gate: every non-bot PR commit needs a Signed-off-by trailer.
+    # Runs only on pull_request and executes the frozen base branch validator, never PR code.
+    # The bootstrap PR must merge before this job can be calibrated and made required.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .dco-base
+          sparse-checkout: |
+            security/validate_dco.py
+            security/dco_cli.py
+            security/dco_validation.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Validate DCO sign-off
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python .dco-base/security/validate_dco.py --event-file "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" --json

@@ -1,0 +1,339 @@
+"""Bounded top-level function fragments for kaizen_components.comfyui."""
+
+from __future__ import annotations
+
+from ..comfyui_support import (
+    GENERATED_ROOT,
+    KaizenDenied,
+    REPO_ROOT,
+    _PROMPT_TOKEN,
+    fetch_all,
+    fetch_one,
+    file_sha256,
+    get_setting,
+    json,
+    new_id,
+    now,
+    repo_relative,
+    utc_text_hash,
+    validate_record,
+    write_tx,
+)
+from .workflow_run import (
+    _extract_run_meta,
+    _insert_artifact,
+    _load_workflow,
+    _slug,
+    run_workflow,
+)
+def _record_run(*, args: Any, url: str, workflow_hash: str, template: str, status: str,
+                prompt_id: str | None, output_paths: list[Path], latency_ms: int | None,
+                seed: str | None, models: list[str], dest_dir: Path, workflow_path: Path,
+                workflow_artifact_id: str, run_id: str, created: str, summary: str,
+                route: str = "api", runtime_profile: str | None = None,
+                mcp_candidate: str | None = None, mcp_version: str | None = None) -> dict[str, Any]:
+    """Persist a generative run + its route row + artifacts + gateway/trace events.
+
+    Shared by the api route (``run_workflow``) and the mcp route (``comfy_mcp.mcp_generate``)
+    so both lanes produce shape-identical records; only the route row differs."""
+    task_id = getattr(args, "task_id", None)
+    ab_pair_id = getattr(args, "ab_pair_id", None)
+    is_test = 1 if getattr(args, "test", False) else 0
+    output_artifacts = [(new_id("a"), path) for path in output_paths]
+    output_artifact_ids = [aid for aid, _ in output_artifacts]
+
+    payload = {
+        "task_id": task_id,
+        "backend": "comfyui",
+        "template": template,
+        "endpoint": url,
+        "workflow_hash": workflow_hash,
+        "workflow_artifact_id": workflow_artifact_id,
+        "seed": seed,
+        "models": models,
+        "status": status,
+        "prompt_id": prompt_id,
+        "output_artifact_ids": output_artifact_ids,
+        "output_dir": repo_relative(dest_dir),
+        "latency_ms": latency_ms,
+        "summary": summary,
+    }
+    validate_record("generative_run", {k: v for k, v in payload.items() if v is not None})
+
+    route_payload: dict[str, Any] = {"run_id": run_id, "route": route}
+    for key, value in (("runtime_profile", runtime_profile), ("mcp_candidate", mcp_candidate),
+                       ("mcp_version", mcp_version), ("ab_pair_id", ab_pair_id)):
+        if value is not None:
+            route_payload[key] = value
+    validate_record("generative_run_route", route_payload)
+
+    gateway_payload = {
+        "event_type": "comfyui_run",
+        "status": status,
+        "summary": summary,
+        "payload": {"run_id": run_id, "endpoint": url, "workflow_hash": workflow_hash, "prompt_id": prompt_id, "output_count": len(output_paths)},
+    }
+    validate_record("gateway_event", gateway_payload)
+
+    content_hash = utc_text_hash({"id": run_id, "workflow_hash": workflow_hash, "status": status, "outputs": output_artifact_ids})
+    gateway_id = new_id("age")
+    gateway_hash = utc_text_hash({"id": gateway_id, "event_type": "comfyui_run", "run": run_id, "status": status})
+    trace_id = new_id("te")
+    trace_hash = utc_text_hash({"id": trace_id, "run": run_id, "kind": "generative_run"})
+    models_json = json.dumps(models)
+    output_ids_json = json.dumps(output_artifact_ids)
+    rel_dir = repo_relative(dest_dir)
+
+    def op(conn: Any, _attempt: int) -> None:
+        _insert_artifact(conn, artifact_id=workflow_artifact_id, created=created, task_id=task_id, kind="comfyui_workflow", path=workflow_path, summary=f"ComfyUI workflow for run {run_id}.", is_test=is_test)
+        for aid, path in output_artifacts:
+            _insert_artifact(conn, artifact_id=aid, created=created, task_id=task_id, kind="comfyui_output", path=path, summary=f"ComfyUI output {path.name} ({template}).", is_test=is_test)
+        conn.execute(
+            "INSERT INTO generative_runs "
+            "(id, created_at, task_id, backend, template, endpoint, workflow_hash, workflow_artifact_id, seed, "
+            "models_json, status, prompt_id, output_artifact_ids_json, output_dir, latency_ms, summary, content_hash, is_test) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, created, task_id, "comfyui", template, url, workflow_hash, workflow_artifact_id, seed,
+             models_json, status, prompt_id, output_ids_json, rel_dir, latency_ms, summary, content_hash, is_test),
+        )
+        conn.execute(
+            "INSERT INTO generative_run_routes "
+            "(run_id, created_at, route, runtime_profile, mcp_candidate, mcp_version, ab_pair_id, payload_json, is_test) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, created, route, runtime_profile, mcp_candidate, mcp_version, ab_pair_id, None, is_test),
+        )
+        conn.execute(
+            "INSERT INTO agentgateway_events (id, created_at, event_type, status, summary, body, payload_json, content_hash, is_test) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (gateway_id, created, "comfyui_run", status, summary, "", json.dumps(gateway_payload["payload"]), gateway_hash, is_test),
+        )
+        conn.execute(
+            "INSERT INTO trace_events "
+            "(id, created_at, task_id, trace_id, kind, level, status, redaction_status, summary, body, content_hash, is_test) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (trace_id, created, task_id, run_id, "generative_run", "default", status, "scanned_clean", summary, "", trace_hash, is_test),
+        )
+
+    write_tx(op)
+    return {
+        "status": "OK",
+        "id": run_id,
+        "run_status": status,
+        "dry_run": bool(getattr(args, "dry_run", False)),
+        "backend": "comfyui",
+        "endpoint": url,
+        "workflow_hash": workflow_hash,
+        "workflow_artifact_id": workflow_artifact_id,
+        "seed": seed,
+        "models": models,
+        "prompt_id": prompt_id,
+        "outputs": [repo_relative(path) for path in output_paths],
+        "output_artifact_ids": output_artifact_ids,
+        "output_dir": rel_dir,
+        "latency_ms": latency_ms,
+        "route": route,
+        "ab_pair_id": ab_pair_id,
+    }
+def comfy_inspect(args: Any) -> dict[str, Any]:
+    """Y2: full record for one generative run."""
+    run_id = getattr(args, "id", None)
+    if not run_id:
+        raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id (run id)"}, exit_code=2)
+    row = fetch_one("SELECT * FROM generative_runs WHERE id = ?", (run_id,))
+    if row is None:
+        raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": run_id, "table": "generative_runs"}, exit_code=1)
+    columns = [r[1] for r in fetch_all("PRAGMA table_info(generative_runs)")]
+    record = dict(zip(columns, row))
+    route_row = fetch_one(
+        "SELECT route, runtime_profile, mcp_candidate, mcp_version, ab_pair_id FROM generative_run_routes WHERE run_id = ?",
+        (run_id,),
+    )
+    if route_row is not None:
+        record["route_info"] = {
+            "route": route_row[0],
+            "runtime_profile": route_row[1],
+            "mcp_candidate": route_row[2],
+            "mcp_version": route_row[3],
+            "ab_pair_id": route_row[4],
+        }
+    return {"status": "OK", "record": record}
+def comfy_list(args: Any) -> dict[str, Any]:
+    """Y3: recent generative runs (optionally filtered by --task-id)."""
+    limit = int(getattr(args, "limit", None) or 20)
+    task_id = getattr(args, "task_id", None)
+    cols = "id, created_at, template, status, workflow_hash, output_dir, summary"
+    if task_id:
+        rows = fetch_all(
+            f"SELECT {cols} FROM generative_runs WHERE task_id = ? ORDER BY created_at DESC LIMIT ?",
+            (task_id, limit),
+        )
+    else:
+        rows = fetch_all(f"SELECT {cols} FROM generative_runs ORDER BY created_at DESC LIMIT ?", (limit,))
+    return {
+        "status": "OK",
+        "records": [
+            {"id": r[0], "created_at": r[1], "template": r[2], "status": r[3], "workflow_hash": r[4], "output_dir": r[5], "summary": r[6]}
+            for r in rows
+        ],
+    }
+def comfy_replay(args: Any) -> dict[str, Any]:
+    """Y4: re-submit a prior run's stored workflow (reproducible via identical workflow_hash)."""
+    run_id = getattr(args, "id", None)
+    if not run_id:
+        raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id (run to replay)"}, exit_code=2)
+    row = fetch_one("SELECT workflow_artifact_id, template FROM generative_runs WHERE id = ?", (run_id,))
+    if row is None:
+        raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": run_id, "table": "generative_runs"}, exit_code=1)
+    artifact = fetch_one("SELECT path FROM artifacts WHERE id = ?", (row[0],))
+    if artifact is None:
+        raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": row[0], "table": "artifacts", "required_action": "the stored workflow artifact is missing"}, exit_code=1)
+    workflow_path = REPO_ROOT / artifact[0]
+    args.path = str(workflow_path)
+    args.payload_json_file = None
+    if not getattr(args, "template", None):
+        args.template = row[1]
+    result = run_workflow(args)
+    result["replay_of"] = run_id
+    return result
+def _substitute_prompt(workflow: dict[str, Any], prompt: str) -> int:
+    """Replace the placeholder in every string node input; return the replacement count."""
+    count = 0
+    for node in workflow.values():
+        inputs = node.get("inputs") if isinstance(node, dict) else None
+        if not isinstance(inputs, dict):
+            continue
+        for key, value in inputs.items():
+            if isinstance(value, str) and _PROMPT_TOKEN in value:
+                inputs[key] = value.replace(_PROMPT_TOKEN, prompt)
+                count += 1
+    return count
+def _override_seed(workflow: dict[str, Any], seed: int) -> int:
+    count = 0
+    for node in workflow.values():
+        inputs = node.get("inputs") if isinstance(node, dict) else None
+        if not isinstance(inputs, dict):
+            continue
+        for key in ("seed", "noise_seed"):
+            if key in inputs and isinstance(inputs[key], (int, float)) and not isinstance(inputs[key], bool):
+                inputs[key] = seed
+                count += 1
+    return count
+def comfy_generate(args: Any) -> dict[str, Any]:
+    """Y8: generate via the api or mcp route, with optional ``{{PROMPT}}`` + seed override.
+
+    Resolves the workflow (placeholder + seed), stores the RESOLVED graph so replay/hash see it,
+    then dispatches: api -> run_workflow; mcp -> comfy_mcp.mcp_generate (same recording path)."""
+    workflow = _load_workflow(args)
+    prompt = getattr(args, "prompt", None)
+    if prompt:
+        if _substitute_prompt(workflow, prompt) == 0:
+            raise KaizenDenied(
+                "DENIED_PROMPT_PLACEHOLDER_MISSING",
+                {"placeholder": _PROMPT_TOKEN, "required_action": "put {{PROMPT}} in a string input of the workflow, or drop --prompt"},
+                exit_code=2,
+            )
+    seed = getattr(args, "seed", None)
+    if seed is not None:
+        _override_seed(workflow, int(seed))
+
+    template = _slug(getattr(args, "template", None) or "default")
+    dest_dir = GENERATED_ROOT / template
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    resolved_path = dest_dir / f"y8-{new_id('wf')}.json"
+    resolved_path.write_text(json.dumps(workflow, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    args.path = str(resolved_path)
+    args.payload_json_file = None
+
+    route = getattr(args, "route", None) or "api"
+    if route == "api":
+        return run_workflow(args)
+    from ..comfy_mcp import mcp_generate
+
+    return mcp_generate(args, workflow)
+def _parity(api_result: dict[str, Any], mcp_result: dict[str, Any]) -> dict[str, Any]:
+    def hashes(result: dict[str, Any]) -> list[str]:
+        out = []
+        for rel in result.get("outputs", []) or []:
+            path = REPO_ROOT / rel
+            if path.is_file():
+                out.append(file_sha256(path))
+        return sorted(out)
+
+    api_hashes, mcp_hashes = hashes(api_result), hashes(mcp_result)
+    api_latency, mcp_latency = api_result.get("latency_ms"), mcp_result.get("latency_ms")
+    delta = (mcp_latency - api_latency) if (api_latency is not None and mcp_latency is not None) else None
+    return {
+        "both_completed": api_result.get("run_status") == "completed" and mcp_result.get("run_status") == "completed",
+        "output_counts": [len(api_result.get("outputs", []) or []), len(mcp_result.get("outputs", []) or [])],
+        "identical_hashes": bool(api_hashes) and api_hashes == mcp_hashes,
+        "latency_ms": {"api": api_latency, "mcp": mcp_latency, "delta": delta},
+    }
+def _write_parity_report(args: Any, ab_pair_id: str, api_result: dict[str, Any], mcp_result: dict[str, Any], parity: dict[str, Any]) -> Path:
+    report_dir = GENERATED_ROOT / "reports"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    path = report_dir / f"parity-{ab_pair_id}.md"
+    lines = [
+        f"# ComfyUI api-vs-mcp Parity {ab_pair_id}",
+        "",
+        f"- api run: {api_result['id']} status={api_result.get('run_status')} latency_ms={api_result.get('latency_ms')}",
+        f"- mcp run: {mcp_result['id']} status={mcp_result.get('run_status')} latency_ms={mcp_result.get('latency_ms')}",
+        f"- both_completed: {parity['both_completed']}",
+        f"- output_counts (api, mcp): {parity['output_counts']}",
+        f"- identical_hashes: {parity['identical_hashes']}",
+        f"- latency delta (mcp - api) ms: {parity['latency_ms']['delta']}",
+        "",
+        "Identical workflow + seed against the same runtime should yield identical output hashes; a mismatch is a recorded finding, not a failure.",
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    artifact_id = new_id("a")
+    created = now()
+    is_test = 1 if getattr(args, "test", False) else 0
+
+    def op(conn: Any, _attempt: int) -> None:
+        _insert_artifact(conn, artifact_id=artifact_id, created=created, task_id=getattr(args, "task_id", None),
+                         kind="comfy_parity_report", path=path, summary=f"api-vs-mcp parity report {ab_pair_id}.", is_test=is_test)
+
+    write_tx(op)
+    return path
+def comfy_ab_run(args: Any) -> dict[str, Any]:
+    """Y9: identical workflow + seed through the api then mcp route; write an operational parity report."""
+    import copy
+
+    workflow = _load_workflow(args)  # DENIED_PATH_REQUIRED first -> bare Y9 stays structured
+    seed = getattr(args, "seed", None)
+    if seed is None:
+        seed, _models = _extract_run_meta(workflow)
+        if seed is None:
+            raise KaizenDenied(
+                "DENIED_SEED_REQUIRED",
+                {"required_action": "pass --seed or put a fixed seed in the workflow; A/B needs identical seeds"},
+                exit_code=2,
+            )
+    # Pin check BEFORE running the api lane so a missing pin never half-records.
+    if not (getattr(args, "candidate", None) or get_setting("active_comfy_mcp")):
+        raise KaizenDenied(
+            "DENIED_MCP_NOT_PINNED",
+            {"required_action": "run Y7 --action bakeoff first (or pass --candidate to force one)"},
+            exit_code=2,
+        )
+    ab_pair_id = new_id("ab")
+    api_args = copy.copy(args)
+    api_args.route = "api"
+    api_args.ab_pair_id = ab_pair_id
+    api_args.seed = int(seed)
+    mcp_args = copy.copy(args)
+    mcp_args.route = "mcp"
+    mcp_args.ab_pair_id = ab_pair_id
+    mcp_args.seed = int(seed)
+    api_result = comfy_generate(api_args)
+    mcp_result = comfy_generate(mcp_args)
+    parity = _parity(api_result, mcp_result)
+    report_path = _write_parity_report(args, ab_pair_id, api_result, mcp_result, parity)
+    return {
+        "status": "OK",
+        "ab_pair_id": ab_pair_id,
+        "api_run": api_result["id"],
+        "mcp_run": mcp_result["id"],
+        "parity": parity,
+        "report": repo_relative(report_path),
+    }

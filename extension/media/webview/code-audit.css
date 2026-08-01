@@ -1,0 +1,142 @@
+:root {
+  color-scheme: light dark;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  gap: 12px;
+  height: 100vh;
+  margin: 0;
+  padding: 16px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+}
+
+header,
+.actions,
+.filters,
+footer {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+
+header {
+  justify-content: space-between;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+#auditState {
+  margin: 4px 0 0;
+  color: var(--vscode-descriptionForeground);
+}
+
+button,
+select,
+input {
+  min-height: 28px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 2px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+}
+
+button {
+  padding: 4px 10px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+
+button:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground);
+}
+
+button:disabled {
+  opacity: 0.55;
+}
+
+label {
+  display: grid;
+  gap: 4px;
+  min-width: 180px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.search {
+  flex: 1;
+}
+
+main {
+  min-height: 0;
+  overflow: auto;
+}
+
+.findings {
+  display: grid;
+  gap: 8px;
+}
+
+.finding {
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--vscode-panel-border);
+  border-left: 3px solid var(--vscode-charts-yellow);
+  border-radius: 3px;
+  background: var(--vscode-editorWidget-background);
+}
+
+.finding[data-severity="MUST"] {
+  border-left-color: var(--vscode-charts-red);
+}
+
+.finding-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.finding-location {
+  padding: 0;
+  border: 0;
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+  text-align: left;
+}
+
+.finding-meta,
+.empty,
+#pageStatus {
+  color: var(--vscode-descriptionForeground);
+}
+
+.error {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--vscode-inputValidation-errorBorder);
+  color: var(--vscode-inputValidation-errorForeground, var(--vscode-foreground));
+  background: var(--vscode-inputValidation-errorBackground);
+}
+
+footer {
+  justify-content: center;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}

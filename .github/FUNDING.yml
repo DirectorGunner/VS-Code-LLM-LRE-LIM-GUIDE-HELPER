@@ -1,0 +1,4 @@
+# Renders the "Sponsor" button in the repository header.
+# CashApp is not one of GitHub's native providers, so it goes under `custom`,
+# which accepts up to four URLs if more are added later.
+custom: ["https://cash.app/$DataBytes01"]

@@ -1,0 +1,500 @@
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px max(12px, calc((100% - 880px) / 2));
+  border-top: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-editor-background);
+}
+
+.provider-instruction {
+  padding: 7px 9px;
+  color: var(--vscode-descriptionForeground);
+  border: 1px solid var(--vscode-panel-border);
+  border-left: 3px solid var(--vscode-charts-blue);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.provider-instruction[data-partial="true"] {
+  border-left-color: var(--vscode-charts-yellow);
+}
+
+.prompt {
+  width: 100%;
+  min-height: 64px;
+  max-height: 220px;
+  resize: vertical;
+  padding: 9px 10px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: var(--radius);
+}
+
+:is(select, input, textarea):focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.prompt::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+
+.composer-control-row,
+.profile-pills,
+.queue-chips,
+.context-chips,
+.image-chips,
+.context-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.queue-chips,
+.context-chips,
+.image-chips {
+  flex-wrap: wrap;
+}
+
+.composer-control-row,
+.profile-pills,
+.context-actions {
+  flex-wrap: nowrap;
+}
+
+.composer-controls {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.composer-control-row {
+  min-width: 0;
+}
+
+.profile-pills {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.composer-runtime-action {
+  flex: 0 0 28px;
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 1px 4px;
+  border-color: var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 999px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-foreground);
+}
+
+.composer-runtime-action[data-action="stop"]:not(:disabled) {
+  color: var(--vscode-errorForeground);
+}
+
+.composer-runtime-action:disabled {
+  color: var(--vscode-descriptionForeground);
+}
+
+.composer-primary-row {
+  justify-content: flex-start;
+}
+
+.composer-secondary-row {
+  justify-content: space-between;
+}
+
+.composer-selection-summary {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+}
+
+.composer-selection-prefix,
+.composer-selection-separator {
+  flex: 0 0 auto;
+}
+
+.composer-selection-prefix {
+  margin-right: 4px;
+}
+
+.composer-selection-field {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-selection-field:not(.composer-selection-model) {
+  max-width: 16ch;
+}
+
+.composer-selection-model {
+  max-width: 24ch;
+}
+
+.composer-selection-readiness {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  font-size: 0.8em;
+  line-height: 1;
+}
+
+.composer-selection-readiness[data-state="ready"] {
+  color: var(--vscode-testing-iconPassed, var(--vscode-charts-green, #4ec9b0));
+}
+
+.composer-selection-readiness[data-state="not-ready"] {
+  color: var(--vscode-testing-iconFailed, var(--vscode-errorForeground, #f14c4c));
+}
+
+.composer-secondary-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* UIX-010: compact custom menus make closed-label limits and upward opening deterministic. */
+.profile-pills > .pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+}
+
+.composer-picker {
+  position: relative;
+  padding: 0;
+}
+
+.composer-picker > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  min-height: 26px;
+  padding: 1px 2px 1px 3px;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+  list-style: none;
+}
+
+.composer-primary-row .composer-picker > summary {
+  padding-left: 5px;
+}
+
+.composer-picker > summary::-webkit-details-marker {
+  display: none;
+}
+
+.composer-picker > summary:hover,
+.composer-picker > summary:focus-visible,
+.composer-picker[open] > summary {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.composer-picker > summary:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.composer-picker[data-disabled="true"] > summary {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
+
+.composer-picker-active {
+  min-width: 0;
+  max-width: 15ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.permission-picker .composer-picker-active {
+  max-width: 11ch;
+}
+
+.composer-picker-chevron {
+  flex: 0 0 auto;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.8em;
+}
+
+.composer-picker-menu {
+  position: fixed;
+  top: 0;
+  right: auto;
+  bottom: auto;
+  left: 0;
+  width: max-content;
+  min-width: 0;
+  max-width: min(520px, calc(100vw - 16px));
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.composer-picker-menu button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.permission-picker .composer-picker-menu {
+  min-width: 0;
+}
+
+.profile-native-select {
+  display: none;
+}
+
+.context-actions {
+  flex: 0 0 auto;
+}
+
+.composer-image-proxy {
+  display: none !important;
+}
+
+.pill,
+.queue-chip,
+.context-chip,
+.image-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 1px 7px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 999px;
+  color: var(--vscode-descriptionForeground);
+  background: var(--vscode-editorWidget-background);
+}
+
+.image-chip {
+  gap: 6px;
+  max-width: 320px;
+}
+
+.image-preview {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 3px;
+}
+
+.context-chip {
+  gap: 5px;
+  max-width: 300px;
+}
+
+.context-kind {
+  font-size: 0.75em;
+  text-transform: uppercase;
+}
+
+.context-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-remove {
+  padding: 0 2px;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: 0;
+}
+
+/* UIX-010/016: the fixed closed label is Files with its chevron immediately adjacent. */
+.file-selection {
+  flex: 0 0 auto;
+  width: fit-content;
+  min-width: 0;
+}
+
+.file-selection > summary {
+  gap: 0.25em;
+  max-width: 100%;
+  padding-right: 2px;
+  padding-left: 3px;
+}
+
+#fileSelectionActive {
+  white-space: nowrap;
+}
+
+.file-selection[data-disabled="true"] > summary {
+  opacity: 0.55;
+  cursor: default;
+  pointer-events: none;
+}
+
+.file-selection-menu {
+  min-width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+  /* The control sits at the bottom of the panel: open upward so the layout never shifts. */
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.file-selection-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+}
+
+.file-selection-remove {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: 0;
+}
+
+.file-selection-icon {
+  flex: 0 0 auto;
+  min-width: 22px;
+  font-size: 0.7em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+.file-selection-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-selection-tokens {
+  flex: 0 0 auto;
+  color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums;
+}
+
+.file-selection-action {
+  padding: 5px 8px;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+}
+
+.file-selection-action:hover,
+.file-selection-action:focus-visible {
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-toolbar-hoverBackground));
+}
+
+.file-selection-cap {
+  padding: 5px 8px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.mention-results {
+  display: grid;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--radius);
+  background: var(--vscode-editorWidget-background);
+}
+
+.mention-result {
+  padding: 5px 8px;
+  border-width: 0 0 1px;
+  text-align: left;
+}
+
+.pill select,
+.pill input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 0;
+  outline: 0;
+}
+
+.model-pill select {
+  width: 100%;
+}
+
+.provider-pill select {
+  width: 100%;
+}
+
+.max-turns-pill {
+  gap: 5px;
+}
+
+.max-turns-pill input {
+  width: 3.5em;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 0;
+  outline: 0;
+}
+
+.dropdown,
+.menu-field input {
+  min-width: 0;
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border);
+  border-radius: 4px;
+}
+
+.queue-chip {
+  max-width: 260px;
+  font-size: 0.85em;
+}
+
+.queue-chip[data-dispatching="true"] {
+  border-color: var(--vscode-charts-blue);
+}
+
+.queue-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.send {
+  flex: 0 0 auto;
+  min-width: 58px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
