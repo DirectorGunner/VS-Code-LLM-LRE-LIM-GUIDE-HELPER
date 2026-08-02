@@ -14,8 +14,8 @@ http.server here).
 
 The ``mode_profiles`` table (extensible per-engine ``profile_json`` mapping) ships schema-only at M2:
 its shape is the exit criterion (Claude drops in additively at M-CLAUDE with zero migration), it is
-Q8-validatable via the ``mode_profile`` kind, and K7-purgeable; a dedicated CLI op arrives with its
-first live producer (the supervisor adapters, M4+).
+Q8-validatable via the ``mode_profile`` kind, and a dedicated CLI op arrives with its first live
+producer (the supervisor adapters, M4+).
 
 controller/mode are validated through :mod:`kaizen_components.orchestration.modes` (the single parse
 source); ``auth_mode`` is validated here against {none, subscription, api-key} -- 'subscription' and

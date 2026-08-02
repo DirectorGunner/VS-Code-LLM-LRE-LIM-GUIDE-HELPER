@@ -143,7 +143,11 @@ def code_vectors(args: Any) -> dict[str, object]:
             "operation": "Q12",
         }
     if action == "profile-promote":
-        return {**promote_profiles(str(getattr(args, "confirm_promotion", "") or "")), "operation": "Q12"}
+        from .. import vector_store
+
+        with vector_store.funnel_lifecycle("code-vectors") as lifecycle:
+            record = promote_profiles(str(getattr(args, "confirm_promotion", "") or ""))
+        return {**record, "funnel_lifecycle": lifecycle, "operation": "Q12"}
     if action == "maintenance":
         # An ACTION, deliberately not a new operation code: allocating one would need a row in the
         # I.6 Command surface table, which `tests/test_cli_wiring.py` asserts byte-for-byte against
@@ -166,11 +170,12 @@ def code_vectors(args: Any) -> dict[str, object]:
     configuration = load_code_vector_configuration(workspace, devroot)
     if action == "vector-update":
         from .generation import vector_update
+        from .. import vector_store
 
         revision = str(getattr(args, "model_revision", "") or DEFAULT_EMBEDDING_REVISION)
         configured_model = configuration.snapshot_path(devroot, "embedding", revision)
-        return {
-            **vector_update(
+        with vector_store.funnel_lifecycle("code-vectors") as lifecycle:
+            record = vector_update(
                 devroot=devroot,
                 workspace=workspace,
                 revision=revision,
@@ -181,8 +186,11 @@ def code_vectors(args: Any) -> dict[str, object]:
                 batch_size=getattr(args, "batch_size", None) or 16,
                 path_prefix=getattr(args, "path", None),
                 max_files=getattr(args, "max_files", None),
-            ),
+            )
+        return {
+            **record,
             "configuration": configuration.payload(),
+            "funnel_lifecycle": lifecycle,
             "operation": "Q12",
         }
     if action == "reranker-activate":

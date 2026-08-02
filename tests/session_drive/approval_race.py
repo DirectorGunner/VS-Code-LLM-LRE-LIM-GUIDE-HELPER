@@ -209,8 +209,22 @@ class ProfileSwitchContinuationTestPart1:
             "sw=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'second','profile':{'permission_mode':'ask'},'continuation':{'session_id':sid,'agent_run_id':old}}}); new=sw.get('agent_run_id'); wait_idle(sup,new)\n"
             "new_row=db.fetch_one('SELECT session_id,permission_mode,profile_hash,policy_snapshot FROM agent_runs WHERE id=?',(new,)); c1_after=db.fetch_one('SELECT permission_mode,profile_hash,policy_snapshot,state FROM agent_sessions WHERE id=?',(sid,)); listed=sup._handle_control({'op':'session/list','args':{'controller':'driven','limit':1000}})['sessions'][0]; calls=sup._driven[new].adapter.conversation_history\n"
             "sup._handle_control({'op':'session/close','args':{'agent_run_id':new}}); resumed=sup._handle_control({'op':'session/turn','args':{'agent_run_id':new,'prompt':'third'}}); newest=resumed.get('agent_run_id'); wait_idle(sup,newest); newest_row=db.fetch_one('SELECT session_id,permission_mode,profile_hash,policy_snapshot FROM agent_runs WHERE id=?',(newest,))\n"
-            "sup._handle_control({'op':'session/close','args':{'agent_run_id':newest}}); conn=db.connect(); conn.execute('UPDATE agent_runs SET policy_snapshot=? WHERE id=?',('{bad',newest)); conn.commit(); before=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; corrupt=sup._handle_control({'op':'session/turn','args':{'agent_run_id':newest,'prompt':'fourth'}}); conn.execute('UPDATE agent_runs SET policy_snapshot=? WHERE id=?',('',newest)); conn.commit(); empty=sup._handle_control({'op':'session/turn','args':{'agent_run_id':newest,'prompt':'fifth'}}); after=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; sup.shutdown()\n"
-            "core=lambda raw:{k:v for k,v in json.loads(raw).items() if k!='client_features'}; out={'start':start,'switch':sw,'resume':resumed,'old':old,'new':new,'sid':sid,'c1_same':list(c1_before)==list(c1_after[:3]),'c1_state':c1_after[3],'old_same':list(old_before)==list(db.fetch_one('SELECT permission_mode,profile_hash,policy_snapshot FROM agent_runs WHERE id=?',(old,))),'new_row':list(new_row),'newest_row':list(newest_row),'snapshot_core_same':core(new_row[3])==core(newest_row[3]),'latest_engine':listed['engine'],'latest_mode':listed['profile']['permission_mode'],'run_count':len(listed['runs']),'wrapped':'KAIZEN_DURABLE_HISTORY_V1' in calls[0]['content'],'corrupt':corrupt,'empty':empty,'counts':[before,after]}\n"
+            "sup._handle_control({'op':'session/close','args':{'agent_run_id':newest}}); conn=db.connect(); "
+            "conn.execute('UPDATE agent_runs SET policy_snapshot=? WHERE id=?',('{bad',newest)); conn.commit(); "
+            "before=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; "
+            "corrupt=sup._handle_control({'op':'session/turn','args':{'agent_run_id':newest,'prompt':'fourth'}}); "
+            "conn.execute('UPDATE agent_runs SET policy_snapshot=? WHERE id=?',('',newest)); conn.commit(); "
+            "empty=sup._handle_control({'op':'session/turn','args':{'agent_run_id':newest,'prompt':'fifth'}}); "
+            "after=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; sup.shutdown()\n"
+            "core=lambda raw:{k:v for k,v in json.loads(raw).items() if k!='client_features'}; "
+            "out={'start':start,'switch':sw,'resume':resumed,'old':old,'new':new,'sid':sid,"
+            "'c1_same':list(c1_before)==list(c1_after[:3]),'c1_state':c1_after[3],"
+            "'old_same':list(old_before)==list(db.fetch_one('SELECT permission_mode,profile_hash,policy_snapshot FROM agent_runs WHERE id=?',(old,))),"
+            "'new_row':list(new_row),'newest_row':list(newest_row),"
+            "'snapshot_core_same':core(new_row[3])==core(newest_row[3]),'latest_engine':listed['engine'],"
+            "'latest_mode':listed['profile']['permission_mode'],'run_count':len(listed['runs']),"
+            "'wrapped':'KAIZEN_DURABLE_HISTORY_V1' in calls[0]['content'],'corrupt':corrupt,'empty':empty,"
+            "'counts':[before,after]}\n"
         )
         self.assertEqual(out["switch"]["status"], "OK", out)
         self.assertEqual(out["switch"]["session_id"], out["sid"])
@@ -239,7 +253,7 @@ class ProfileSwitchContinuationTestPart1:
             "from kaizen_components.orchestration import policy\n"
             "from kaizen_components.session_protocol import pack_session_policy_snapshot\n"
             "sup=Supervisor(); snap=sup._build_session_snapshot('local_llm','plan'); packed=pack_session_policy_snapshot(policy.snapshot_to_json(snap),{})\n"
-            "def ns(payload): return SimpleNamespace(payload_json=json.dumps(payload),summary='x',body='',task_id=None,agent_type='other',surface='app-server',test=True)\n"
+            "def ns(payload): return SimpleNamespace(payload_json=json.dumps(payload),summary='x',body='',task_id=None,agent_type='other',surface='app-server',test=False)\n"
             "def generic(value):\n"
             " try: agent_runs.agent_run_start(ns({'agent_type':'other','surface':'app-server','engine':'local_llm','permission_mode':'plan','profile_hash':snap.profile_hash,'policy_snapshot':value})); return 'OK'\n"
             " except KaizenDenied as exc: return exc.payload()['code']\n"
@@ -265,7 +279,13 @@ class ProfileSwitchContinuationTestPart1:
             "sup=Supervisor(); sup.boot(); install_factory(sup,scripted_provider([final_reply('one')]))\n"
             "start=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'first'}}); old,sid=start['agent_run_id'],start['session_id']; wait_idle(sup,old); before=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; original=agent_runs.agent_run_start_conn\n"
             "def fail(*_args,**_kwargs): raise RuntimeError('record plane down')\n"
-            "agent_runs.agent_run_start_conn=fail; result=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'second','profile':{'model':'fixture-model','permission_mode':'ask'},'continuation':{'session_id':sid,'agent_run_id':old}}}); agent_runs.agent_run_start_conn=original; after=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; c1=db.fetch_one('SELECT state FROM agent_sessions WHERE id=?',(sid,))[0]; reduced=sup._safe_reduce(old); sup.shutdown(); out={'result':result,'counts':[before,after],'c1':c1,'terminal':reduced['terminal']}\n"
+            "agent_runs.agent_run_start_conn=fail; "
+            "result=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'second','profile':{'model':'fixture-model','permission_mode':'ask'},'continuation':{'session_id':sid,'agent_run_id':old}}}); "
+            "agent_runs.agent_run_start_conn=original; "
+            "after=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; "
+            "c1=db.fetch_one('SELECT state FROM agent_sessions WHERE id=?',(sid,))[0]; "
+            "reduced=sup._safe_reduce(old); sup.shutdown(); "
+            "out={'result':result,'counts':[before,after],'c1':c1,'terminal':reduced['terminal']}\n"
         )
         self.assertEqual(out["result"]["code"], "ERROR_SESSION_RECORD", out)
         self.assertEqual(out["counts"][0], out["counts"][1])
@@ -280,7 +300,11 @@ class ProfileSwitchContinuationTestPart1:
             "def gate(engine,*,provider_target=None): assert engine=='codex' and provider_target is None; return None\n"
             "sup._gate_driven_engine=gate; sup._validate_profile=lambda *_a,**_k:{'model':'codex-test','platform':None,'endpoint_config_hash':None,'reasoning_effort':None,'permission_mode':'agent','auth_mode':'subscription','profile_model':'codex-test','profile_platform':None,'profile_reasoning_effort':None}\n"
             "def preflight(_engine,_effective,_snapshot,_timeout,_model,_effort,binding,**_kwargs): observations.append({'claim':binding.current(),'terminal':sup._safe_reduce(old)['terminal']}); return {'status':'DENIED','code':'PREFLIGHT_STOP','_termination_proven':True}\n"
-            "sup._vendor_preflight=preflight; before=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; result=sup._handle_control({'op':'session/start','args':{'engine':'codex','prompt':'second','profile':{'model':'codex-test','permission_mode':'agent','auth_mode':'subscription'},'continuation':{'session_id':sid,'agent_run_id':old}}}); after=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; state=db.fetch_one('SELECT state FROM agent_sessions WHERE id=?',(sid,))[0]; newest=db.fetch_one('SELECT id FROM agent_runs WHERE session_id=? ORDER BY created_at DESC, id DESC LIMIT 1',(sid,))[0]; newest_terminal=sup._safe_reduce(newest)['terminal']; sup.shutdown(); out={'result':result,'observations':observations,'old_claim':old_claim,'counts':[before,after],'state':state,'newest_terminal':newest_terminal}\n"
+            "sup._vendor_preflight=preflight; before=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; "
+            "result=sup._handle_control({'op':'session/start','args':{'engine':'codex','prompt':'second','profile':{'model':'codex-test','permission_mode':'agent','auth_mode':'subscription'},'continuation':{'session_id':sid,'agent_run_id':old}}}); "
+            "after=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; state=db.fetch_one('SELECT state FROM agent_sessions WHERE id=?',(sid,))[0]; "
+            "newest=db.fetch_one('SELECT id FROM agent_runs WHERE session_id=? ORDER BY created_at DESC, id DESC LIMIT 1',(sid,))[0]; newest_terminal=sup._safe_reduce(newest)['terminal']; "
+            "sup.shutdown(); out={'result':result,'observations':observations,'old_claim':old_claim,'counts':[before,after],'state':state,'newest_terminal':newest_terminal}\n"
         )
         self.assertEqual(out["result"]["code"], "PREFLIGHT_STOP", out)
         self.assertEqual(len(out["observations"]), 1)
@@ -305,7 +329,12 @@ class ProfileSwitchContinuationTestPart1:
             " adapter=L.LocalLLMAdapter(eng,chat_provider=provider,tools={},recorder=recorder,logger=lambda _m:None,id_factory=deterministic_ids(),**kwargs)\n"
             " def fail(**_kwargs): raise RuntimeError('startup failed')\n"
             " adapter.start_session=fail; return adapter\n"
-            "sup._adapter_factory=failing_factory; result=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'second','profile':{'model':'fixture-model','permission_mode':'ask'},'continuation':{'session_id':sid,'agent_run_id':old}}}); latest=db.fetch_one('SELECT id FROM agent_runs WHERE session_id=? ORDER BY created_at DESC,id DESC LIMIT 1',(sid,))[0]; after=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; terminal=sup._safe_reduce(latest)['terminal']; sup.shutdown(); out={'result':result,'old':old,'sid':sid,'latest':latest,'counts':[before,after],'terminal':terminal}\n"
+            "sup._adapter_factory=failing_factory; "
+            "result=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'second','profile':{'model':'fixture-model','permission_mode':'ask'},'continuation':{'session_id':sid,'agent_run_id':old}}}); "
+            "latest=db.fetch_one('SELECT id FROM agent_runs WHERE session_id=? ORDER BY created_at DESC,id DESC LIMIT 1',(sid,))[0]; "
+            "after=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; "
+            "terminal=sup._safe_reduce(latest)['terminal']; sup.shutdown(); "
+            "out={'result':result,'old':old,'sid':sid,'latest':latest,'counts':[before,after],'terminal':terminal}\n"
         )
         self.assertEqual(out["result"]["code"], "ERROR_SESSION_START", out)
         self.assertEqual(out["result"]["session_id"], out["sid"])
@@ -346,7 +375,7 @@ class ConfiguredWorkspaceContinuationTestPart1:
             "def seed(overrides):\n"
             " start=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'seed'}}); wait_idle(sup,start['agent_run_id']); sup._handle_control({'op':'session/close','args':{'agent_run_id':start['agent_run_id']}})\n"
             " c1=db.fetch_one('SELECT engine,auth_mode,permission_mode,profile_hash,requested_model,requested_reasoning_effort FROM agent_sessions WHERE id=?',(start['session_id'],)); payload={'agent_type':'other','surface':'app-server','session_id':start['session_id'],'engine':c1[0],'permission_mode':c1[2],'profile_hash':c1[3]}; payload.update(overrides)\n"
-            " run=agent_runs.agent_run_start(ns(payload_json=json.dumps(payload),summary='generic latest',body='',task_id=None,agent_type='other',surface='app-server',test=True)); agent_runs.agent_run_finalize(ns(agent_run_id=run['id'],conclusion='failed',summary='terminal',body='',finalization_code=None)); return run['id']\n"
+            " run=agent_runs.agent_run_start(ns(payload_json=json.dumps(payload),summary='generic latest',body='',task_id=None,agent_type='other',surface='app-server',test=False)); agent_runs.agent_run_finalize(ns(agent_run_id=run['id'],conclusion='failed',summary='terminal',body='',finalization_code=None)); return run['id']\n"
             "cases={'exact':seed({}),'engine':seed({'engine':'codex'}),'auth':seed({'auth_mode':'subscription'}),'mode':seed({'permission_mode':'ask'}),'hash':seed({'profile_hash':'f'*64}),'model':seed({'requested_model':'mismatch'}),'effort':seed({'requested_reasoning_effort':'high'})}\n"
             "gates=[]; sup._gate_driven_engine=lambda engine,**_k:gates.append(engine) or {'status':'DENIED','code':'ENVELOPE_ACCEPTED'}; before=db.fetch_one('SELECT COUNT(*) FROM agent_runs')[0]; results={name:sup._handle_control({'op':'session/turn','args':{'agent_run_id':rid,'prompt':'next'}}).get('code') for name,rid in cases.items()}; after=db.fetch_one('SELECT COUNT(*) FROM agent_runs')[0]; sup.shutdown(); out={'results':results,'gates':gates,'counts':[before,after]}\n"
         )

@@ -16,7 +16,7 @@ from tests._mirror_target_support import (
     os,
     reducers,
     runner_for,
-    shutil,
+    strict_remove,
     subprocess,
     sys,
     tempfile,
@@ -114,7 +114,7 @@ class HandoffToAcquireExitCriterionTestPart1:
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-mirror-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(strict_remove, self.root)
         rc, payload = kaizen(self.root, "K1")
         self.assertEqual(rc, 0, f"K1 init failed: {payload}")
 
@@ -131,23 +131,23 @@ class HandoffToAcquireExitCriterionTestPart1:
 
     def test_handoff_push_confirm_then_acquire_ff_no_divergence(self):
         out = self.plane(
-            "hub = make_bare()\n"
+            "hub = make_bare(resources)\n"
             "# seed the hub main from a source repo.\n"
-            "srcA = make_repo()\n"
+            "srcA = make_repo(resources)\n"
             "git('-C', srcA, 'push', '-q', hub, 'main')\n"
             "# clone A off the hub, branch off main, commit, HandoffEngine push+confirm.\n"
-            "cloneA = clone_cfg(hub)\n"
+            "cloneA = clone_cfg(resources, hub)\n"
             "branch = mirror.node_branch('t1', 'na')\n"
             "git('-C', cloneA, 'checkout', '-q', '-b', branch)\n"
             "open(os.path.join(cloneA, 'a.txt'), 'w').write('A work\\n')\n"
-            "s = FleetStore(); co.claim_coordinator(s, summary='c')\n"
+            "s = FleetStore(); resources.callback(s.close); co.claim_coordinator(s, summary='c')\n"
             "co.grant_lease(s, 'proj/'+branch, s.node_id, summary='g', assumed_epoch=co.current_coordinator(s)['epoch'])\n"
             "rec = co.HandoffEngine(s, cloneA, hub_remote=hub, allow_wip_commit=True, allow_push=True).shadow_handoff('proj/'+branch)\n"
             "pushed = [r for r in s.coord_events() if r['event_kind']=='handoff' and r['marker']=='pushed']\n"
             "pushed_sha = pushed[0]['payload']['sha'] if pushed else None\n"
             "aHead = head(cloneA)\n"
             "# clone B fetches the hub branch, starts one behind (origin/main), then FF to the pushed sha.\n"
-            "cloneB = clone_cfg(hub)\n"
+            "cloneB = clone_cfg(resources, hub)\n"
             "git('-C', cloneB, 'fetch', '-q', hub, branch)\n"
             "git('-C', cloneB, 'checkout', '-q', '-b', branch, 'origin/main')\n"
             "before_divs = len([r for r in s.coord_events() if r['event_kind']=='divergence'])\n"
@@ -157,8 +157,6 @@ class HandoffToAcquireExitCriterionTestPart1:
             "out = {'pushed_sha': pushed_sha, 'a_head': aHead, 'action': res['action'], 'b_head': bHead,\n"
             "       'sha_match_a': pushed_sha == aHead, 'sha_match_b': bHead == pushed_sha,\n"
             "       'new_divs': after_divs - before_divs}\n"
-            "s.close(); shutil.rmtree(hub, ignore_errors=True); shutil.rmtree(srcA, ignore_errors=True)\n"
-            "shutil.rmtree(cloneA, ignore_errors=True); shutil.rmtree(cloneB, ignore_errors=True)\n"
         )
         self.assertNotIn("_denied", out, f"unexpected denial: {out}")
         self.assertTrue(out["pushed_sha"], "handoff must emit a confirmed pushed sha")
@@ -170,7 +168,7 @@ class HandoffToAcquireExitCriterionTestPart1:
     def test_digest_surfaces_open_conflict_span(self):
         # digest()["conflicts"]["open_count"] reflects an open merge-conflict span, then 0 after resolve.
         out = self.plane(
-            "s = FleetStore()\n"
+            "s = FleetStore(); resources.callback(s.close)\n"
             "# record an open fork/conflict directly through mirror, then resolve it.\n"
             "d = mirror.record_fork_decision(s, 'proj/main', {'ahead': 1, 'behind': 1, 'head_sha': 'abc', 'watermark_sha': 'def'})\n"
             "open_before = s.digest()['conflicts']['open_count']\n"
@@ -178,7 +176,6 @@ class HandoffToAcquireExitCriterionTestPart1:
             "open_after = s.digest()['conflicts']['open_count']\n"
             "has_key = 'conflicts' in s.digest()\n"
             "out = {'open_before': open_before, 'open_after': open_after, 'has_key': has_key}\n"
-            "s.close()\n"
         )
         self.assertNotIn("_denied", out, f"unexpected denial: {out}")
         self.assertTrue(out["has_key"])

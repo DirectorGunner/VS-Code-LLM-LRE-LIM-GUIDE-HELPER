@@ -35,10 +35,8 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -47,29 +45,47 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from tests._harness import REPO_ROOT, kaizen  # noqa: E402
 from tests.fence_contract_cases.grantor_fence import GrantorEpochFencePart  # noqa: E402
+from kaizen_components.workspace_allocation import (  # noqa: E402
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+    test_child_environment,
+)
 
 
 # Runs inside the scratch-plane subprocess: builds FleetStore(s), exposes the coordination engine and a
 # git-scratch helper, execs the per-test BODY (which sets `out`), and emits it. KaizenDenied is caught
 # and surfaced as {"_denied": code, "_exit": exit_code}.
 _PREAMBLE = r"""
-import json, os, shutil, subprocess, sys, tempfile
+import json, os, shutil, subprocess, sys
+from contextlib import ExitStack
 from pathlib import Path
 from kaizen_components.fleet import identity, reducers, coordination as co
 from kaizen_components.fleet.store import FleetStore
 from kaizen_components.denials import KaizenDenied
+from kaizen_components.workspace_allocation import allocate_test_component, cleanup_test_component, resolve_test_context
 
 GIT = shutil.which("git")
+context = resolve_test_context(Path.cwd())
+resources = ExitStack()
 
 def make_store(**kw):
-    return FleetStore(**kw)
+    store = FleetStore(**kw)
+    resources.callback(store.close)
+    return store
+
+def make_owned_directory(category, prefix):
+    directory = allocate_test_component(context, category, prefix)
+    resources.callback(cleanup_test_component, context, directory)
+    return os.fspath(directory)
 
 def epoch(store):
     # The reduced coordinator epoch -- the fence value every grantor mutation must DECLARE.
     return co.current_coordinator(store)['epoch']
 
 def make_repo():
-    repo = tempfile.mkdtemp(prefix="kz-hs-repo-")
+    repo = make_owned_directory("repositories", "coord-repo-")
     subprocess.run([GIT, "init", "-q", repo], capture_output=True, text=True)
     for k, v in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
         subprocess.run([GIT, "-C", repo, "config", k, v], capture_output=True, text=True)
@@ -79,7 +95,7 @@ def make_repo():
     return repo
 
 def make_hub():
-    hub = tempfile.mkdtemp(prefix="kz-hs-hub-")
+    hub = make_owned_directory("repositories", "coord-hub-")
     subprocess.run([GIT, "init", "--bare", "-q", hub], capture_output=True, text=True)
     return hub
 
@@ -90,23 +106,32 @@ def git_loglines(repo):
 out = None
 try:
     exec(BODY)
-    print("RESULT " + json.dumps(out))
 except KaizenDenied as e:
-    print("RESULT " + json.dumps({"_denied": e.code, "_exit": e.exit_code}))
+    out = {"_denied": e.code, "_exit": e.exit_code}
+finally:
+    resources.close()
+print("RESULT " + json.dumps(out))
 """
 
 
 class _ScratchSubprocess(unittest.TestCase):
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-coord-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        rc, payload = kaizen(self.root, "K1")
-        self.assertEqual(rc, 0, f"K1 init failed: {payload}")
+        self._test_context = resolve_test_context(REPO_ROOT)
+        if self._test_context.outer:
+            self.addCleanup(cleanup_test_context, self._test_context)
+        self.root = self._initialized_root("coord-primary-")
+
+    def _initialized_root(self, prefix: str) -> Path:
+        root = allocate_test_component(self._test_context, "databases", prefix)
+        self.addCleanup(cleanup_test_component, self._test_context, root)
+        rc, payload = kaizen(root, "K1")
+        self.assertEqual(rc, 0, f"K1 initialization failed for {prefix}: {payload}")
+        return root
 
     def plane(self, body: str, *, env: dict | None = None, second_root: Path | None = None) -> dict:
         """Describe environment isolation, optional second root, trusted BODY execution, denial encoding, RESULT decoding, and failure behavior."""
         script = "BODY = " + repr(body) + "\n" + _PREAMBLE
-        full_env = dict(os.environ)
+        full_env = test_child_environment(self._test_context, base=os.environ)
         full_env["KAIZEN_REPO_ROOT"] = str(self.root)
         if second_root is not None:
             full_env["KZ_SECOND_ROOT"] = str(second_root)
@@ -115,6 +140,11 @@ class _ScratchSubprocess(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, "-c", script], capture_output=True, text=True, cwd=str(REPO_ROOT), env=full_env,
             timeout=60,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"scratch plane exited {proc.returncode}; stdout={proc.stdout!r}; stderr={proc.stderr!r}",
         )
         for line in proc.stdout.splitlines():
             if line.startswith("RESULT "):
@@ -139,7 +169,6 @@ class TwoReplicaConvergenceTest(_ScratchSubprocess):
             "  for i in range(4)\n"
             "]\n"
             "out = {'returned': returned, 'persisted': [row['created_at'] for row in s.coord_events()]}\n"
-            "s.close()\n"
         )
         expected = [
             "2026-01-01T00:00:00.123456+00:00",
@@ -151,15 +180,12 @@ class TwoReplicaConvergenceTest(_ScratchSubprocess):
         self.assertEqual(out["persisted"], expected)
 
     def test_cross_replay_reduces_identically_on_both_replicas(self):
-        second = Path(tempfile.mkdtemp(prefix="kaizen-coord-B-"))
-        self.addCleanup(shutil.rmtree, second, ignore_errors=True)
-        rc, payload = kaizen(second, "K1")
-        self.assertEqual(rc, 0, f"K1(second) failed: {payload}")
+        second = self._initialized_root("coord-secondary-")
         out = self.plane(
             "import os\n"
             "dbA = os.path.join(os.environ['KAIZEN_REPO_ROOT'], 'AI', 'db', 'fleet.db')\n"
             "dbB = os.path.join(os.environ['KZ_SECOND_ROOT'], 'AI', 'db', 'fleet.db')\n"
-            "sA = FleetStore(db_path=dbA); sB = FleetStore(db_path=dbB)\n"
+            "sA = make_store(db_path=dbA); sB = make_store(db_path=dbB)\n"
             "co.claim_coordinator(sA, summary='claim')\n"
             "co.grant_lease(sA, 'p/main', sA.node_id, summary='g', assumed_epoch=epoch(sA))\n"
             "co.request_lease(sA, 'p/feat', summary='r')\n"
@@ -177,8 +203,7 @@ class TwoReplicaConvergenceTest(_ScratchSubprocess):
             "  'coordA': cA, 'coordB': cB,\n"
             "  'leasesA': strip_ids(dA['leases']), 'leasesB': strip_ids(dB['leases']),\n"
             "  'a_is_holder': dA['coordinator']['holder'] == sA.node_id,\n"
-            "}\n"
-            "sA.close(); sB.close()\n",
+            "}\n",
             second_root=second,
         )
         # Coordinator + lease projections are node-identity-independent (holder rides the payload) => the
@@ -383,16 +408,13 @@ class TwoNodeEpochFenceLifecycleTest(_ScratchSubprocess):
     BOTH nodes, so the fence is proven to travel with the role rather than with one store."""
 
     def test_two_node_grant_renew_transfer_revoke_refuses_stale_and_missing_epochs(self):
-        second = Path(tempfile.mkdtemp(prefix="kaizen-coord-B-"))
-        self.addCleanup(shutil.rmtree, second, ignore_errors=True)
-        rc, payload = kaizen(second, "K1")
-        self.assertEqual(rc, 0, f"K1(second) failed: {payload}")
+        second = self._initialized_root("coord-secondary-")
         out = self.plane(
             "import os\n"
             "dbA = os.path.join(os.environ['KAIZEN_REPO_ROOT'], 'AI', 'db', 'fleet.db')\n"
             "dbB = os.path.join(os.environ['KZ_SECOND_ROOT'], 'AI', 'db', 'fleet.db')\n"
-            "sA = FleetStore(db_path=dbA, node={'node_id': 'nNodeA0000001'})\n"
-            "sB = FleetStore(db_path=dbB, node={'node_id': 'nNodeB0000001'})\n"
+            "sA = make_store(db_path=dbA, node={'node_id': 'nNodeA0000001'})\n"
+            "sB = make_store(db_path=dbB, node={'node_id': 'nNodeB0000001'})\n"
             "def replay(src, dst):\n"
             "    for r in src.coord_events():\n"
             "        dst.append_coord_event(r['event_kind'], r['marker'], summary='replay', scope_key=r.get('scope_key'), epoch=r.get('epoch'), payload=r.get('payload'), source_event_id=r['id'])\n"
@@ -445,8 +467,7 @@ class TwoNodeEpochFenceLifecycleTest(_ScratchSubprocess):
             "out['blocked_b'] = blocked(sB)\n"
             "# The correctly fenced revoke closes the lifecycle.\n"
             "out['b_revoke'] = co.revoke_lease(sB, 'p/two-node', summary='B revokes the lease.', assumed_epoch=eB)['status']\n"
-            "out['final_state'] = co.current_leases(sB)['p/two-node']['state']\n"
-            "sA.close(); sB.close()\n",
+            "out['final_state'] = co.current_leases(sB)['p/two-node']['state']\n",
             second_root=second,
         )
         self.assertEqual(out.get("epoch_a"), 1, out)
@@ -481,12 +502,11 @@ class TwoNodeEpochFenceLifecycleTest(_ScratchSubprocess):
 class ShadowHandoffTest(_ScratchSubprocess):
     def test_default_flags_write_patch_artifact_no_push_no_commit(self):
         out = self.plane(
-            "repo = make_repo(); art = tempfile.mkdtemp(prefix='kz-art-');"
+            "repo = make_repo(); art = make_owned_directory('artifacts', 'handoff-');"
             "s = make_store(); co.claim_coordinator(s, summary='c'); co.grant_lease(s, 'p/main', s.node_id, summary='g', assumed_epoch=epoch(s));"
             "rec = co.HandoffEngine(s, repo, artifact_dir=art).shadow_handoff('p/main');"
             "markers = [r['marker'] for r in s.coord_events() if r['event_kind']=='handoff'];"
             "out = {'status': rec['status'], 'markers': markers, 'artifact': bool(rec['artifact']), 'pushed_sha': rec['pushed_sha'], 'loglines': git_loglines(repo)};"
-            "shutil.rmtree(repo, ignore_errors=True); shutil.rmtree(art, ignore_errors=True)"
         )
         self.assertEqual(out["status"], "OK")
         # started -> released -> completed in order, NO pushed event.
@@ -503,7 +523,6 @@ class ShadowHandoffTest(_ScratchSubprocess):
             "rec = co.HandoffEngine(s, repo, hub_remote=hub, allow_wip_commit=True, allow_push=True).shadow_handoff('p/feat');"
             "markers = [r['marker'] for r in s.coord_events() if r['event_kind']=='handoff'];"
             "out = {'status': rec['status'], 'markers': markers, 'wip_commit': bool(rec['wip_commit']), 'pushed_sha': bool(rec['pushed_sha']), 'loglines': git_loglines(repo)};"
-            "shutil.rmtree(repo, ignore_errors=True); shutil.rmtree(hub, ignore_errors=True)"
         )
         self.assertEqual(out["status"], "OK")
         self.assertIn("pushed", out["markers"])  # a real, confirmed push emitted handoff/pushed
@@ -513,7 +532,7 @@ class ShadowHandoffTest(_ScratchSubprocess):
 
     def test_dirty_non_holder_records_divergence_without_raising(self):
         out = self.plane(
-            "repo = make_repo(); art = tempfile.mkdtemp(prefix='kz-art-');"
+            "repo = make_repo(); art = make_owned_directory('artifacts', 'handoff-');"
             "s = make_store(); co.claim_coordinator(s, summary='c');"
             "# grant to a FOREIGN holder so THIS node is a non-holder; then dirty the tree\n"
             "co.grant_lease(s, 'p/main', 'nForeign00000', summary='g', assumed_epoch=epoch(s));"
@@ -522,7 +541,6 @@ class ShadowHandoffTest(_ScratchSubprocess):
             "divs = [d for d in s.coord_events() if d['event_kind']=='divergence' and d['marker']=='detected'];"
             "reasons = [d['payload']['would_block'] for d in divs];"
             "out = {'status': rec['status'], 'reasons': reasons, 'divergences': rec['divergences']};"
-            "shutil.rmtree(repo, ignore_errors=True); shutil.rmtree(art, ignore_errors=True)"
         )
         self.assertEqual(out["status"], "OK")  # sequence completed; nothing raised
         self.assertIn("DIRTY_NON_HOLDER", out["reasons"])
@@ -530,7 +548,7 @@ class ShadowHandoffTest(_ScratchSubprocess):
 
     def test_step_exception_aborts_truthfully(self):
         out = self.plane(
-            "repo = tempfile.mkdtemp(prefix='kz-x-')\n"
+            "repo = make_owned_directory('repositories', 'coord-failure-')\n"
             "s = make_store()\n"
             "co.claim_coordinator(s, summary='c')\n"
             "co.grant_lease(s, 'p/x', s.node_id, summary='g', assumed_epoch=epoch(s))\n"
@@ -539,7 +557,6 @@ class ShadowHandoffTest(_ScratchSubprocess):
             "rec = co.HandoffEngine(s, repo, git_runner=bad).shadow_handoff('p/x')\n"
             "markers = [r['marker'] for r in s.coord_events() if r['event_kind']=='handoff']\n"
             "out = {'status': rec['status'], 'failed_step': rec.get('failed_step'), 'markers': markers, 'has_aborted_id': 'aborted_id' in rec}\n"
-            "shutil.rmtree(repo, ignore_errors=True)\n"
         )
         self.assertEqual(out["status"], "ABORTED")
         self.assertEqual(out["failed_step"], "snapshot")  # dies at the first git call
@@ -553,7 +570,7 @@ class VocabularyDisciplineTest(_ScratchSubprocess):
         # matrix -- M10a adds PRODUCERS only, never a new (kind, marker) pair.
         out = self.plane(
             "from kaizen_components.schemas.registry import COORD_EVENT_KIND_MARKERS as M\n"
-            "repo = make_repo(); art = tempfile.mkdtemp(prefix='kz-art-')\n"
+            "repo = make_repo(); art = make_owned_directory('artifacts', 'handoff-')\n"
             "s = make_store()\n"
             "co.claim_coordinator(s, summary='c')\n"
             "co.request_lease(s, 'p/main', summary='r')\n"
@@ -574,7 +591,6 @@ class VocabularyDisciplineTest(_ScratchSubprocess):
             "pairs = sorted({(r['event_kind'], r['marker']) for r in s.coord_events()})\n"
             "bad = [p for p in pairs if p[0] not in M or p[1] not in M[p[0]]]\n"
             "out = {'pairs': pairs, 'bad': bad}\n"
-            "shutil.rmtree(repo, ignore_errors=True); shutil.rmtree(art, ignore_errors=True)\n"
         )
         self.assertEqual(out["bad"], [], f"unregistered (kind, marker) pairs emitted: {out['bad']}")
         # sanity: the drive really produced coordinator + lease + handoff + conflict families.

@@ -13,28 +13,17 @@ import {
   StagedImage,
   validateImageEnvelope,
 } from "../../extension/src/imageStager";
+import { makeTestTempDir } from "./tempRoot";
 
 /** Build minimal unique PNG bytes so content-addressed fixtures do not deduplicate across tests. */
 const png = (suffix = "x") => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(suffix)]);
 
-/** Create an auto-cleaned fixture in the runner-pinned isolated repository plane. */
-async function workspace(t: { after(fn: () => Promise<void>): void }): Promise<{ repo: string; root: string }> {
-  const repo = process.env.KAIZEN_REPO_ROOT;
-  assert.ok(repo && path.isAbsolute(repo), "run-tests.mjs must provide an absolute KAIZEN_REPO_ROOT");
-  const root = path.join(repo, "AI", "work", "tmp", `extension-u4-image-${randomUUID()}`);
+/** Create a deterministic isolated repository component for image/file ownership behavior. */
+async function workspace(_t: { after(fn: () => Promise<void>): void }): Promise<{ repo: string; root: string }> {
+  const repo = makeTestTempDir("image-repo-");
+  const root = path.join(repo, "workspace");
   await fs.mkdir(root, { recursive: true });
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
   return { repo, root };
-}
-
-/** Register cleanup for the shared cache blob and metadata sidecar addressed by content digest. */
-function cleanupArtifact(t: { after(fn: () => Promise<void>): void }, repo: string, content: Buffer): void {
-  const digest = createHash("sha256").update(content).digest("hex");
-  const root = path.join(repo, "AI", "work", "orchestration", "ui-cache", "images", "sha256");
-  t.after(async () => {
-    await fs.rm(path.join(root, digest), { force: true });
-    await fs.rm(path.join(root, `${digest}.meta.json`), { force: true });
-  });
 }
 
 test("PNG/JPEG/WebP/GIF magic is exact and mismatched declarations fail closed", () => {
@@ -48,7 +37,6 @@ test("PNG/JPEG/WebP/GIF magic is exact and mismatched declarations fail closed",
 test("image bytes stage once with opaque hash metadata, sidecar, and safe deduplication", async (t) => {
   const { repo } = await workspace(t);
   const content = png(`dedupe-${randomUUID()}`);
-  cleanupArtifact(t, repo, content);
   const stager = new ImageStager(repo);
   const first = await stager.bytes("image-1", content, "capture.png", "image/png");
   const second = await stager.bytes("image-2", content, "same.png", "image/png");
@@ -57,7 +45,7 @@ test("image bytes stage once with opaque hash metadata, sidecar, and safe dedupl
   assert.equal(first.ref.sha256, digest);
   assert.equal(first.ref.bytes, content.length);
   assert.equal(second.ref.sha256, digest);
-  const root = path.join(repo, "AI", "work", "orchestration", "ui-cache", "images", "sha256");
+  const root = path.join(repo, "AI", "runtime", "orchestration", "ui-cache", "images", "sha256");
   assert.deepEqual(await fs.readFile(path.join(root, digest)), content);
   const metadata = JSON.parse(await fs.readFile(path.join(root, `${digest}.meta.json`), "utf8"));
   assert.equal(metadata.kind, "images");
@@ -139,12 +127,11 @@ test("precreated image-cache reparse target is rejected before bytes are read", 
   const { repo, root } = await workspace(t);
   const content = png(`redirect-${randomUUID()}`);
   const digest = createHash("sha256").update(content).digest("hex");
-  const cache = path.join(repo, "AI", "work", "orchestration", "ui-cache", "images", "sha256");
+  const cache = path.join(repo, "AI", "runtime", "orchestration", "ui-cache", "images", "sha256");
   const target = path.join(cache, digest);
   await fs.mkdir(cache, { recursive: true });
   const outside = path.join(root, "outside.png");
   await fs.writeFile(outside, content);
-  t.after(() => fs.rm(target, { recursive: true, force: true }).catch(() => undefined));
   try {
     await fs.symlink(outside, target, "file");
   } catch (error) {
@@ -160,7 +147,6 @@ test("precreated image-cache reparse target is rejected before bytes are read", 
 test("paste assembler enforces ordered bounded chunks and produces a Claude-ready ImageRef", async (t) => {
   const { repo } = await workspace(t);
   const content = png(`paste-${randomUUID()}`);
-  cleanupArtifact(t, repo, content);
   const assembler = new ImageChunkAssembler(new ImageStager(repo));
   assembler.begin({ uploadId: "upload-1", name: "paste.png", mediaType: "image/png", bytes: content.length });
   assembler.chunk("upload-1", 0, Array.from(content.subarray(0, 5)));

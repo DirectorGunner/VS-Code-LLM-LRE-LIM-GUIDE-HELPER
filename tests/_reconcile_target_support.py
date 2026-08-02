@@ -25,8 +25,8 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -38,6 +38,14 @@ from tests._harness import REPO_ROOT, IsolatedDBTest, kaizen  # noqa: E402
 from kaizen_components.denials import KaizenDenied  # noqa: E402
 from kaizen_components.fleet import coordination, reconcile, reducers  # noqa: E402
 from kaizen_components.fleet.store import FleetStore  # noqa: E402
+from kaizen_components.workspace_allocation import (  # noqa: E402
+    TestRunContext,
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+    test_child_environment,
+)
 
 GIT = shutil.which("git")
 
@@ -56,19 +64,53 @@ def _git_checked(*args: str, cwd: str | None = None) -> subprocess.CompletedProc
         raise AssertionError(f"scratch git failed: argv={args!r}; rc={result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
     return result
 
+
+def _test_resources(test: unittest.TestCase) -> tuple[TestRunContext, ExitStack]:
+    context = getattr(test, "_reconcile_test_context", None)
+    resources = getattr(test, "_reconcile_test_resources", None)
+    if context is not None and resources is not None:
+        return context, resources
+    context = resolve_test_context(REPO_ROOT)
+    if context.outer:
+        test.addCleanup(cleanup_test_context, context)
+    resources = ExitStack()
+    test.addCleanup(resources.close)
+    test._reconcile_test_context = context
+    test._reconcile_test_resources = resources
+    return context, resources
+
+
+def _owned_test_directory(test: unittest.TestCase, category: str, prefix: str) -> Path:
+    context, resources = _test_resources(test)
+    directory = allocate_test_component(context, category, prefix)
+    resources.callback(cleanup_test_component, context, directory)
+    return directory
+
+
 def _init_scratch_repo(test: unittest.TestCase, prefix: str, *, branch: str | None = None) -> str:
     """Create, configure, and commit one auto-cleaned scratch repository, optionally adding a branch."""
-    repo = tempfile.mkdtemp(prefix=prefix)
-    test.addCleanup(shutil.rmtree, repo, ignore_errors=True)
-    _git_checked("init", "-q", "-b", "main", repo)
+    repo = _owned_test_directory(test, "repositories", prefix)
+    _git_checked("init", "-q", "-b", "main", os.fspath(repo))
     for key, value in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
-        _git_checked("-C", repo, "config", key, value)
+        _git_checked("-C", os.fspath(repo), "config", key, value)
     Path(repo, "a.txt").write_text("one\n", encoding="utf-8")
-    _git_checked("-C", repo, "add", "-A")
-    _git_checked("-C", repo, "commit", "-qm", "init")
+    _git_checked("-C", os.fspath(repo), "add", "-A")
+    _git_checked("-C", os.fspath(repo), "commit", "-qm", "init")
     if branch:
-        _git_checked("-C", repo, "branch", branch)
-    return repo
+        _git_checked("-C", os.fspath(repo), "branch", branch)
+    return os.fspath(repo)
+
+
+def _clone_bare_hub(test: unittest.TestCase, repo: str, prefix: str) -> str:
+    container = _owned_test_directory(test, "repositories", prefix)
+    hub = container / "hub.git"
+    _git_checked("clone", "--bare", "-q", repo, os.fspath(hub))
+    return os.fspath(hub)
+
+
+def _missing_bare_hub(test: unittest.TestCase, prefix: str) -> str:
+    container = _owned_test_directory(test, "repositories", prefix)
+    return os.fspath(container / "no-such-bare")
 
 # --- a fleet.db-only fake store: an in-memory coord ledger + remote_dispatches over the REAL reducers
 
@@ -219,14 +261,13 @@ def _iso_hold(store: FakeStore, scope_key: str, *, epoch: int = 5) -> None:
 
 class _StoreCase(unittest.TestCase):
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-recon-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.root = _owned_test_directory(self, "databases", "reconcile-store-")
 
     def store(self, node_id: str, *, db_path: Path | None = None) -> FleetStore:
         s = FleetStore(db_path=db_path or (self.root / "fleet.db"), node={"node_id": node_id, "created_at": "2026-01-01T00:00:00+00:00"})
+        _test_resources(self)[1].callback(s.close)
         # This fixture owns only scratch fleet.db; watermark integration has separate isolated tests.
         s._record_watermark = lambda _project_id, _epoch: None  # type: ignore[method-assign]
-        self.addCleanup(s.close)
         return s
 
 # --- D9 via the real CLI (op-coverage sees D9) ---------------------------------------------------
@@ -237,17 +278,31 @@ _OBSERVE = {"KAIZEN_DIST_MODE": "observe"}
 # --- supervisor loopback (scratch plane subprocess) ----------------------------------------------
 
 _SUP_PREAMBLE = r"""
-import json, sys
+import json, os
+from contextlib import ExitStack
+from pathlib import Path
 from kaizen_components import db
-from kaizen_components.orchestration.supervisor import Supervisor
+from kaizen_components.orchestration.supervisor import Supervisor as SupervisorType
 from kaizen_components.denials import KaizenDenied
+
+resources = ExitStack()
+
+def Supervisor(*args, **kwargs):
+    root = Path(os.environ['KAIZEN_REPO_ROOT'])
+    kwargs.setdefault('repo_root', root)
+    kwargs.setdefault('workspace_root', root)
+    supervisor = SupervisorType(*args, **kwargs)
+    resources.callback(supervisor.shutdown)
+    return supervisor
 
 out = None
 try:
     exec(BODY)
-    print("RESULT " + json.dumps(out))
 except KaizenDenied as e:
-    print("RESULT " + json.dumps({"_denied": e.code, "_exit": e.exit_code}))
+    out = {"_denied": e.code, "_exit": e.exit_code}
+finally:
+    resources.close()
+print("RESULT " + json.dumps(out))
 """
 
 class _SupSubprocess(unittest.TestCase):
@@ -255,18 +310,23 @@ class _SupSubprocess(unittest.TestCase):
     (test_remote_dispatch convention). Distribution is on so the daemon holds a fleet.db handle."""
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-recon-sup-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.root = _owned_test_directory(self, "databases", "reconcile-supervisor-")
         self.assertEqual(kaizen(self.root, "K1")[0], 0)
 
     def drive(self, body: str, *, env: dict | None = None) -> dict:
         script = "BODY = " + repr(body) + "\n" + _SUP_PREAMBLE
-        full_env = dict(os.environ)
+        context = _test_resources(self)[0]
+        full_env = test_child_environment(context, base=os.environ)
         full_env["KAIZEN_REPO_ROOT"] = str(self.root)
         full_env["KAIZEN_DIST_MODE"] = "observe"
         if env:
             full_env.update(env)
         proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, cwd=str(REPO_ROOT), env=full_env)
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"scratch supervisor exited {proc.returncode}; stdout={proc.stdout!r}; stderr={proc.stderr!r}",
+        )
         for line in proc.stdout.splitlines():
             if line.startswith("RESULT "):
                 return json.loads(line[len("RESULT "):])

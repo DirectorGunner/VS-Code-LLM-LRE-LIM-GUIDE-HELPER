@@ -5,11 +5,23 @@ import { SessionIndex, SessionListClient } from "../../extension/src/sessionInde
 
 class Client implements SessionListClient {
   calls: Array<Record<string, unknown> | undefined> = [];
+  pollCalls = 0;
+  historyCalls = 0;
   disposed = false;
   gate: Promise<Record<string, unknown>> | undefined;
   responses: Array<Record<string, unknown> | Error> = [];
 
-  async list(args?: { controller?: "driven" | "observed"; limit?: number }): Promise<Record<string, unknown>> {
+  pollList(args?: { controller?: "driven" | "observed"; limit?: number }): Promise<Record<string, unknown>> {
+    this.pollCalls += 1;
+    return this.read(args);
+  }
+
+  list(args?: { controller?: "driven" | "observed"; limit?: number }): Promise<Record<string, unknown>> {
+    this.historyCalls += 1;
+    return this.read(args);
+  }
+
+  private async read(args?: { controller?: "driven" | "observed"; limit?: number }): Promise<Record<string, unknown>> {
     this.calls.push(args);
     if (this.gate) return this.gate;
     const response = this.responses.shift() ?? { status: "OK", sessions: [] };
@@ -21,6 +33,16 @@ class Client implements SessionListClient {
     this.disposed = true;
   }
 }
+
+test("automatic refresh and explicit history refresh use distinct read authorities", async () => {
+  const client = new Client();
+  const index = new SessionIndex(client);
+  await index.refresh();
+  await index.refreshHistory();
+  assert.equal(client.pollCalls, 1);
+  assert.equal(client.historyCalls, 1);
+  assert.deepEqual(client.calls, [{ limit: 1_000 }, { limit: 1_000 }]);
+});
 
 test("concurrent callers coalesce into one unfiltered session/list request", async () => {
   const client = new Client();

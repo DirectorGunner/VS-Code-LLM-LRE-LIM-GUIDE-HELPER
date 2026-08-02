@@ -90,7 +90,12 @@ def add_policy(args: Any) -> dict[str, Any]:
     record_id = new_id("pol")
     revision_id = new_id("polr")
     created = now()
-    is_test = 1 if getattr(args, "test", False) else 0
+    if getattr(args, "test", False):
+        raise KaizenDenied(
+            "DENIED_LEGACY_TEST_SURFACE_RETIRED",
+            {"required_action": "write test data through the retained tests table"},
+            exit_code=2,
+        )
     content_hash = utc_text_hash({"id": record_id, **fields})
     revision_hash = utc_text_hash({
         "id": revision_id,
@@ -119,7 +124,7 @@ def add_policy(args: Any) -> dict[str, Any]:
                 fields["writer_role"],
                 content_hash,
                 revision_id,
-                is_test,
+                0,
             ),
         )
         conn.execute(
@@ -151,7 +156,7 @@ def list_policies(args: Any) -> dict[str, Any]:
     limit = _limit(args, 20)
     rows = fetch_all(
         "SELECT id, status, scope, trigger, priority, title, summary, created_at FROM private_policy "
-        f"ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT ?",
+        f"WHERE is_test = 0 ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT ?",
         (limit,),
     )
     records = [_policy_row(row) for row in rows]
@@ -166,8 +171,8 @@ def query_policies(args: Any) -> dict[str, Any]:
     pattern = like_pattern(query)
     rows = fetch_all(
         "SELECT id, status, scope, trigger, priority, title, summary, created_at FROM private_policy "
-        "WHERE title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' "
-        "OR trigger LIKE ? ESCAPE '\\' OR scope LIKE ? ESCAPE '\\' "
+        "WHERE is_test = 0 AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' "
+        "OR body LIKE ? ESCAPE '\\' OR trigger LIKE ? ESCAPE '\\' OR scope LIKE ? ESCAPE '\\') "
         f"ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT ?",
         (pattern, pattern, pattern, pattern, pattern, _limit(args, 20)),
     )
@@ -180,7 +185,10 @@ def inspect_policy(args: Any) -> dict[str, Any]:
     record_id = getattr(args, "id", None)
     if not record_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one(f"SELECT {', '.join(_POLICY_COLUMNS)} FROM private_policy WHERE id = ?", (record_id,))
+    row = fetch_one(
+        f"SELECT {', '.join(_POLICY_COLUMNS)} FROM private_policy WHERE id = ? AND is_test = 0",
+        (record_id,),
+    )
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": "private_policy"}, exit_code=1)
     return {"status": "OK", "record": dict(zip(_POLICY_COLUMNS, row))}
@@ -193,13 +201,15 @@ def session_context(args: Any) -> dict[str, Any]:
     if trigger:
         rows = fetch_all(
             "SELECT id, scope, trigger, priority, title, summary, body, created_at FROM private_policy "
-            f"WHERE status = ? AND (trigger = ? OR trigger = ?) ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT ?",
+            f"WHERE status = ? AND is_test = 0 AND (trigger = ? OR trigger = ?) "
+            f"ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT ?",
             ("active", trigger, "session-start", limit),
         )
     else:
         rows = fetch_all(
             "SELECT id, scope, trigger, priority, title, summary, body, created_at FROM private_policy "
-            f"WHERE status = ? ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT ?",
+            f"WHERE status = ? AND is_test = 0 "
+            f"ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT ?",
             ("active", limit),
         )
     records = [

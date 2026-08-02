@@ -24,6 +24,7 @@ from ..evidence_support import (
     validate_text_fields,
     write_tx,
 )
+from ..legacy_test_rows import product_row_flag
 def _strip_html(raw: str) -> str:
     """Strip script/style then tags, unescape entities, collapse intra-line whitespace; lossy plain-text extraction."""
     no_scripts = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", raw)
@@ -268,6 +269,7 @@ def _semantic_chunk(
     return chunks
 def ingest_file(args: Any) -> dict[str, Any]:
     """E1 entry: resolve/gate path, extract text, one-tx write of source_lock + evidence_document + evidence_blocks; external ingests store sanitized `external:<basename>` origin; OK envelope shape."""
+    is_test = product_row_flag(args)
     allow_external = bool(getattr(args, "allow_external", False))
     path = resolve_user_path(
         getattr(args, "path", None),
@@ -337,7 +339,7 @@ def ingest_file(args: Any) -> dict[str, Any]:
                 getattr(args, "supersedes", None),
                 summary,
                 "",
-                1 if getattr(args, "test", False) else 0,
+                is_test,
             ),
         )
         conn.execute(
@@ -362,7 +364,7 @@ def ingest_file(args: Any) -> dict[str, Any]:
                 summary,
                 "",
                 doc_hash,
-                1 if getattr(args, "test", False) else 0,
+                is_test,
             ),
         )
         for index, (block_type, block_text) in enumerate(blocks):

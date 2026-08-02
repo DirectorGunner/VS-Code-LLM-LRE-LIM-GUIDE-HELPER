@@ -276,7 +276,10 @@ def _load_body(raw: Any) -> dict[str, Any] | None:
 
 
 def _assert_run_link(conn: Any, agent_run_id: str, session_id: str) -> None:
-    row = conn.execute("SELECT session_id FROM agent_runs WHERE id = ?", (agent_run_id,)).fetchone()
+    row = conn.execute(
+        "SELECT session_id FROM agent_runs WHERE id = ? AND is_test = 0",
+        (agent_run_id,),
+    ).fetchone()
     if row is None:
         raise KaizenDenied(
             "DENIED_AGENT_RUN_NOT_FOUND",
@@ -304,7 +307,9 @@ def _insert_event_conn(
     name: str | None = None,
 ) -> dict[str, Any]:
     existing = conn.execute(
-        "SELECT id, sequence_no FROM agent_events WHERE agent_run_id = ? AND source_event_id = ?",
+        "SELECT id, sequence_no FROM agent_events WHERE agent_run_id = ? AND source_event_id = ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
         (agent_run_id, source_event_id),
     ).fetchone()
     if existing is not None:
@@ -336,7 +341,9 @@ def _insert_event_conn(
          code, name, summary, body, content_hash),
     )
     landed = conn.execute(
-        "SELECT id, sequence_no FROM agent_events WHERE agent_run_id = ? AND source_event_id = ?",
+        "SELECT id, sequence_no FROM agent_events WHERE agent_run_id = ? AND source_event_id = ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
         (agent_run_id, source_event_id),
     ).fetchone()
     _refresh_cache(conn, agent_run_id)
@@ -346,7 +353,10 @@ def _insert_event_conn(
 def _active_open_conn(conn: Any, approval_id: str, agent_run_id: str) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT source_event_id, body, name, sequence_no FROM agent_events "
-        "WHERE agent_run_id = ? AND source_event_id LIKE ? ORDER BY sequence_no DESC LIMIT 1",
+        "WHERE agent_run_id = ? AND source_event_id LIKE ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
+        "ORDER BY sequence_no DESC LIMIT 1",
         (agent_run_id, f"approval:{approval_id}:open:%"),
     ).fetchone()
     if row is None:

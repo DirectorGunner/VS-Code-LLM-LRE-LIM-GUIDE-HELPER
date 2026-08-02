@@ -106,7 +106,8 @@ class ApprovalBrokerResolveReconcilePart:
 
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             row = conn.execute(
-                "SELECT session_id, correlation_id, state FROM approval_requests WHERE id = ?",
+                "SELECT session_id, correlation_id, state FROM approval_requests "
+                "WHERE id = ? AND is_test = 0",
                 (approval_id,),
             ).fetchone()
             if row is None:
@@ -217,7 +218,8 @@ class ApprovalBrokerResolveReconcilePart:
 
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             row = conn.execute(
-                "SELECT session_id, correlation_id, state FROM approval_requests WHERE id = ?",
+                "SELECT session_id, correlation_id, state FROM approval_requests "
+                "WHERE id = ? AND is_test = 0",
                 (approval_id,),
             ).fetchone()
             if row is None:
@@ -273,7 +275,8 @@ class ApprovalBrokerResolveReconcilePart:
             "FROM approval_requests a "
             "JOIN agent_runs r ON r.session_id = a.session_id "
             "JOIN agent_events e ON e.agent_run_id = r.id AND e.correlation_id = a.correlation_id "
-            "WHERE a.state = 'open' AND e.source_event_id LIKE ('approval:' || a.id || ':open:%') "
+            "WHERE a.state = 'open' AND a.is_test = 0 AND r.is_test = 0 "
+            "AND e.source_event_id LIKE ('approval:' || a.id || ':open:%') "
             "ORDER BY a.id, e.sequence_no DESC"
         )
         now_at = at or datetime.now(timezone.utc)

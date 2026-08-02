@@ -224,7 +224,7 @@ class RouteDecisionTest(unittest.TestCase):
         import tempfile
 
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-route-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         from tests._harness import kaizen
 
         self.assertEqual(kaizen(self.root, "K1")[0], 0)

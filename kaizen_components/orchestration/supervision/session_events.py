@@ -164,7 +164,10 @@ class SupervisorSessionEventsPart:
 
         rows = db.fetch_all(
             "SELECT sequence_no, event_kind, marker, summary, correlation_id, code, body "
-            "FROM agent_events WHERE agent_run_id = ? AND sequence_no > ? ORDER BY sequence_no LIMIT ?",
+            "FROM agent_events WHERE agent_run_id = ? AND sequence_no > ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
+            "ORDER BY sequence_no LIMIT ?",
             (agent_run_id, since, max(0, limit)),
         )
         events: list[dict[str, Any]] = []
@@ -204,7 +207,10 @@ class SupervisorSessionEventsPart:
         from ... import db
 
         try:
-            row = db.fetch_one("SELECT engine, model FROM agent_runs WHERE id = ?", (agent_run_id,))
+            row = db.fetch_one(
+                "SELECT engine, model FROM agent_runs WHERE id = ? AND is_test = 0",
+                (agent_run_id,),
+            )
         except Exception:  # noqa: BLE001 -- optional attribution must not make durable transcript unreadable
             return None
         if row is None:
@@ -243,7 +249,8 @@ class SupervisorSessionEventsPart:
 
         row = db.fetch_one(
             "SELECT ar.surface, s.controller FROM agent_runs ar "
-            "LEFT JOIN agent_sessions s ON s.id = ar.session_id WHERE ar.id = ?",
+            "LEFT JOIN agent_sessions s ON s.id = ar.session_id "
+            "WHERE ar.id = ? AND ar.is_test = 0 AND s.is_test = 0",
             (agent_run_id,),
         )
         if row and row[0] == "app-server":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .turn_launch import RECEIPT_CONFLICT_CODES
+from . import vendor_runtime
 
 from ..supervisor_core import (
     KaizenDenied,
@@ -15,9 +16,7 @@ from ..supervisor_core import (
     build_session_list,
     json,
     normalize_engine,
-    secrets,
     session_receipts,
-    shutil,
     threading,
 )
 
@@ -258,7 +257,9 @@ class SupervisorSessionCommandsPart:
         from ... import db
 
         def mutate(conn: Any, _attempt: int) -> dict[str, Any]:
-            if conn.execute("SELECT 1 FROM agent_sessions WHERE id = ?", (session_id,)).fetchone() is None:
+            if conn.execute(
+                "SELECT 1 FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,)
+            ).fetchone() is None:
                 raise KaizenDenied(
                     "DENIED_SESSION_NOT_FOUND",
                     {"session_id": session_id, "required_action": "select an existing durable thread"},
@@ -266,7 +267,8 @@ class SupervisorSessionCommandsPart:
                 )
             rating_updated_at = db.now() if rating is not None else None
             conn.execute(
-                "UPDATE agent_sessions SET user_rating = ?, user_rating_updated_at = ? WHERE id = ?",
+                "UPDATE agent_sessions SET user_rating = ?, user_rating_updated_at = ? "
+                "WHERE id = ? AND is_test = 0",
                 (rating, rating_updated_at, session_id),
             )
             return {
@@ -339,44 +341,45 @@ class SupervisorSessionCommandsPart:
         delete_steps: tuple[tuple[str, str, tuple[Any, ...]], ...] = (
             (
                 "eval_scores",
-                "trace_event_id IN (SELECT id FROM trace_events WHERE session_id = ?)",
+                "is_test = 0 AND trace_event_id IN ("
+                "SELECT id FROM trace_events WHERE session_id = ? AND is_test = 0)",
                 (session_id,),
             ),
-            ("trace_events", "session_id = ?", (session_id,)),
+            ("trace_events", "session_id = ? AND is_test = 0", (session_id,)),
             (
                 "provider_io_entries",
-                "session_id = ? OR agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ?) "
+                "agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0) "
                 "OR created_event_id IN (SELECT e.id FROM agent_events e JOIN agent_runs r "
-                "ON r.id = e.agent_run_id WHERE r.session_id = ?) "
+                "ON r.id = e.agent_run_id WHERE r.session_id = ? AND r.is_test = 0) "
                 "OR projected_event_id IN (SELECT e.id FROM agent_events e JOIN agent_runs r "
-                "ON r.id = e.agent_run_id WHERE r.session_id = ?)",
-                (session_id, session_id, session_id, session_id),
-            ),
-            (
-                "model_io_entries",
-                "session_id = ? OR agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ?) "
-                "OR created_event_id IN (SELECT e.id FROM agent_events e JOIN agent_runs r "
-                "ON r.id = e.agent_run_id WHERE r.session_id = ?)",
+                "ON r.id = e.agent_run_id WHERE r.session_id = ? AND r.is_test = 0)",
                 (session_id, session_id, session_id),
             ),
             (
+                "model_io_entries",
+                "agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0) "
+                "OR created_event_id IN (SELECT e.id FROM agent_events e JOIN agent_runs r "
+                "ON r.id = e.agent_run_id WHERE r.session_id = ? AND r.is_test = 0)",
+                (session_id, session_id),
+            ),
+            (
                 "agent_events",
-                "agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ?)",
+                "agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0)",
                 (session_id,),
             ),
-            ("agent_runs", "session_id = ?", (session_id,)),
-            ("user_instructions", "session_id = ?", (session_id,)),
-            ("goals", "session_id = ?", (session_id,)),
-            ("approval_requests", "session_id = ?", (session_id,)),
+            ("agent_runs", "session_id = ? AND is_test = 0", (session_id,)),
+            ("user_instructions", "session_id = ? AND is_test = 0", (session_id,)),
+            ("goals", "session_id = ? AND is_test = 0", (session_id,)),
+            ("approval_requests", "session_id = ? AND is_test = 0", (session_id,)),
             # ARC-068 receipts are part of the conversation's ownership closure: a receipt outliving
             # its pruned session would replay durable identifiers that no longer resolve.
-            ("session_request_receipts", "session_id = ?", (session_id,)),
-            ("agent_sessions", "id = ?", (session_id,)),
+            ("session_request_receipts", "session_id = ? AND is_test = 0", (session_id,)),
+            ("agent_sessions", "id = ? AND is_test = 0", (session_id,)),
         )
 
         def mutate(conn: Any, _attempt: int) -> dict[str, Any]:
             session = conn.execute(
-                "SELECT 1 FROM agent_sessions WHERE id = ?", (session_id,),
+                "SELECT 1 FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,),
             ).fetchone()
             if session is None:
                 raise KaizenDenied(
@@ -386,7 +389,7 @@ class SupervisorSessionCommandsPart:
                 )
             run_ids = [
                 str(row[0]) for row in conn.execute(
-                    "SELECT id FROM agent_runs WHERE session_id = ? ORDER BY created_at, id",
+                    "SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0 ORDER BY created_at, id",
                     (session_id,),
                 ).fetchall()
             ]
@@ -493,50 +496,23 @@ class SupervisorSessionCommandsPart:
     def _vendor_runtime_base(self) -> Path:
         """The one directory every vendor runtime root lives directly inside."""
 
-        return (self.repo_root / "AI" / "work" / "orchestration" / "runtime" / "vendor-driving").resolve()
+        return (self.repo_root / "AI" / "runtime" / "orchestration" / "runtime" / "vendor-driving").resolve()
 
     def _new_vendor_runtime(self, engine: str) -> tuple[Path, dict[str, str]]:
         """Create one D-workspace-only vendor home/temp root for preflight and real children."""
 
-        base = self._vendor_runtime_base()
-        root = (base / f"{engine}-{secrets.token_hex(12)}").resolve()
-        if base not in root.parents:
-            raise ValueError("vendor runtime escaped the workspace runtime root")
-        home = root / "home"
-        temp = root / "tmp"
-        appdata = home / "appdata"
-        localappdata = home / "localappdata"
-        config = home / "config"
-        for path in (temp, appdata, localappdata, config):
-            path.mkdir(parents=True, exist_ok=True)
-        env = {
-            "TEMP": str(temp),
-            "TMP": str(temp),
-            "TMPDIR": str(temp),
-        }
-        if engine == "codex":
-            env.update({
-                "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(appdata),
-                "LOCALAPPDATA": str(localappdata), "XDG_CONFIG_HOME": str(config),
-            })
-            env["CODEX_HOME"] = str(home / "codex")
-        return root, env
+        return vendor_runtime.new_vendor_runtime(self._vendor_runtime_base(), engine)
+
+    @staticmethod
+    def _retire_empty_runtime_base(base: Path) -> None:
+        """Remove an empty shared vendor parent while preserving every concurrent child."""
+
+        vendor_runtime.retire_empty_runtime_base(base)
 
     def _cleanup_vendor_runtime(self, adapter: Any) -> None:
-        root_value = getattr(adapter, "_kaizen_vendor_runtime", None)
-        if not root_value:
-            return
-        base = self._vendor_runtime_base()
-        try:
-            root = Path(root_value).resolve()
-            if root != base and base in root.parents:
-                shutil.rmtree(root, ignore_errors=True)
-        except OSError:
-            pass
-        try:
-            setattr(adapter, "_kaizen_vendor_runtime", None)
-        except Exception:  # noqa: BLE001 -- cleanup metadata is best-effort
-            pass
+        vendor_runtime.cleanup_vendor_runtime(
+            self._vendor_runtime_base(), adapter, self._retire_empty_runtime_base,
+        )
 
     def _vendor_runtime_key(self, adapter: Any) -> str | None:
         """The BOUNDED leaf name of one adapter's vendor runtime, never its absolute path.
@@ -547,14 +523,7 @@ class SupervisorSessionCommandsPart:
         name that would later resolve somewhere else.
         """
 
-        root_value = getattr(adapter, "_kaizen_vendor_runtime", None)
-        if not root_value:
-            return None
-        try:
-            root = Path(root_value).resolve()
-        except OSError:
-            return None
-        return root.name if root.parent == self._vendor_runtime_base() else None
+        return vendor_runtime.vendor_runtime_key(self._vendor_runtime_base(), adapter)
 
     def _discard_vendor_runtime_key(self, key: Any) -> bool:
         """Remove one vendor runtime directory named by its leaf key, containment re-proven here.
@@ -564,17 +533,7 @@ class SupervisorSessionCommandsPart:
         under this workspace's vendor-driving base before anything is removed.
         """
 
-        if not isinstance(key, str) or not (1 <= len(key) <= 64) or not all(
-            char.isascii() and (char.isalnum() or char in "-_") for char in key
-        ):
-            return False
-        base = self._vendor_runtime_base()
-        try:
-            root = (base / key).resolve()
-            if root == base or root.parent != base:
-                return False
-            shutil.rmtree(root, ignore_errors=True)
-        except OSError:
-            return False
-        return True
+        return vendor_runtime.discard_vendor_runtime_key(
+            self._vendor_runtime_base(), key, self._retire_empty_runtime_base,
+        )
 

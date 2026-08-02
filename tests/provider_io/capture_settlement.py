@@ -44,8 +44,12 @@ class ProviderCaptureSettlementTestPart1:
         ack = {"session_id": "session-1", "agent_run_id": "run-1"}
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
-        conn.execute("CREATE TABLE agent_sessions(id TEXT PRIMARY KEY,state TEXT)")
-        conn.execute("INSERT INTO agent_sessions VALUES ('session-1','open')")
+        conn.execute(
+            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY,state TEXT,is_test INTEGER NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO agent_sessions(id,state,is_test) VALUES ('session-1','open',0)"
+        )
         calls = {"writes": 0, "finalizes": 0}
 
         def finalize(_args):

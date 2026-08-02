@@ -102,6 +102,7 @@ export function sdkEnvironment(roots: { runtime: string; cache: string }): Recor
   env.TEMP = temporary;
   env.TMP = temporary;
   env.TMPDIR = temporary;
+  env.SQLITE_TMPDIR = temporary;
   env.XDG_CACHE_HOME = roots.cache;
   env.CLAUDE_AGENT_SDK_CLIENT_APP = "agent-kaizen";
   env.CLAUDE_CODE_ENABLE_TELEMETRY = "0";

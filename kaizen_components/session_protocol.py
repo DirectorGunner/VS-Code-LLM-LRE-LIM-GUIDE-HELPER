@@ -39,7 +39,7 @@ ARTIFACT_UNAVAILABLE_STATES = ("expired", "unavailable")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _ARTIFACT_REF_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
 _IMAGE_MEDIA_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
-_CACHE_SOURCE_ROOT = "ai/work/orchestration/ui-cache"
+_CACHE_SOURCE_ROOT = "ai/runtime/orchestration/ui-cache"
 
 
 class SessionProtocolError(ValueError):

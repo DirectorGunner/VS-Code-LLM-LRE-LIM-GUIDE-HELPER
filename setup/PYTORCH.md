@@ -104,4 +104,4 @@ python kaizen.py B6 --watch               # live-refresh view (loads nothing)
 support_scripts\model-monitor.cmd         # native GUI (system-wide GPU + Ollama panels)
 ```
 
-`tests\run-backend-tests.cmd` runs a preflight, auto-launches the GUI, runs the live backend tests, holds all four backends resident so the load is visible end-to-end, then purges any real-DB test rows through `K7`.
+`tests\run-backend-tests.cmd` runs a preflight, auto-launches the GUI, runs the live backend tests beneath the inherited test-run root, and holds all four backends resident so the load is visible end-to-end. Retained test-table rows remain intentionally; the runner never writes legacy production test rows or invokes a purge operation.

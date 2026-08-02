@@ -17,15 +17,13 @@ import {
   validateContextEnvelope,
 } from "../../extension/src/contextStager";
 import { SecureArtifactStore } from "../../extension/src/artifactStore";
+import { makeTestTempDir } from "./tempRoot";
 
-/** Create an auto-cleaned, UUID-scoped AI/work fixture and return both its repository and scratch roots. */
-async function workspace(t: { after(fn: () => Promise<void>): void }): Promise<{ repo: string; root: string }> {
-  const configuredRepo = process.env.KAIZEN_REPO_ROOT;
-  assert.ok(configuredRepo && path.isAbsolute(configuredRepo), "run through run-tests.mjs so KAIZEN_REPO_ROOT is pinned");
-  const repo = path.resolve(configuredRepo);
-  const root = path.join(repo, "AI", "work", "tmp", `extension-u3-${randomUUID()}`);
+/** Create a deterministic isolated repository component for file-ownership behavior. */
+async function workspace(_t: { after(fn: () => Promise<void>): void }): Promise<{ repo: string; root: string }> {
+  const repo = makeTestTempDir("context-repo-");
+  const root = path.join(repo, "workspace");
   await fs.mkdir(root, { recursive: true });
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
   return { repo, root };
 }
 
@@ -52,10 +50,8 @@ test("dirty Unicode selection is staged as exact UTF-8 end-exclusive bytes with 
   assert.equal(staged.tokensEstimate, Math.ceil(Buffer.byteLength(exact, "utf8") / 4));
   assert.equal(staged.absolutePath, await fs.realpath(source));
   assert.equal(staged.modifiedAt, undefined, "selections have no last-modified instant");
-  const cached = path.join(repo, "AI", "work", "orchestration", "ui-cache", "context", "sha256", digest);
-  t.after(() => fs.rm(cached, { force: true }));
+  const cached = path.join(repo, "AI", "runtime", "orchestration", "ui-cache", "context", "sha256", digest);
   const sidecar = `${cached}.meta.json`;
-  t.after(() => fs.rm(sidecar, { force: true }));
   assert.deepEqual(await fs.readFile(cached), Buffer.from(exact, "utf8"));
   assert.equal(JSON.parse(await fs.readFile(sidecar, "utf8")).origin, "selection");
 });
@@ -95,10 +91,6 @@ test("artifact metadata verification compares structured JSON values by value", 
   const metadata = { origin: { kind: "selection", tags: ["dirty", "unicode"] } };
   const staged = await store.store(content, metadata);
   const cache = path.dirname(staged.target);
-  t.after(async () => {
-    await fs.rm(staged.target, { force: true });
-    await fs.rm(path.join(cache, `${staged.sha256}.meta.json`), { force: true });
-  });
   await assert.doesNotReject(store.store(content, structuredClone(metadata)));
   const sidecar = JSON.parse(await fs.readFile(path.join(cache, `${staged.sha256}.meta.json`), "utf8"));
   assert.deepEqual(sidecar.origin, metadata.origin);
@@ -110,13 +102,12 @@ test("a precreated content-addressed symlink or junction is rejected before arti
   await fs.writeFile(source, "saved", "utf8");
   const exact = `redirect-${randomUUID()}`;
   const digest = createHash("sha256").update(Buffer.from(exact, "utf8")).digest("hex");
-  const cache = path.join(repo, "AI", "work", "orchestration", "ui-cache", "context", "sha256");
+  const cache = path.join(repo, "AI", "runtime", "orchestration", "ui-cache", "context", "sha256");
   const target = path.join(cache, digest);
   await fs.mkdir(cache, { recursive: true });
   const outside = path.join(root, "outside-object");
   await fs.writeFile(outside, exact, "utf8");
   let redirectedSentinel = outside;
-  t.after(() => fs.unlink(target).catch(() => undefined));
   try {
     await fs.symlink(outside, target, "file");
   } catch (error) {
@@ -159,8 +150,7 @@ test("file references have the exact daemon shape and reject outside/cache/repar
   await assert.rejects(stager.file("outside", path.resolve(repo, "..")), (error: unknown) =>
     error instanceof ContextStageError && error.code === "DENIED_CONTEXT_PATH_INVALID");
 
-  const cacheSource = path.join(repo, "AI", "work", "orchestration", "ui-cache", "context", "forbidden.txt");
-  t.after(() => fs.rm(cacheSource, { force: true }));
+  const cacheSource = path.join(repo, "AI", "runtime", "orchestration", "ui-cache", "context", "forbidden.txt");
   await fs.mkdir(path.dirname(cacheSource), { recursive: true });
   await fs.writeFile(cacheSource, "no", "utf8");
   await assert.rejects(stager.file("cache", cacheSource), (error: unknown) =>

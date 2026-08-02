@@ -26,7 +26,7 @@ from kaizen_components.orchestration.workspace_path_authority import WorkspacePa
 class DiffSnapshotManagerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-d3-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.manager = DiffSnapshotManager(self.root)
 
     def write(self, relative: str, content: bytes | str) -> Path:

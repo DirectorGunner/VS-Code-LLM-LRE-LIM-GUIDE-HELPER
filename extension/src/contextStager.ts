@@ -164,7 +164,7 @@ export class ContextStager {
     }
   }
 
-  /** Validate a workspace file reference; the ref carries the path only — the daemon reads the bytes at turn time and content-addresses them into AI/work/orchestration/ui-cache (audited 2026-07-22). */
+  /** Validate a workspace file reference; the ref carries the path only — the daemon reads the bytes at turn time and content-addresses them into AI/runtime/orchestration/ui-cache. */
   async file(id: string, absolutePath: string): Promise<StagedContext> {
     const source = await this.safeSource(absolutePath);
     const stat = await fs.stat(source.realPath);
@@ -309,7 +309,7 @@ export class ContextStager {
       throw new ContextStageError("DENIED_CONTEXT_IMPORT_DESTINATION", "The import copy must be saved inside the active workspace");
     }
     const relativePath = path.relative(root, target).replace(/\\/g, "/");
-    if (relativePath.toLocaleLowerCase().startsWith("ai/work/orchestration/ui-cache/")) {
+    if (relativePath.toLocaleLowerCase().startsWith("ai/runtime/orchestration/ui-cache/")) {
       throw new ContextStageError("DENIED_CONTEXT_IMPORT_DESTINATION", "Context imports cannot be saved inside the UI cache");
     }
     const parent = path.dirname(target);
@@ -366,7 +366,7 @@ export class ContextStager {
     if (!relativePath || relativePath.split("/").some((part) => !part || part === "..")) {
       throw new ContextStageError("DENIED_CONTEXT_PATH_INVALID", "Context source path is invalid");
     }
-    if (relativePath.toLocaleLowerCase().startsWith("ai/work/orchestration/ui-cache/")) {
+    if (relativePath.toLocaleLowerCase().startsWith("ai/runtime/orchestration/ui-cache/")) {
       throw new ContextStageError("DENIED_CONTEXT_PATH_INVALID", "Context sources cannot point into the UI cache");
     }
     return { realPath: realSource, relativePath };

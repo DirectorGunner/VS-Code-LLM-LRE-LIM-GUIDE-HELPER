@@ -162,5 +162,66 @@ class PromotionSmokeAbstentionTest(_PromotionFixture):
         result = self.promote()
         self.assertEqual(result["state"], "active")
         with self.funnel.wired():
-            sample = vector_store.self_smoke("code-vectors", scope="file", profile_key=2)
+            sample = vector_store.self_smoke(
+                "code-vectors", scope="file", profile_key=2, storage="float32",
+            )
         self.assertIsNone(sample["self_distance"])
+
+
+class PromotionFloat64SmokeTest(_PromotionFixture):
+    """The selected profile's storage type controls the native smoke table."""
+
+    def setUp(self) -> None:
+        clear_violations()
+        self.addCleanup(assert_no_violations)
+        root = temp_test_root("kaizen-smoke-f64-")
+        self.root = root.__enter__()
+        self.addCleanup(root.__exit__, None, None, None)
+        self.funnel = InProcessFunnel(self.root)
+        self.addCleanup(self.funnel.close)
+        from kaizen_components.code_vectors.profiles import _sha
+
+        hashes = {("file", 1): "a" * 64, ("line", 1): "b" * 64,
+                  ("file", 2): "c" * 64, ("line", 2): "d" * 64}
+        for scope in ("file", "line"):
+            seed_profile(
+                self.funnel, scope, 1, "active", profile_sha256=hashes[(scope, 1)],
+                storage="float64", activated=True,
+            )
+            seed_payload(self.funnel, scope, 1, 1, storage="float64")
+            seed_profile(
+                self.funnel, scope, 2, "ready", profile_sha256=hashes[(scope, 2)],
+                storage="float64",
+            )
+            seed_payload(self.funnel, scope, 2, 2, storage="float64")
+            if scope == "file":
+                for key in (1, 2):
+                    self.funnel.execute(
+                        "INSERT INTO code_vector_file_status "
+                        "(profile_key,file_id,source_sha256,token_count,context_limit,state,"
+                        "reason_code,last_checked) VALUES (?,?,?,4,32768,'ready',NULL,?)",
+                        (key, key, "d" * 64, EPOCH),
+                    )
+        seed_build_control(self.funnel, "awaiting_promotion", key=2, revision=1)
+        self.confirmation = _sha({
+            "file_profile_sha256": hashes[("file", 2)],
+            "line_profile_sha256": hashes[("line", 2)],
+            "inventory_revision": 1,
+        })
+
+    def test_float64_candidate_smokes_and_promotes_from_f64_tables(self) -> None:
+        result = self.promote()
+        self.assertEqual(result["state"], "active")
+        for scope in ("file", "line"):
+            self.assertEqual(
+                self.funnel.value(
+                    f"SELECT COUNT(*) FROM code_vector_{scope}_f64 WHERE profile_key=2"
+                ),
+                1,
+            )
+            self.assertEqual(
+                self.funnel.value(
+                    f"SELECT COUNT(*) FROM code_vector_{scope}_f64 WHERE profile_key=1"
+                ),
+                0,
+            )

@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests._fixture_isolation import inherited_test_root
+
 from tests.supervisor_deferral_cases.deferral_condition import (
     SupervisorHeldCollaboratorPart,
     SupervisorSurfaceArc043Part,
@@ -15,7 +17,7 @@ from kaizen_components.code_line_audit_reports import full_report, violations_re
 from kaizen_components.code_line_audit_scan import audit_file, discover_code_files
 
 
-WORK_ROOT = Path(__file__).resolve().parents[1] / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 
 
 class CodeLineAuditTest(unittest.TestCase):

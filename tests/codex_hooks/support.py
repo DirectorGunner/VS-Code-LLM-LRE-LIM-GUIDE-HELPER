@@ -31,7 +31,7 @@ from kaizen_components import db
 from kaizen_components.orchestration.supervisor import Supervisor
 
 sup = Supervisor(repo_root=Path(ROOT))
-sup._driven_test_records = True
+sup._live_test_authorized = True
 sup._gate_domains = {"model_provider_writes": {"evaluated": True, "ready": True}}
 out = {}
 exec(BODY)

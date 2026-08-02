@@ -7,7 +7,7 @@ Exit criteria proven here:
   auth_mode in {subscription, api-key}) -- the deferred M-CLAUDE Claude lane's value space;
 - the C4 state machine rejects re-deciding an already-decided approval;
 - Q8 validates a sample payload for each new record kind;
-- (K7 purge + op-coverage + Purpose parity are proven by their own suite files, which now
+- (retired-interface coverage + op-coverage + Purpose parity are proven by their own suite files, which now
   cover the C-family tables/ops via TEST_ROOT_TABLES / ALIASES / README.)
 """
 
@@ -330,8 +330,8 @@ class SessionRecordsTest(IsolatedDBTest):
             "dir/../parent.py",
             "dir//empty.py",
             "bad\x00path.py",
-            "AI/work/orchestration/ui-cache",
-            "ai/work/orchestration/ui-cache/context/object",
+            "AI/runtime/orchestration/ui-cache",
+            "ai/runtime/orchestration/ui-cache/context/object",
         ):
             with self.subTest(path=repr(path)):
                 with self.assertRaisesRegex(SessionProtocolError, "DENIED_CONTEXT_INVALID"):
@@ -532,22 +532,18 @@ class SessionRecordsTest(IsolatedDBTest):
             self.assertEqual(rc, 0, f"{kind}: {p}")
             self.assertTrue(p.get("valid"), f"{kind}: {p}")
 
-    def test_test_flag_purges(self):
-        # A --test session and its --test children are all is_test=1 -> K7 removes them.
-        sid = self._start_session()  # non-test session (kept)
-        rc, t = self.kz("C1", "--summary", "Throwaway session.", "--test")
+    def test_retired_test_interfaces_cannot_remove_normal_session(self):
+        rc, t = self.kz("C1", "--summary", "Isolated session.")
         self.assertEqual(rc, 0, t)
         tid = t["id"]
         for args in (
-            ("C2", "--session-id", tid, "--body", "throwaway", "--test"),
-            ("C3", "--session-id", tid, "--title", "tmp", "--summary", "throwaway goal.", "--test"),
-            ("C4", "--session-id", tid, "--summary", "throwaway approval.", "--test"),
+            ("C2", "--session-id", tid, "--body", "isolated"),
+            ("C3", "--session-id", tid, "--title", "tmp", "--summary", "isolated goal."),
+            ("C4", "--session-id", tid, "--summary", "isolated approval."),
         ):
             seed_rc, seed_payload = self.kz(*args)
             self.assertEqual(seed_rc, 0, seed_payload)
-        rc, purged = self.kz("K7")
-        self.assertEqual(rc, 0, purged)
-        self.assertEqual(purged["purged"].get("agent_sessions"), 1, purged)
-        # The kept session still reads.
-        rc, p = self.kz("C5", "--session-id", sid)
+        rc, retired = self.kz("K7")
+        self.assertEqual(rc, 2, retired)
+        rc, p = self.kz("C5", "--session-id", tid)
         self.assertEqual(rc, 0, p)

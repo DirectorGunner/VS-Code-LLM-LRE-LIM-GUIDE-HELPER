@@ -14,7 +14,7 @@ class CapabilitySnapshotTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-cap-snapshot-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.supervisor = supervisor_module.Supervisor(self.root)
         self.addCleanup(self._close)
 

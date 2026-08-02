@@ -13,7 +13,7 @@ from tests._harness import IsolatedDBTest, alias_codes, alias_names, kaizen, rea
 class HelpVersionTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-test-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
 
     def test_help_exits_zero(self):
         proc = run(self.root, "--help")
@@ -79,7 +79,7 @@ class RegistryParityTest(unittest.TestCase):
 class K0LookupTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-test-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
 
     def test_intent_query_finds_gotcha_add(self):
         rc, p = kaizen(self.root, "K0", "--query", "record a pitfall")
@@ -121,6 +121,11 @@ class DenialRemedyTest(IsolatedDBTest):
 
 
 class DispatchTest(IsolatedDBTest):
+    def setUp(self) -> None:
+        """Materialize the tracked work-root structure present in an ordinary checkout."""
+        super().setUp()
+        (self.root / "AI" / "work").mkdir()
+
     def test_every_alias_dispatches_without_unexpected_error(self):
         """Each op must reach a real dispatch branch: OK or a structured DENIED, never
         ERROR_UNEXPECTED and never a missing 'recognized but not implemented' denial."""

@@ -57,7 +57,7 @@ class ComfyDryRunTest(IsolatedDBTest):
 
     def test_workflow_file_alias(self):
         wf = self._workflow_path()
-        rc, p = self.kz("Y1", "--workflow-file", str(wf), "--template", "alias", "--dry-run", "--test", "--summary", "Alias.")
+        rc, p = self.kz("Y1", "--workflow-file", str(wf), "--template", "alias", "--dry-run", "--summary", "Alias.")
         self.assertEqual(rc, 0, p)
         self.assertEqual(p.get("seed"), "42424242", p)
 
@@ -96,7 +96,7 @@ class RouteRecordingTest(IsolatedDBTest):
         return path
 
     def test_dry_run_writes_api_route_row(self):
-        rc, p = self.kz("Y1", "--workflow-file", str(self._wf()), "--dry-run", "--test", "--summary", "Route.")
+        rc, p = self.kz("Y1", "--workflow-file", str(self._wf()), "--dry-run", "--summary", "Route.")
         self.assertEqual(rc, 0, p)
         self.assertEqual(p.get("route"), "api", p)
         rc2, p2 = self.kz("Y2", "--id", p["id"])
@@ -104,7 +104,7 @@ class RouteRecordingTest(IsolatedDBTest):
         self.assertEqual(p2["record"]["route_info"]["route"], "api", p2)
 
     def test_validate_conflicts_with_dry_run(self):
-        rc, p = self.kz("Y1", "--workflow-file", str(self._wf()), "--dry-run", "--validate", "--test", "--summary", "X.")
+        rc, p = self.kz("Y1", "--workflow-file", str(self._wf()), "--dry-run", "--validate", "--summary", "X.")
         self.assertEqual(rc, 2, p)
         self.assertEqual(p.get("code"), "DENIED_FLAG_CONFLICT", p)
 
@@ -121,7 +121,7 @@ class GenerateY8Test(IsolatedDBTest):
             "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "a {{PROMPT}} scene"}},
         })
         rc, p = self.kz("Y8", "--workflow-file", str(wf), "--template", "gen", "--prompt", "sunset",
-                        "--dry-run", "--test", "--summary", "Gen.")
+                        "--dry-run", "--summary", "Gen.")
         self.assertEqual(rc, 0, p)
         self.assertEqual(p.get("route"), "api", p)
         resolved = list((self.root / "AI" / "generation" / "gen").glob("y8-*.json"))
@@ -130,13 +130,13 @@ class GenerateY8Test(IsolatedDBTest):
 
     def test_placeholder_missing_denied(self):
         wf = self._wf(_WORKFLOW)  # no {{PROMPT}}
-        rc, p = self.kz("Y8", "--workflow-file", str(wf), "--prompt", "x", "--dry-run", "--test", "--summary", "M.")
+        rc, p = self.kz("Y8", "--workflow-file", str(wf), "--prompt", "x", "--dry-run", "--summary", "M.")
         self.assertEqual(rc, 2, p)
         self.assertEqual(p.get("code"), "DENIED_PROMPT_PLACEHOLDER_MISSING", p)
 
     def test_seed_override_recorded(self):
         wf = self._wf(_WORKFLOW)  # KSampler seed 42424242
-        rc, p = self.kz("Y8", "--workflow-file", str(wf), "--seed", "999", "--dry-run", "--test", "--summary", "S.")
+        rc, p = self.kz("Y8", "--workflow-file", str(wf), "--seed", "999", "--dry-run", "--summary", "S.")
         self.assertEqual(rc, 0, p)
         self.assertEqual(p.get("seed"), "999", p)
 

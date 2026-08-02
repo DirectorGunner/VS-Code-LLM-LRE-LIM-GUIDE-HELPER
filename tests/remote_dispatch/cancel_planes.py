@@ -175,7 +175,7 @@ class TwoPlaneDispatchLabTestPart1:
             "all_markers = [e['marker'] for e in sA2.coord_events() if e['event_kind'] == 'dispatch']\n"
             "resolutions = [e for e in sA2.coord_events() if e['event_kind'] == 'resolution' and e['marker'] == 'recorded']\n"
             "sA2.close()\n"
-            "shutil.rmtree(repoA, ignore_errors=True); shutil.rmtree(repoB, ignore_errors=True)\n"
+            "strict_remove(repoA); strict_remove(repoB)\n"
             "out = {\n"
             "  'b_markers': b_markers,\n"
             "  'reduced_state': reduced['state'],\n"

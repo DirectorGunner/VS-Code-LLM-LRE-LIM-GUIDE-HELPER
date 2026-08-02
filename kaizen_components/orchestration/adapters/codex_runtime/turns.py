@@ -12,7 +12,6 @@ from ..codex_support import (
     DENIED_PROFILE_UNSUPPORTED,
     DENIED_PROVIDER_IO_PERSISTENCE,
     DENIED_THREAD_LEASED,
-    RUNTIME_DIR,
     SUPPORTED_AUTH_MODES,
     SUPPORTED_PERMISSION_MODES,
     CodexAdapterError,
@@ -23,6 +22,7 @@ from ..codex_support import (
     neutralize_at_refs,
     os,
     policy,
+    permission_modes_for_capabilities,
     shlex,
     subprocess,
     sys,
@@ -201,12 +201,35 @@ class CodexAdapterTurnsPart:
         try:
             schema_caps = self._schema_capabilities
             if schema_caps is None:
-                schema_caps = schema_capabilities_from_installed(self._cmd, runtime_dir=RUNTIME_DIR)
+                schema_caps = schema_capabilities_from_installed(
+                    self._cmd,
+                    runtime_dir=self._schema_runtime_dir(),
+                )
                 self._schema_capabilities = dict(schema_caps)
             self._assert_schema_safety(schema_caps)
+            statically_admitted = permission_modes_for_capabilities(schema_caps)
+            if permission_mode not in statically_admitted:
+                raise CodexAdapterError(
+                    DENIED_PROFILE_UNSUPPORTED,
+                    field="permission_mode",
+                    permission_mode=permission_mode,
+                    supported=statically_admitted,
+                    required_action="choose a permission mode admitted by the measured Codex controls",
+                )
             self.start_session(cwd=policy_snapshot.workspace_root, profile=self._profile)
             self._require_orchestrate("open")
             self._runtime_models, self._runtime_config = self._probe_runtime_catalog()
+            runtime_admitted = permission_modes_for_capabilities(
+                schema_caps,
+                runtime_readiness=self._runtime_readiness,
+            )
+            if permission_mode not in runtime_admitted:
+                raise CodexAdapterError(
+                    DENIED_POLICY_GATE_UNAVAILABLE,
+                    permission_mode=permission_mode,
+                    supported=runtime_admitted,
+                    required_action="choose a permission mode admitted by the live containment gate",
+                )
 
             requested_model = self._profile.get("model")
             requested_effort = self._profile.get("reasoning_effort")

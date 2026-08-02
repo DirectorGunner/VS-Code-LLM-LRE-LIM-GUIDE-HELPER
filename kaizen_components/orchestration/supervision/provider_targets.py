@@ -260,7 +260,7 @@ class SupervisorProviderTargetsPart:
             capability_snapshots.upsert_provider_target_snapshot(
                 str(self.workspace_root),
                 snapshot,
-                test=getattr(self, "_driven_test_records", False),
+                test=False,
             )
         except Exception as error:  # noqa: BLE001 -- a record-plane failure keeps the live catalog
             self.log(f"Provider target snapshot persist failed: {type(error).__name__}")

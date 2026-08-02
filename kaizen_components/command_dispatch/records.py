@@ -27,7 +27,9 @@ from .dispatch import (
 from .parser import (
     build_parser,
 )
+from ..legacy_test_rows import product_row_flag
 def add_packet(args: argparse.Namespace, *, table: str, packet_type: str) -> dict[str, Any]:
+    is_test = product_row_flag(args)
     title = _text_arg(args, "title", f"{packet_type} packet")
     summary = _text_arg(args, "summary", "")
     body = _text_arg(args, "body", "")
@@ -61,7 +63,7 @@ def add_packet(args: argparse.Namespace, *, table: str, packet_type: str) -> dic
                 body,
                 payload_json,
                 content_hash,
-                1 if getattr(args, "test", False) else 0,
+                is_test,
             ),
         )
 
@@ -98,6 +100,7 @@ def source_dispatch(operation: str, args: argparse.Namespace) -> dict[str, Any]:
 
 
 def source_add(args: argparse.Namespace) -> dict[str, Any]:
+    is_test = product_row_flag(args)
     for field in ("source_id", "authority_tier", "url_or_repository", "summary"):
         if not getattr(args, field, None):
             raise KaizenDenied("DENIED_REQUIRED_FIELDS", {"fields": [field], "required_action": f"resubmit with --{field.replace('_', '-')}"}, exit_code=2)
@@ -145,7 +148,7 @@ def source_add(args: argparse.Namespace) -> dict[str, Any]:
                 args.supersedes,
                 args.summary,
                 body,
-                1 if getattr(args, "test", False) else 0,
+                is_test,
             ),
         )
 
@@ -158,7 +161,8 @@ def source_query(args: argparse.Namespace) -> dict[str, Any]:
     pattern = like_pattern(query)
     rows = db.fetch_all(
         "SELECT id, source_id, authority_tier, url_or_repository, version_or_commit, summary FROM source_locks "
-        "WHERE source_id LIKE ? ESCAPE '\\' OR url_or_repository LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' "
+        "WHERE is_test = 0 AND (source_id LIKE ? ESCAPE '\\' OR url_or_repository LIKE ? ESCAPE '\\' "
+        "OR summary LIKE ? ESCAPE '\\') "
         "ORDER BY created_at DESC LIMIT ?",
         (pattern, pattern, pattern, args.limit or 20),
     )
@@ -178,7 +182,7 @@ def source_inspect(args: argparse.Namespace) -> dict[str, Any]:
 def source_export(args: argparse.Namespace) -> dict[str, Any]:
     rows = db.fetch_all(
         "SELECT source_id, authority_tier, url_or_repository, version_or_commit, retrieved_at, content_hash, license, supersedes "
-        "FROM source_locks ORDER BY source_id"
+        "FROM source_locks WHERE is_test = 0 ORDER BY source_id"
     )
     data = {
         "generated_at": db.now(),
@@ -205,6 +209,7 @@ def source_export(args: argparse.Namespace) -> dict[str, Any]:
 def irl_dispatch(operation: str, args: argparse.Namespace) -> dict[str, Any]:
     if operation == "I5":
         return irl_report(args)
+    is_test = product_row_flag(args)
     event_types = {
         "I1": "review",
         "I2": "prediction",
@@ -228,7 +233,7 @@ def irl_dispatch(operation: str, args: argparse.Namespace) -> dict[str, Any]:
             "INSERT INTO irl_reviews (id, created_at, review_id, event_type, status, decision, summary, body, content_hash, is_test) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (record_id, created, review_id, event_type, args.status or "recorded", decision, summary, body, content_hash,
-             1 if getattr(args, "test", False) else 0),
+             is_test),
         )
 
     db.write_tx(op)
@@ -241,7 +246,7 @@ def irl_report(args: argparse.Namespace) -> dict[str, Any]:
         raise KaizenDenied("DENIED_REVIEW_ID_REQUIRED", {"required_action": "resubmit with --review-id"}, exit_code=2)
     rows = db.fetch_all(
         "SELECT id, created_at, event_type, status, decision, summary FROM irl_reviews "
-        "WHERE review_id = ? ORDER BY created_at",
+        "WHERE review_id = ? AND is_test = 0 ORDER BY created_at",
         (review_id,),
     )
     out_dir = EXPORT_ROOT / "reports"

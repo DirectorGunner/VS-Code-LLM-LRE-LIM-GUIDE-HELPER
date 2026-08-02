@@ -117,7 +117,7 @@ class DrivenShutdownRecoveryTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-shutdown-recovery-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
 
     def test_unproved_driven_child_is_retained_and_counted_until_retry(self) -> None:
         from kaizen_components.orchestration.session_drive import DrivenSession
@@ -158,7 +158,7 @@ class CrashSweepTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m1-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, _ = kaizen(self.root, "K1")
         self.assertEqual(rc, 0)
 

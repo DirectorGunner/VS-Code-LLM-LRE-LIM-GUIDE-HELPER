@@ -124,7 +124,16 @@ const resolveTextPack = () => uiText;
     fileSelection, fileSelectionToggle, fileSelectionActive, fileSelectionMenu, fileSelectionAnnouncement: element(), addImage: element(),
     discoverProviders: element(), kill: element(), composer: element(),
   };
-  const capability = { id: "local_llm", label: "Local", drivable: true, availability: { state: "available" }, models: [{ id: "m", label: "m", reasoning_efforts: [] }], platforms: [{ id: "ollama", label: "Ollama", protocol: "ollama", availability: { state: "available" }, models: [{ id: "m", label: "m", reasoning_efforts: [] }] }], default_platform: "ollama", auth_modes: ["none"], permission_modes: ["plan"], warnings: [], features: { governed_context: true, image_attachments: false }, workflowCapabilities: {} };
+  const capability = {
+    id: "local_llm", label: "Local", drivable: true, availability: { state: "available" },
+    models: [{ id: "m", label: "m", reasoning_efforts: [] }],
+    platforms: [{
+      id: "ollama", label: "Ollama", protocol: "ollama", availability: { state: "available" },
+      models: [{ id: "m", label: "m", reasoning_efforts: [] }],
+    }],
+    default_platform: "ollama", auth_modes: ["none"], permission_modes: ["plan"], warnings: [],
+    features: { governed_context: true, image_attachments: false }, workflowCapabilities: {},
+  };
   const base = {
     root: { available: true, source: "seeded", kaizenRoot: "D:\\workspace" }, connection: { state: "connected", changedAt: 1 }, view: { screen: "chat" },
     capabilities: [capability], selectedEngine: "local_llm", selectedProfile: { platform: "ollama", model: "m", permission_mode: "plan", auth_mode: "none" }, selectorsLocked: false,
@@ -262,7 +271,16 @@ test("UIX-005: model placeholder maps CAPABILITY_DISCOVERY_PENDING to a short la
 
   // Exercise the mapper: a platform target whose availability.code is CAPABILITY_DISCOVERY_PENDING renders the short label.
   const compiled = read("out", "webview", "profileControls.js").replace(/^import .*;$/gm, "").replace(/^export /gm, "");
-  const uiTextStub = `const uiText = { modelPlaceholder: { noProvider: "Select a provider first", discovering: "Discovering available models…", discoveryPending: "Model discovery pending", runtimeNotRunning: "Runtime not running", runtimeNotRunningTitle: "Runtime not running. Use the Play button beside Service or Fleet & Engines.", unavailable: "Provider unavailable", noInstalledModels: "No installed models found - Detect Services", noAvailableModels: "No available models found - Detect Services", providerDefaultPreflight: "Provider default (resolved before prompt)", ready: "Select a model to enable Send" } };\n`;
+  const uiTextStub = [
+    'const uiText = { modelPlaceholder: { noProvider: "Select a provider first", ',
+    'discovering: "Discovering available models…", discoveryPending: "Model discovery pending", ',
+    'runtimeNotRunning: "Runtime not running", ',
+    'runtimeNotRunningTitle: "Runtime not running. Use the Play button beside Service or Fleet & Engines.", ',
+    'unavailable: "Provider unavailable", noInstalledModels: "No installed models found - Detect Services", ',
+    'noAvailableModels: "No available models found - Detect Services", ',
+    'providerDefaultPreflight: "Provider default (resolved before prompt)", ',
+    'ready: "Select a model to enable Send" } };\n',
+  ].join("");
   const sandbox: Record<string, unknown> = {};
   vm.runInNewContext(uiTextStub + compiled + "\nglobalThis.modelPlaceholderForTest = modelPlaceholder;\nglobalThis.modelPlaceholderTitleForTest = modelPlaceholderTitle;\n", sandbox, { filename: "out/webview/profileControls.js" });
   const modelPlaceholder = sandbox.modelPlaceholderForTest as (target: unknown) => string;

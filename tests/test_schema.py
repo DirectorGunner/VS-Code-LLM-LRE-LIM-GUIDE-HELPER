@@ -675,10 +675,8 @@ def _engine_probe(repo_root, script: str) -> subprocess.CompletedProcess:
     """Run ``script`` in a child process whose ``KAIZEN_REPO_ROOT`` is the isolated plane.
 
     Out of process for the same reason ``_direct_sql`` is, plus one of its own: importing the engine
-    binds ``paths.REPO_ROOT`` once at import (``paths.py:17-18``), and ``db_support.py:38`` calls
-    ``ensure_runtime_dirs()`` at import, which rewrites the process-global ``TEMP``/``TMP``/
-    ``TMPDIR``/``SQLITE_TMPDIR`` (``paths.py:56-64``). In-process that would redirect the temp
-    directory for every later test in the same runner; a child contains it.
+    binds ``paths.REPO_ROOT`` once. A child therefore gives this probe an independent path projection
+    without rebinding the already-imported test process.
     """
     env = dict(os.environ)
     env["KAIZEN_REPO_ROOT"] = str(repo_root)
@@ -793,8 +791,11 @@ class ControlDurabilityPolicyTest(IsolatedDBTest):
         # The shards set no `synchronous` at all, so they keep the driver default; the scope
         # obligation is that 2.5 leaves them alone and that no client can introduce one either.
         self.assertNotIn("synchronous", self._policy()["shard_pragmas"])
-        source = (REPO_ROOT / "kaizen_components" / "vector_funnel.py").read_text(encoding="utf-8")
-        self.assertNotIn("PRAGMA synchronous", source)
+        sources = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (REPO_ROOT / "kaizen_components").glob("vector_funnel*.py")
+        )
+        self.assertNotIn("PRAGMA synchronous", sources)
 
 
 class ControlDurabilityDrillTest(IsolatedDBTest):

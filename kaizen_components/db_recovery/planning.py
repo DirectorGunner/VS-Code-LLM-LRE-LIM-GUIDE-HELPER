@@ -70,8 +70,8 @@ class RestoreTargets:
             rescue_root=root / "AI" / "db" / "restore-rescue",
             target_db=root / "AI" / "db" / "kaizen.db",
             vectors_root=root / "AI" / "db" / "vectors",
-            vector_runtime_root=root / "AI" / "work" / "orchestration" / "vector",
-            supervisor_pidfile=root / "AI" / "work" / "orchestration" / "runtime" / "supervisor.pid",
+            vector_runtime_root=root / "AI" / "runtime" / "orchestration" / "vector",
+            supervisor_pidfile=root / "AI" / "runtime" / "orchestration" / "runtime" / "supervisor.pid",
         )
 
 

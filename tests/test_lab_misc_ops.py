@@ -241,6 +241,25 @@ class EvidenceInspectTest(IsolatedDBTest):
         self.assertEqual(p["record"]["content_hash"], sha, p)
         self.assertEqual(p["record"]["url_or_repository"], "evidence-note.md", p)
 
+    def test_e5_embedding_coverage_does_not_start_a_funnel(self):
+        note = self.root / "evidence-funnel-note.md"
+        note.write_text("# Heading\n\nEvidence coverage paragraph.\n", encoding="utf-8")
+        rc, ingested = self.kz(
+            "E1", "--path", str(note), "--summary", "Ingest evidence for E5 lifecycle coverage."
+        )
+        self.assertEqual(rc, 0, ingested)
+        rc, chunked = self.kz("E3", "--id", ingested["id"])
+        self.assertEqual(rc, 0, chunked)
+
+        runtime = self.root / "AI" / "runtime" / "orchestration" / "vector" / "evidence"
+        self.assertFalse(runtime.exists(), runtime)
+        rc, inspected = self.kz("E5", "--id", ingested["id"])
+        self.assertEqual(rc, 2, inspected)
+        self.assertEqual(inspected.get("code"), "VECTOR_FUNNEL_UNAVAILABLE", inspected)
+        self.assertFalse(runtime.exists(), runtime)
+        self.assertFalse((runtime / "funnel.json").exists(), runtime)
+        self.assertFalse((runtime / "funnel.token").exists(), runtime)
+
     def test_e5_requires_id_and_validates_kind(self):
         rc, p = self.kz("E5")
         self.assertEqual(rc, 2, p)

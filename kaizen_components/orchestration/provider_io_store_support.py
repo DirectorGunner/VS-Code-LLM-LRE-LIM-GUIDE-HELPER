@@ -242,11 +242,15 @@ class ProviderIOStore:
                 created_at=created_at,
             )
             occurrence_row = conn.execute(
-                f"SELECT {_SELECT} FROM provider_io_entries WHERE id = ?",
+                f"SELECT {_SELECT} FROM provider_io_entries WHERE id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs r "
+                "WHERE r.id = provider_io_entries.agent_run_id AND r.is_test = 0)",
                 (occurrence_ack["provider_io_id"],),
             ).fetchone()
             gap_row = conn.execute(
-                f"SELECT {_SELECT} FROM provider_io_entries WHERE id = ?",
+                f"SELECT {_SELECT} FROM provider_io_entries WHERE id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs r "
+                "WHERE r.id = provider_io_entries.agent_run_id AND r.is_test = 0)",
                 (gap_ack["provider_io_id"],),
             ).fetchone()
             if occurrence_row is None or gap_row is None:
@@ -279,7 +283,9 @@ class ProviderIOStore:
             if isinstance(index, bool) or not isinstance(index, int) or index < 0:
                 _deny("DENIED_PROVIDER_IO_CHUNK_ORDER", "index must be a nonnegative integer")
             row = db.fetch_one(
-                f"SELECT {_SELECT} FROM provider_io_entries WHERE id = ?",
+                f"SELECT {_SELECT} FROM provider_io_entries WHERE id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs r "
+                "WHERE r.id = provider_io_entries.agent_run_id AND r.is_test = 0)",
                 (args.get("provider_io_id"),),
             )
             if row is None:
@@ -323,7 +329,8 @@ class ProviderIOStore:
             cursor = db.fetch_one(
                 "SELECT e.rowid FROM provider_io_entries p "
                 "JOIN agent_events e ON e.id = p.created_event_id "
-                f"WHERE p.id = ? AND p.{scope_column} = ?",
+                "JOIN agent_runs r ON r.id = p.agent_run_id "
+                f"WHERE p.id = ? AND p.{scope_column} = ? AND r.is_test = 0",
                 (args["after_id"], scope_value),
             )
             if cursor is None:
@@ -334,7 +341,8 @@ class ProviderIOStore:
         rows = db.fetch_all(
             f"SELECT {_QUALIFIED_SELECT} FROM provider_io_entries p "
             "JOIN agent_events e ON e.id = p.created_event_id "
-            f"WHERE p.{scope_column} = ?{cursor_sql} ORDER BY e.rowid LIMIT ?",
+            "JOIN agent_runs r ON r.id = p.agent_run_id "
+            f"WHERE p.{scope_column} = ? AND r.is_test = 0{cursor_sql} ORDER BY e.rowid LIMIT ?",
             tuple(params),
         )
         entries = [self._public_entry(_row_dict(row)) for row in rows[:limit]]

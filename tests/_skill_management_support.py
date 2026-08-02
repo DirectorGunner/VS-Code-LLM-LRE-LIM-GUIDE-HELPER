@@ -7,20 +7,19 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRATCH_ROOT = REPO_ROOT / "AI" / "work" / "skill-management-tests"
 SCRIPT = REPO_ROOT / "support_scripts" / "skill_manager.py"
 
 sys.path.insert(0, str(REPO_ROOT))
 
 import support_scripts.skill_management.links as link_module  # noqa: E402
 import support_scripts.skill_management.policy as policy_module  # noqa: E402
+from tests._fixture_isolation import temp_test_root  # noqa: E402
 from support_scripts.skill_management import (  # noqa: E402
     SkillManagementError,
     apply_index_plan,
@@ -157,12 +156,10 @@ def create_file_link(path: Path, target: Path) -> None:
 
 class ScratchTest(unittest.TestCase):
     def setUp(self) -> None:
-        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
-        self.root = Path(tempfile.mkdtemp(prefix="case-", dir=str(SCRATCH_ROOT)))
+        self.root = self.enterContext(temp_test_root(prefix="skill_management-"))
         self.project = self.root / "project"
         self.store = self.root / "store"
         self.project.mkdir()
         self.store.mkdir()
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
 
 __all__ = tuple(name for name in globals() if not name.startswith('__'))

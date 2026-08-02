@@ -8,6 +8,7 @@ from typing import Any
 from .db import fetch_all, fetch_one, new_id, write_tx
 from .denials import KaizenDenied
 from .hashing import file_sha256, utc_text_hash
+from .legacy_test_rows import product_row_flag
 from .paths import EXPORT_ROOT, repo_relative
 from .policy_records import PRIORITY_ORDER_SQL
 from .text_search import like_pattern
@@ -52,6 +53,7 @@ _BLOCKING_CONCLUSIONS = ("VERIFICATION_FAILED", "NEEDS_HUMAN_DECISION", "STRUCTU
 
 def make_report(args: Any) -> dict[str, Any]:
     """Builds an R1-R11 markdown report under EXPORT_ROOT/reports, inserts a `reports` row, returns {status,id,path,rows,columns,sha256}; --severity/--actionability are R4(verification_events)-only; R11 requires --query. CONFIRMED."""
+    is_test = product_row_flag(args)
     operation = getattr(args, "operation")
     if operation not in REPORT_MAP:
         raise KaizenDenied(
@@ -100,12 +102,13 @@ def make_report(args: Any) -> dict[str, Any]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=window_days)).isoformat()
         conditions.append("created_at >= ?")
         params.append(cutoff)
-    where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+    where = (" AND " + " AND ".join(conditions)) if conditions else ""
     params.append(limit)
     extra_columns = _EXTRA_COLUMNS.get(table, [])
     select_columns = ["id", "created_at", *extra_columns, "summary"]
     rows = fetch_all(
-        f"SELECT {', '.join(select_columns)} FROM {table}{where} ORDER BY created_at DESC LIMIT ?",
+        f"SELECT {', '.join(select_columns)} FROM {table} WHERE is_test = 0{where} "
+        "ORDER BY created_at DESC LIMIT ?",
         tuple(params),
     )
     out_dir = EXPORT_ROOT / "reports"
@@ -137,7 +140,7 @@ def make_report(args: Any) -> dict[str, Any]:
                 repo_relative(path),
                 f"{report_type.title()} report with {len(rows)} rows.",
                 content_hash,
-                1 if getattr(args, "test", False) else 0,
+                is_test,
             ),
         )
 
@@ -167,30 +170,30 @@ def session_digest(args: Any) -> dict[str, Any]:
     limit = int(getattr(args, "limit", None) or 5)
     policies = fetch_all(
         "SELECT id, priority, trigger, title, summary, body FROM private_policy "
-        f"WHERE status = 'active' ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT 20"
+        f"WHERE status = 'active' AND is_test = 0 ORDER BY {PRIORITY_ORDER_SQL}, created_at DESC LIMIT 20"
     )
     policy_records = [
         {"id": r[0], "priority": r[1], "trigger": r[2], "title": r[3], "summary": r[4], "body": r[5]}
         for r in policies
     ]
     gotchas = fetch_all(
-        "SELECT id, title, summary, created_at FROM gotcha WHERE status = 'active' "
+        "SELECT id, title, summary, created_at FROM gotcha WHERE status = 'active' AND is_test = 0 "
         "ORDER BY created_at DESC LIMIT ?",
         (limit,),
     )
     placeholders = ", ".join("?" for _ in _BLOCKING_CONCLUSIONS)
     blockers = fetch_all(
         "SELECT id, task_id, conclusion, severity, actionability, summary, created_at "
-        f"FROM verification_events WHERE conclusion IN ({placeholders}) "
+        f"FROM verification_events WHERE conclusion IN ({placeholders}) AND is_test = 0 "
         "ORDER BY created_at DESC LIMIT ?",
         (*_BLOCKING_CONCLUSIONS, limit),
     )
     learned = fetch_all(
-        "SELECT id, title, summary, created_at FROM learned ORDER BY created_at DESC LIMIT ?",
+        "SELECT id, title, summary, created_at FROM learned WHERE is_test = 0 ORDER BY created_at DESC LIMIT ?",
         (limit,),
     )
     tasks = fetch_all(
-        "SELECT id, title, status, summary, updated_at FROM tasks WHERE status = 'active' "
+        "SELECT id, title, status, summary, updated_at FROM tasks WHERE status = 'active' AND is_test = 0 "
         "ORDER BY updated_at DESC LIMIT ?",
         (limit,),
     )
@@ -198,24 +201,29 @@ def session_digest(args: Any) -> dict[str, Any]:
     # verifications this week" knows the harness is being written to but not verified.
     week_cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
     counts = {
-        "policies_active": int(fetch_one("SELECT COUNT(*) FROM private_policy WHERE status = 'active'")[0]),
-        "gotchas_active": int(fetch_one("SELECT COUNT(*) FROM gotcha WHERE status = 'active'")[0]),
-        "blocking_verifications": int(
-            fetch_one(f"SELECT COUNT(*) FROM verification_events WHERE conclusion IN ({placeholders})", _BLOCKING_CONCLUSIONS)[0]
+        "policies_active": int(
+            fetch_one("SELECT COUNT(*) FROM private_policy WHERE status = 'active' AND is_test = 0")[0]
         ),
-        "learned_total": int(fetch_one("SELECT COUNT(*) FROM learned")[0]),
-        "tasks_active": int(fetch_one("SELECT COUNT(*) FROM tasks WHERE status = 'active'")[0]),
+        "gotchas_active": int(fetch_one("SELECT COUNT(*) FROM gotcha WHERE status = 'active' AND is_test = 0")[0]),
+        "blocking_verifications": int(
+            fetch_one(
+                f"SELECT COUNT(*) FROM verification_events WHERE conclusion IN ({placeholders}) AND is_test = 0",
+                _BLOCKING_CONCLUSIONS,
+            )[0]
+        ),
+        "learned_total": int(fetch_one("SELECT COUNT(*) FROM learned WHERE is_test = 0")[0]),
+        "tasks_active": int(fetch_one("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND is_test = 0")[0]),
         "active_tasks_without_ledger": int(
             fetch_one(
-                "SELECT COUNT(*) FROM tasks WHERE status = 'active' AND id NOT IN "
-                "(SELECT DISTINCT task_id FROM ledger_events WHERE task_id IS NOT NULL)"
+                "SELECT COUNT(*) FROM tasks WHERE status = 'active' AND is_test = 0 AND id NOT IN "
+                "(SELECT DISTINCT task_id FROM ledger_events WHERE task_id IS NOT NULL AND is_test = 0)"
             )[0]
         ),
         "ledger_events_last_7d": int(
-            fetch_one("SELECT COUNT(*) FROM ledger_events WHERE created_at >= ?", (week_cutoff,))[0]
+            fetch_one("SELECT COUNT(*) FROM ledger_events WHERE created_at >= ? AND is_test = 0", (week_cutoff,))[0]
         ),
         "verifications_last_7d": int(
-            fetch_one("SELECT COUNT(*) FROM verification_events WHERE created_at >= ?", (week_cutoff,))[0]
+            fetch_one("SELECT COUNT(*) FROM verification_events WHERE created_at >= ? AND is_test = 0", (week_cutoff,))[0]
         ),
     }
     # Orchestration ledger visibility (T5-T8): active runs, off-screen approvals, live children, and
@@ -290,6 +298,7 @@ def _fleet_digest_section(limit: int) -> dict[str, Any] | None:
         section["metrics"] = _route(
             "fleet/metrics",
             {"run": lambda store: fleet_metrics_mod.fleet_metrics(store), "wire": {}},
+            readonly=True,
         )
     except Exception as error:  # noqa: BLE001 -- metrics are advisory
         section["metrics"] = {"status": "unavailable", "reason": type(error).__name__}

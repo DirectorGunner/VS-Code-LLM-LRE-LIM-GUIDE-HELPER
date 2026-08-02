@@ -90,6 +90,7 @@ from .codex_support import (
     neutralize_at_refs,
     os,
     parse_user_agent_version,
+    permission_modes_for_capabilities,
     policy,
     probe_method_surface,
     probe_schema_capabilities,
@@ -192,12 +193,12 @@ def probe_exact_capability(
         "default_model": None,
         "default_reasoning_effort": None,
         "auth_modes": list(SUPPORTED_AUTH_MODES),
-        "permission_modes": list(SUPPORTED_PERMISSION_MODES),
+        "permission_modes": [],
         "warnings": ["No provider thread or turn was started."],
         "provenance": provenance,
     }
     schema_command = direct[:-1] if direct[-1] == "app-server" else direct
-    schema_runtime = workspace / "AI" / "work" / "orchestration" / "runtime" / "codex-capability-schema"
+    schema_runtime = workspace / "AI" / "runtime" / "orchestration" / "runtime" / "codex-capability-schema"
     adapter: CodexAdapter | None = None
     try:
         schema = schema_capabilities_from_installed(
@@ -214,7 +215,7 @@ def probe_exact_capability(
             logger=logger or (lambda _message: None),
             env=env,
             codex_home=str(
-                workspace / "AI" / "work" / "orchestration" / "runtime" / "codex-capability"
+                workspace / "AI" / "runtime" / "orchestration" / "runtime" / "codex-capability"
             ),
             request_timeout=float(timeout),
             turn_timeout=float(timeout),
@@ -228,6 +229,10 @@ def probe_exact_capability(
                 required_action="upgrade Codex to the supported app-server version floor",
             )
         models, config = adapter._probe_runtime_catalog()
+        modes = permission_modes_for_capabilities(
+            schema,
+            runtime_readiness=adapter._runtime_readiness,
+        )
         model_ids = {str(model["id"]) for model in models}
         configured = config.get("model")
         default_model = str(configured) if isinstance(configured, str) and configured in model_ids else next(
@@ -264,6 +269,7 @@ def probe_exact_capability(
                     "code": DENIED_MODEL_REQUIRED,
                     "message": "Codex reported no exact selectable models.",
                 },
+                "permission_modes": modes,
                 "provenance": provenance,
             }
         return {
@@ -273,6 +279,7 @@ def probe_exact_capability(
             "models": models,
             "default_model": default_model,
             "default_reasoning_effort": default_effort,
+            "permission_modes": modes,
             "provenance": provenance,
         }
     except Exception as error:  # noqa: BLE001 -- capability discovery is a non-throwing API surface
@@ -339,7 +346,8 @@ def installed_capability(
             "permission_modes": [],
             "warnings": ["Upgrade Codex before enabling driven sessions."],
         }
-    if not caps.get("pre_tool_command_hook") or not caps.get("bounded_read_access"):
+    modes = permission_modes_for_capabilities(caps)
+    if not modes:
         return {
             **base,
             "drivable": False,
@@ -356,7 +364,6 @@ def installed_capability(
                 "Upgrade to a Codex app-server build with bounded read access. Full remains unsupported."
             ],
         }
-    modes = permission_modes_for_capabilities(caps)
     warnings = ["Full is unavailable because it cannot preserve the invariant floor."]
     if "agent" not in modes:
         warnings.append(
@@ -377,18 +384,3 @@ def installed_capability(
         "permission_modes": modes,
         "warnings": warnings,
     }
-
-
-def permission_modes_for_capabilities(caps: Mapping[str, Any]) -> list[str]:
-    """The permission modes a MEASURED installed build can actually carry (ARC-065 sentence 2).
-
-    TWO controls gate ``agent``, and both are refusals ``open`` already performs, so a descriptor that
-    named either one would be the aspirational label ARC-065 forbids. Post-action attestation needs a
-    PostToolUse command hook. The mutation-capable path additionally needs a sandbox readiness
-    measurement, and a platform with no readiness probe measures the ``unmeasured`` sentinel that
-    ``_assert_sandbox_containment`` refuses -- for that path, and only that path. Either way the
-    read-only modes stay, explicitly labelled rather than the build being reported wholly undrivable."""
-    if caps.get("post_tool_command_hook") and sandbox_readiness_probe_exists():
-        return list(SUPPORTED_PERMISSION_MODES)
-    return [mode for mode in SUPPORTED_PERMISSION_MODES if mode != "agent"]
-

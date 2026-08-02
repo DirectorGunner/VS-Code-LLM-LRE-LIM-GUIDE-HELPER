@@ -29,6 +29,7 @@ from ..policy_support import (
     validate_record,
     write_tx,
 )
+from ...legacy_test_rows import reject_legacy_test_write
 def canonicalize_path(raw: str | None, cwd: str | None = None) -> str | None:
     r"""Canonical comparison form of a raw path token, platform-independent.
 
@@ -176,7 +177,8 @@ def load_protected_paths() -> list[str]:
     (body = one path prefix per line). CONNECT-PER-CALL via fetch_all; the daemon loads these once at
     boot. Never hardcodes a real path -- the operator mints them through the X1 CLI op."""
     rows = fetch_all(
-        "SELECT body FROM private_policy WHERE status = 'active' AND trigger = 'protected-path'"
+        "SELECT body FROM private_policy "
+        "WHERE status = 'active' AND trigger = 'protected-path' AND is_test = 0"
     )
     prefixes: list[str] = []
     for (body,) in rows:
@@ -199,7 +201,7 @@ def _load_rules_with_count() -> tuple[list[dict[str, Any]], int]:
     """Load enabled authority rules and return valid rows plus the skipped-row count."""
     rows = fetch_all(
         "SELECT id, rule_type, verb, match_kind, pattern, engine, enabled FROM authority_rules "
-        "WHERE enabled = 1 ORDER BY created_at"
+        "WHERE enabled = 1 AND is_test = 0 ORDER BY created_at"
     )
     loaded: list[dict[str, Any]] = []
     skipped = 0
@@ -224,6 +226,7 @@ def _load_rules_with_count() -> tuple[list[dict[str, Any]], int]:
     return loaded, skipped
 def store_rule(rule: dict[str, Any], is_test: bool = False) -> str:
     """Persist one authority rule (validate_record + write_tx insert). Returns the new id."""
+    test_flag = reject_legacy_test_write(is_test)
     clean = {
         "rule_type": rule["rule_type"],
         "verb": rule["verb"],
@@ -237,8 +240,6 @@ def store_rule(rule: dict[str, Any], is_test: bool = False) -> str:
     created = now()
     enabled = 0 if rule.get("enabled") is False else 1
     content_hash = utc_text_hash({"id": record_id, **clean})
-    test_flag = 1 if is_test else 0
-
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
             "INSERT INTO authority_rules "
@@ -259,7 +260,7 @@ def _open_approval_id(session_id: str, correlation_id: str) -> str | None:
 def _approval_ids(session_id: str, correlation_id: str, *, state: str | None = None) -> list[str]:
     """Newest-first C4 ids scoped to the public approval alternate key."""
 
-    sql = "SELECT id FROM approval_requests WHERE session_id = ? AND correlation_id = ?"
+    sql = "SELECT id FROM approval_requests WHERE session_id = ? AND correlation_id = ? AND is_test = 0"
     params: tuple[str, ...] = (session_id, correlation_id)
     if state is not None:
         sql += " AND state = ?"

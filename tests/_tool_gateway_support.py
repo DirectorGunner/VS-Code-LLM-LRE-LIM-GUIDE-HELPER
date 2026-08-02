@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.orchestration import children, policy
 from kaizen_components.orchestration.adapters import BrokerApprovalResult
 from kaizen_components.orchestration.proposal_executor import WorkspaceProposalExecutor
@@ -27,7 +29,7 @@ from kaizen_components.orchestration.tool_gateway import (
     ToolGateway,
 )
 
-WORK_ROOT = Path(__file__).resolve().parents[1] / "AI" / "work" / "tool-gateway-tests"
+WORK_ROOT = inherited_test_root() / "tool-gateway-tests"
 
 def _decision(result: str, *, invariant_id: str | None = None) -> policy.Decision:
     return policy.Decision(

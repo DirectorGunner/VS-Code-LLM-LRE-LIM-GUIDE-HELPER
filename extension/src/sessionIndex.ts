@@ -1,7 +1,8 @@
 /** One workspace session/list poll with fan-out to every conversation controller. */
 
-/** Client returning the full driven-and-observed session/list response. */
+/** Client separating automatic loopback-only polls from explicit history reads. */
 export interface SessionListClient {
+  pollList(args?: { controller?: "driven" | "observed"; limit?: number }): Promise<Record<string, unknown>>;
   list(args?: { controller?: "driven" | "observed"; limit?: number }): Promise<Record<string, unknown>>;
   dispose?(): void;
 }
@@ -22,6 +23,7 @@ export class SessionIndex {
   private errorValue: Error | undefined;
   private revisionValue = 0;
   private inFlight: Promise<SessionIndexUpdate> | undefined;
+  private historyInFlight: Promise<SessionIndexUpdate> | undefined;
   private readonly listeners = new Set<SessionIndexListener>();
 
   constructor(private readonly client: SessionListClient) {}
@@ -51,10 +53,20 @@ export class SessionIndex {
   /** Share an active poll or start one; completed polls never reject. */
   refresh(): Promise<SessionIndexUpdate> {
     if (this.inFlight) return this.inFlight;
-    const operation = this.poll().finally(() => {
+    const operation = this.poll((args) => this.client.pollList(args)).finally(() => {
       if (this.inFlight === operation) this.inFlight = undefined;
     });
     this.inFlight = operation;
+    return operation;
+  }
+
+  /** One coalesced explicit history refresh; only this session-list path may use CLI fallback. */
+  refreshHistory(): Promise<SessionIndexUpdate> {
+    if (this.historyInFlight) return this.historyInFlight;
+    const operation = this.poll((args) => this.client.list(args)).finally(() => {
+      if (this.historyInFlight === operation) this.historyInFlight = undefined;
+    });
+    this.historyInFlight = operation;
     return operation;
   }
 
@@ -64,10 +76,12 @@ export class SessionIndex {
   }
 
   /** Capture all errors, increment the revision, and broadcast a stable listener snapshot. */
-  private async poll(): Promise<SessionIndexUpdate> {
+  private async poll(
+    read: (args: { limit: number }) => Promise<Record<string, unknown>>,
+  ): Promise<SessionIndexUpdate> {
     try {
       // No controller filter: one response contains driven and observed sessions for all panels.
-      const response = await this.client.list({ limit: 1_000 });
+      const response = await read({ limit: 1_000 });
       if (!response || typeof response !== "object" || response.status !== "OK") {
         throw new SessionIndexError(response);
       }

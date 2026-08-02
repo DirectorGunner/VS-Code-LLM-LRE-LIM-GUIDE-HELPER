@@ -11,13 +11,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import ANY, patch
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.code_audit import reviewer
 from kaizen_components.code_audit.source_projection import strip_comments
 from kaizen_components.code_line_audit_scan import audit_file
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 FILENAME_GEN_PROMPT = tomllib.loads(
     (REPO_ROOT / "configuration.toml").read_text(encoding="utf-8")
 )["code_audit"]["filename_review"]["filename_gen_prompt"]

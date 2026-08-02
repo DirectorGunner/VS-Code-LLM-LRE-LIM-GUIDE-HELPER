@@ -377,7 +377,9 @@ class WorkflowJournalProofsPart:
         row = self._read_retry(lambda conn: conn.execute(
             "SELECT m.direction,m.boundary_kind,m.payload,m.payload_sha256,m.payload_bytes,m.delivery_state,"
             "m.turn_id,e.sequence_no FROM model_io_entries m JOIN agent_events e ON e.id = m.created_event_id "
-            "WHERE m.agent_run_id = ? AND m.id = ?",
+            "WHERE m.agent_run_id = ? AND m.id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = m.agent_run_id AND r.is_test = 0)",
             (agent_run_id, model_io_id),
         ).fetchone())
         if row is None:
@@ -412,7 +414,10 @@ class WorkflowJournalProofsPart:
         rows = self._read_retry(lambda conn: list(conn.execute(
             "SELECT payload,payload_sha256,payload_bytes,delivery_state FROM model_io_entries "
             "WHERE agent_run_id = ? AND turn_id = ? AND direction = 'inbound' "
-            "AND boundary_kind = 'callback_input' ORDER BY created_at,id LIMIT ?",
+            "AND boundary_kind = 'callback_input' "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = model_io_entries.agent_run_id AND r.is_test = 0) "
+            "ORDER BY created_at,id LIMIT ?",
             (agent_run_id, turn_id, MAX_WORKFLOW_HISTORY_EVENTS + 1),
         ).fetchall()))
         if len(rows) > MAX_WORKFLOW_HISTORY_EVENTS:

@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tests._harness import IsolatedDBTest  # noqa: E402
-from kaizen_components import comfyui  # noqa: E402
+from kaizen_components import comfy_runtime, comfyui  # noqa: E402
 from kaizen_components.denials import KaizenDenied  # noqa: E402
 
 _CLOSED = {"KAIZEN_COMFYUI_URL": "http://127.0.0.1:6"}
@@ -88,13 +88,36 @@ class RuntimeStatusTest(IsolatedDBTest):
         self.assertEqual(p.get("code"), "DENIED_ACTION_UNKNOWN", p)
 
     def test_stale_pidfile_stop_cleanup(self):
-        state = self.root / "AI" / "work" / "comfyui"
+        state = self.root / "AI" / "runtime" / "comfyui"
         state.mkdir(parents=True, exist_ok=True)
         (state / "runtime.json").write_text(json.dumps({"pid": 999999999, "port": 8188}), encoding="utf-8")
         rc, p = self.kz("Y6", "--action", "stop", env=_env(self.root / "ComfyUI"))
         self.assertEqual(rc, 0, p)
         self.assertTrue(p.get("stale_pidfile_removed"), p)
         self.assertFalse((state / "runtime.json").is_file(), "stale pidfile should be removed")
+
+    def test_start_routes_child_temp_cache_and_pycache_to_runtime_plane(self):
+        home = self.root / "ComfyUI"
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "main.py").write_text("# stub", encoding="utf-8")
+        python = home / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_text("", encoding="utf-8")
+        state = self.root / "AI" / "runtime" / "comfyui"
+        process = SimpleNamespace(pid=43210)
+        args = SimpleNamespace(endpoint="http://127.0.0.1:8188", timeout=1.0, probe_timeout=0.1)
+        with mock.patch.dict(os.environ, _env(home), clear=False), \
+                mock.patch.object(comfy_runtime, "_STATE_DIR", state), \
+                mock.patch.object(comfy_runtime, "_PIDFILE", state / "runtime.json"), \
+                mock.patch.object(comfy_runtime.subprocess, "Popen", return_value=process) as popen, \
+                mock.patch.object(comfy_runtime, "_probe_if_reachable", return_value={"system": {}}):
+            result = comfy_runtime.runtime_start(args)
+        self.assertEqual(result["pid"], process.pid)
+        child_env = popen.call_args.kwargs["env"]
+        for name in ("TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR"):
+            self.assertEqual(Path(child_env[name]), state / "tmp")
+        self.assertEqual(Path(child_env["XDG_CACHE_HOME"]), state / "cache")
+        self.assertEqual(Path(child_env["PYTHONPYCACHEPREFIX"]), state / "pycache")
 
 
 class ComfyEndpointBoundaryTest(unittest.TestCase):

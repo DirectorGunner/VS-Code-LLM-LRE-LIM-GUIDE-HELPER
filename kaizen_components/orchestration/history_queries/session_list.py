@@ -62,7 +62,7 @@ def build_session_list(
     derived_receipt_filter = (
         " AND EXISTS (SELECT 1 FROM agent_runs receipt_run "
         "JOIN agent_events receipt_event ON receipt_event.agent_run_id = receipt_run.id "
-        "WHERE receipt_run.session_id = agent_sessions.id "
+        "WHERE receipt_run.session_id = agent_sessions.id AND receipt_run.is_test = 0 "
         "AND receipt_event.event_kind = 'chat_message' AND receipt_event.marker = 'point' "
         "AND receipt_event.correlation_id = ? "
         "AND json_extract(CASE WHEN json_valid(receipt_event.body) THEN receipt_event.body ELSE '{}' END, '$.role') = 'user')"
@@ -75,7 +75,7 @@ def build_session_list(
     elif client_request_id:
         receipt_filter = derived_receipt_filter
         receipt_params = (client_request_id,)
-    where = f" WHERE {probe_filter}" + (" AND controller = ?" if stored_controller else "") + receipt_filter
+    where = f" AND {probe_filter}" + (" AND controller = ?" if stored_controller else "") + receipt_filter
     filter_params: tuple[Any, ...] = (_CLAUDE_CAPABILITY_PROBE_SUMMARY,) + (
         (stored_controller,) if stored_controller else ()
     ) + receipt_params
@@ -83,18 +83,23 @@ def build_session_list(
         "SELECT e.correlation_id, r.session_id, r.id FROM agent_events e "
         "JOIN agent_runs r ON r.id = e.agent_run_id "
         "WHERE e.event_kind = 'chat_message' AND e.marker = 'point' AND e.correlation_id = ? "
+        "AND r.is_test = 0 "
         "AND json_extract(CASE WHEN json_valid(e.body) THEN e.body ELSE '{}' END, '$.role') = 'user' "
         "ORDER BY e.created_at, e.sequence_no LIMIT 1",
         (client_request_id,),
     ) if client_request_id and receipt_row is None else None
-    total_row = db.fetch_one(f"SELECT COUNT(*) FROM agent_sessions{where}", filter_params)
+    total_row = db.fetch_one(
+        f"SELECT COUNT(*) FROM agent_sessions WHERE agent_sessions.is_test = 0{where}",
+        filter_params,
+    )
     total_sessions = int(total_row[0] if total_row else 0)
     params: tuple[Any, ...] = (*filter_params, limit)
     rows = db.fetch_all(
         "SELECT id, created_at, task_id, controller, mode, engine, auth_mode, state, "
         "requested_model, requested_reasoning_effort, permission_mode, profile_hash, summary, title, "
         "user_rating, user_rating_updated_at "
-        f"FROM agent_sessions{where} ORDER BY created_at DESC, id DESC LIMIT ?",
+        f"FROM agent_sessions WHERE agent_sessions.is_test = 0{where} "
+        "ORDER BY created_at DESC, id DESC LIMIT ?",
         params,
     )
     session_ids = [str(row[0]) for row in rows]
@@ -112,7 +117,7 @@ def build_session_list(
             "COUNT(*) OVER (PARTITION BY r.session_id) AS run_total, "
             "ROW_NUMBER() OVER (PARTITION BY r.session_id ORDER BY r.created_at DESC, r.id DESC) AS run_rank, "
             "ROW_NUMBER() OVER (PARTITION BY r.session_id ORDER BY r.created_at, r.id) AS started_rank "
-            f"FROM agent_runs r WHERE r.session_id IN ({placeholders})"
+            f"FROM agent_runs r WHERE r.session_id IN ({placeholders}) AND r.is_test = 0"
             "), edges AS (SELECT session_id, "
             "MAX(CASE WHEN started_rank = 1 THEN id END) AS started_run_id, "
             "MAX(CASE WHEN started_rank = 1 THEN engine END) AS started_engine, "
@@ -162,6 +167,8 @@ def build_session_list(
             "SELECT agent_run_id, id, created_at, sequence_no, event_kind, marker, correlation_id, code, "
             "CASE WHEN event_kind = 'profile' THEN body ELSE NULL END "
             f"FROM agent_events WHERE agent_run_id IN ({placeholders}) "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
             "ORDER BY agent_run_id, sequence_no",
             tuple(chunk),
         )
@@ -208,7 +215,7 @@ def build_session_list(
             "ROW_NUMBER() OVER (PARTITION BY r.session_id "
             "ORDER BY r.created_at, r.id, e.sequence_no) AS message_rank "
             "FROM agent_events e JOIN agent_runs r ON r.id = e.agent_run_id "
-            f"WHERE r.session_id IN ({placeholders}) AND e.event_kind = 'chat_message' "
+            f"WHERE r.session_id IN ({placeholders}) AND r.is_test = 0 AND e.event_kind = 'chat_message' "
             "AND json_extract(CASE WHEN json_valid(e.body) THEN e.body ELSE '{}' END, '$.role') = 'user'"
             ") WHERE message_rank = 1), session_facts AS ("
             "SELECT r.session_id, MAX(CASE WHEN e.event_kind = 'chat_message' "
@@ -218,7 +225,7 @@ def build_session_list(
             "e.marker = 'close_fail' OR e.code IN ('timed_out','ORPHAN_SWEEP_FINALIZED') "
             "OR substr(COALESCE(e.code, ''), 1, 7) = 'DENIED_') THEN 1 ELSE 0 END) AS has_errors "
             "FROM agent_runs r LEFT JOIN agent_events e ON e.agent_run_id = r.id "
-            f"WHERE r.session_id IN ({placeholders}) GROUP BY r.session_id) "
+            f"WHERE r.session_id IN ({placeholders}) AND r.is_test = 0 GROUP BY r.session_id) "
             "SELECT facts.session_id, first_user.message_text, facts.last_reply_at, facts.has_errors "
             "FROM session_facts facts LEFT JOIN first_user ON first_user.session_id = facts.session_id",
             (*chunk, *chunk),

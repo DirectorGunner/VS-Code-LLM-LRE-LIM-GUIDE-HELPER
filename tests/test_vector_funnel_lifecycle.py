@@ -18,18 +18,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests._harness import REPO_ROOT, IsolatedDBTest  # noqa: E402
 from kaizen_components.orchestration.children import pid_alive  # noqa: E402
 
-_STATUS_CLIENT = r'''
+_START_CLIENT = r'''
 import json
 from kaizen_components import vector_store
+vector_store.append_test_row(
+    "evidence", run_id="20260728T000000000000Z", sequence_no=1, record_kind="datum",
+    datum_kind="funnel_lifecycle", datum_key="start", producer="test_vector_funnel_lifecycle",
+    payload_json={"purpose": "start_fixture"},
+)
 print(json.dumps(vector_store.status("evidence")))
 '''
 
-# The code-vectors corpus is the one K1's integrity scan reaches, so its shard has to exist before
-# the scan has anything to open. One status op through the seam creates it (the funnel seeds the
-# shard schema on first open) and leaves a live funnel behind for the tests that want one.
-_CODE_STATUS_CLIENT = r'''
+_STOPPED_STATUS_CLIENT = r'''
 import json
 from kaizen_components import vector_store
+from kaizen_components.denials import KaizenDenied
+try:
+    vector_store.status("evidence")
+except KaizenDenied as error:
+    print(json.dumps(error.payload()))
+'''
+
+# The code-vectors corpus is the one K1's integrity scan reaches, so its shard has to exist before
+# the scan has anything to open. One retained test-row mutation creates it (the funnel seeds the
+# shard schema on first open) and leaves a live funnel behind for the tests that want one.
+_CODE_START_CLIENT = r'''
+import json
+from kaizen_components import vector_store
+vector_store.append_test_row(
+    "code-vectors", run_id="20260728T000000000000Z", sequence_no=1, record_kind="datum",
+    datum_kind="funnel_lifecycle", datum_key="start", producer="test_vector_funnel_lifecycle",
+    payload_json={"purpose": "start_fixture"},
+)
 print(json.dumps(vector_store.status("code-vectors")))
 '''
 
@@ -119,7 +139,7 @@ print(json.dumps({"ops": len(ops), "errors": errors, "swapped_bytes": swapped}))
 
 class FunnelLifecycleTest(IsolatedDBTest):
     def _runtime_dir(self) -> Path:
-        return Path(self.root) / "AI" / "work" / "orchestration" / "vector" / "evidence"
+        return Path(self.root) / "AI" / "runtime" / "orchestration" / "vector" / "evidence"
 
     def _client(self, script: str, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
         env = dict(os.environ)
@@ -137,6 +157,22 @@ class FunnelLifecycleTest(IsolatedDBTest):
         self.assertTrue(pid_alive(pid), f"funnel pid {pid} not alive")
         return pid
 
+    def _start_funnel(
+        self, extra_env: dict[str, str] | None = None,
+    ) -> tuple[subprocess.CompletedProcess, int | None]:
+        """Start through a retained mutation and register cleanup before assertions can fail."""
+        process = self._client(_START_CLIENT, extra_env=extra_env)
+        pidfile = self._runtime_dir() / "funnel.json"
+        pid = None
+        if pidfile.is_file():
+            try:
+                pid = int(json.loads(pidfile.read_text(encoding="utf-8"))["pid"])
+            except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
+                pid = None
+        if pid is not None:
+            self.addCleanup(self._ensure_dead, pid)
+        return process, pid
+
     def _ensure_dead(self, pid: int) -> None:
         """Teardown backstop: ask the funnel to stop, then require the process to be gone."""
         if pid_alive(pid):
@@ -153,16 +189,27 @@ class FunnelLifecycleTest(IsolatedDBTest):
             time.sleep(0.2)
         return not path.exists()
 
+    def test_stopped_status_read_does_not_start_or_create_a_funnel(self):
+        runtime = self._runtime_dir()
+        shard = Path(self.root) / "AI" / "db" / "vectors" / "evidence.db"
+        self.assertFalse(runtime.exists())
+        self.assertFalse(shard.exists())
+        process = self._client(_STOPPED_STATUS_CLIENT)
+        self.assertEqual(process.returncode, 0, process.stderr or process.stdout)
+        payload = json.loads(process.stdout.strip().splitlines()[-1])
+        self.assertEqual(payload.get("code"), "VECTOR_FUNNEL_UNAVAILABLE", payload)
+        self.assertFalse(runtime.exists())
+        self.assertFalse(shard.exists())
+
     def test_spawn_on_demand_and_clean_shutdown(self):
         runtime = self._runtime_dir()
         self.assertFalse(runtime.exists(), "no funnel state may exist before first use")
-        proc = self._client(_STATUS_CLIENT)
+        proc, pid = self._start_funnel()
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         payload = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assertEqual(payload.get("status"), "OK", payload)
         self.assertEqual(payload.get("corpus_id"), "evidence", payload)
-        pid = self._live_pid()
-        self.addCleanup(self._ensure_dead, pid)
+        self.assertEqual(pid, self._live_pid())
         self.assertTrue((runtime / "funnel.token").is_file(), "owner token missing while live")
         self.assertTrue((Path(self.root) / "AI" / "db" / "vectors" / "evidence.db").is_file(),
                         "funnel must create the shard file on first open")
@@ -177,10 +224,9 @@ class FunnelLifecycleTest(IsolatedDBTest):
         self.assertFalse(pid_alive(pid), "funnel process survived shutdown")
 
     def test_second_opener_is_denied_while_live(self):
-        proc = self._client(_STATUS_CLIENT)
+        proc, pid = self._start_funnel()
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
-        pid = self._live_pid()
-        self.addCleanup(self._ensure_dead, pid)
+        self.assertEqual(pid, self._live_pid())
 
         env = dict(os.environ)
         env["KAIZEN_REPO_ROOT"] = str(self.root)
@@ -193,10 +239,9 @@ class FunnelLifecycleTest(IsolatedDBTest):
         self.assertTrue(pid_alive(pid), "the live funnel must survive a refused second opener")
 
     def test_idle_timeout_self_shutdown(self):
-        proc = self._client(_STATUS_CLIENT, extra_env={"KAIZEN_VECTOR_IDLE_SECONDS": "2"})
+        proc, pid = self._start_funnel(extra_env={"KAIZEN_VECTOR_IDLE_SECONDS": "2"})
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
-        pid = self._live_pid()
-        self.addCleanup(self._ensure_dead, pid)
+        self.assertEqual(pid, self._live_pid())
         # No further ops: the daemon must notice >2 s idle on its 1 s tick and clean itself up.
         self.assertTrue(self._wait_absent(self._runtime_dir() / "funnel.json", 20.0),
                         "idle funnel did not remove its pidfile")
@@ -206,10 +251,9 @@ class FunnelLifecycleTest(IsolatedDBTest):
         self.assertFalse(pid_alive(pid), "idle funnel process did not exit")
 
     def test_orphan_guard_exits_when_pidfile_vanishes(self):
-        proc = self._client(_STATUS_CLIENT)
+        proc, pid = self._start_funnel()
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
-        pid = self._live_pid()
-        self.addCleanup(self._ensure_dead, pid)
+        self.assertEqual(pid, self._live_pid())
         (self._runtime_dir() / "funnel.json").unlink()
         deadline = time.monotonic() + 10.0
         while pid_alive(pid) and time.monotonic() < deadline:
@@ -305,7 +349,7 @@ class ScanFunnelOwnershipTest(IsolatedDBTest):
     """
 
     def _runtime_dir(self) -> Path:
-        return Path(self.root) / "AI" / "work" / "orchestration" / "vector" / "code-vectors"
+        return Path(self.root) / "AI" / "runtime" / "orchestration" / "vector" / "code-vectors"
 
     def _client(self, script: str) -> subprocess.CompletedProcess:
         env = dict(os.environ)
@@ -342,7 +386,7 @@ class ScanFunnelOwnershipTest(IsolatedDBTest):
     def _build_shard(self) -> None:
         """Create the code-vectors shard and stage the control facts the scan reads beside it."""
         self.addCleanup(self._release_funnel)
-        proc = self._client(_CODE_STATUS_CLIENT)
+        proc = self._client(_CODE_START_CLIENT)
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         self.assertTrue((Path(self.root) / "AI" / "db" / "vectors" / "code-vectors.db").is_file(),
                         "the funnel must create the shard on first open")

@@ -255,7 +255,7 @@ class SupervisorSessionStartPart:
                     client_request_id=client_request_id,
                     request_sha256=request_sha256,
                     daemon_nonce=self.nonce,
-                    is_test=self._driven_test_records,
+                    is_test=False,
                 )
             except Exception as error:  # noqa: BLE001 -- nothing external has started yet
                 released = writer_claim is None or self._release_claim(
@@ -389,7 +389,7 @@ class SupervisorSessionStartPart:
                     permission_mode=permission_mode, requested_model=requested_model,
                     requested_reasoning_effort=requested_reasoning_effort, profile_hash=profile_hash,
                     title=session_title, summary=f"driven {engine} session", id=None, task_id=None,
-                    test=self._driven_test_records,
+                    test=False,
                 )
                 opened_session_id = session_records.session_start_conn(conn, session_ns)["id"]
             # T5 agent-run envelope (agent_type other, surface app-server -- validated enums). session_id
@@ -410,7 +410,7 @@ class SupervisorSessionStartPart:
                 payload_json=json.dumps(run_payload),
                 summary=f"driven {engine} run" + (" (profile continuation)" if continuation_run_id else ""),
                 body="", task_id=None,
-                agent_type="other", surface="app-server", test=self._driven_test_records,
+                agent_type="other", surface="app-server", test=False,
             )
             opened_run_id = agent_runs.agent_run_start_conn(
                 conn, run_ns,
@@ -426,7 +426,7 @@ class SupervisorSessionStartPart:
                 client_request_id=client_request_id,
                 request_sha256=request_sha256,
                 effect=open_records,
-                is_test=self._driven_test_records,
+                is_test=False,
                 intent_id=intent_id,
             )
         except KaizenDenied as denied:

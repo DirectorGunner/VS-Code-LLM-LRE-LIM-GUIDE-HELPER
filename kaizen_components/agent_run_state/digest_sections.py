@@ -20,7 +20,7 @@ def session_digest_sections(limit: int = 5) -> dict[str, Any]:
     # active list here (the probe already terminalizes itself, but this also hides a mid-probe row).
     rows = fetch_all(
         "SELECT id, task_id, agent_type, surface, created_at FROM agent_runs "
-        "WHERE (state IS NULL OR state NOT IN ('completed', 'failed')) "
+        "WHERE is_test = 0 AND (state IS NULL OR state NOT IN ('completed', 'failed')) "
         "AND surface != 'capability_probe' ORDER BY created_at DESC"
     )
     active: list[dict[str, Any]] = []

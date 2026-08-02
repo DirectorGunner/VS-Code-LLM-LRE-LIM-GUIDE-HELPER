@@ -29,6 +29,7 @@ from .reduction import (
     reduce_run_conn,
     run_blocks_completion,
 )
+from ..legacy_test_rows import product_row_flag
 def _text(args: Any, name: str, default: str = "") -> str:
     """Resolve a text arg from --<name>, else --<name>-file, else default."""
     value = getattr(args, name, None)
@@ -129,7 +130,7 @@ def agent_run_start_conn(
     record_id = new_id("ar")
     created = now()
     content_hash = utc_text_hash({"id": record_id, **clean})
-    is_test = 1 if getattr(args, "test", False) else 0
+    is_test = product_row_flag(args)
     conn.execute(
         "INSERT INTO agent_runs "
         "(id, created_at, task_id, agent_type, surface, host, sandbox_mode, approval_mode, os, "
@@ -235,7 +236,10 @@ def agent_event_add_conn(conn: Any, args: Any) -> dict[str, Any]:
         )
     if source_event_id is not None:
         existing = conn.execute(
-            "SELECT id, sequence_no, content_hash FROM agent_events WHERE agent_run_id = ? AND source_event_id = ?",
+            "SELECT id, sequence_no, content_hash FROM agent_events "
+            "WHERE agent_run_id = ? AND source_event_id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
             (agent_run_id, source_event_id),
         ).fetchone()
         if existing:
@@ -258,7 +262,10 @@ def agent_event_add_conn(conn: Any, args: Any) -> dict[str, Any]:
     # A concurrent writer may have won the partial-unique race; re-read the effective row.
     if source_event_id is not None:
         landed = conn.execute(
-            "SELECT id, sequence_no, content_hash FROM agent_events WHERE agent_run_id = ? AND source_event_id = ?",
+            "SELECT id, sequence_no, content_hash FROM agent_events "
+            "WHERE agent_run_id = ? AND source_event_id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
             (agent_run_id, source_event_id),
         ).fetchone()
         landed_id, landed_seq, landed_hash = landed
@@ -275,7 +282,7 @@ def agent_run_inspect(args: Any) -> dict[str, Any]:
         "extension_version, agent_version, model, worktree_path, cwd, git_branch, git_commit, state, "
         "failure_category, summary, session_id, engine, auth_mode, requested_model, "
         "requested_reasoning_effort, reasoning_effort, permission_mode, profile_hash "
-        "FROM agent_runs WHERE id = ?",
+        "FROM agent_runs WHERE id = ? AND is_test = 0",
         (agent_run_id,),
     )
     if row is None:
@@ -387,12 +394,15 @@ def agent_run_finalize(args: Any) -> dict[str, Any]:
     }
 def fetch_run(conn: Any, agent_run_id: str) -> tuple[Any, ...] | None:
     """Existence probe returning the run's id row or None on the given connection (public; used by T6/T8)."""
-    return conn.execute("SELECT id FROM agent_runs WHERE id = ?", (agent_run_id,)).fetchone()
+    return conn.execute(
+        "SELECT id FROM agent_runs WHERE id = ? AND is_test = 0",
+        (agent_run_id,),
+    ).fetchone()
 def find_child_leaks(limit: int = 6) -> dict[str, Any]:
     """K1 invariant: terminal-SUCCESS runs that still have an open child. Not a REFERENCES orphan
     (that checks id existence); this is a structural consistency fault the completion gate exists to
     prevent but that crash-path/out-of-order/pre-gate data can still commit. Read-only."""
-    run_ids = [r[0] for r in fetch_all("SELECT id FROM agent_runs")]
+    run_ids = [r[0] for r in fetch_all("SELECT id FROM agent_runs WHERE is_test = 0")]
     violations: list[dict[str, Any]] = []
     for run_id in run_ids:
         state = reduce_run(run_id)

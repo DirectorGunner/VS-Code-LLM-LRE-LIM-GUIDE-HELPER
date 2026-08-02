@@ -242,7 +242,7 @@ class ZeroProcessSessionReadsTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-c7c8-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, payload = kaizen(self.root, "K1")
         self.assertEqual(rc, 0, payload)
         self.fixture = self._build_fixture()
@@ -361,7 +361,7 @@ class ZeroProcessSessionReadsTest(unittest.TestCase):
 
     def test_c7_missing_db_returns_empty_without_initializing_a_plane(self) -> None:
         empty_root = Path(tempfile.mkdtemp(prefix="kaizen-c7-empty-"))
-        self.addCleanup(shutil.rmtree, empty_root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, empty_root)
         rc, payload = kaizen(empty_root, "C7")
         self.assertEqual(rc, 0, payload)
         self.assertEqual(payload, {
@@ -549,7 +549,7 @@ class ZeroProcessSessionReadsTest(unittest.TestCase):
 
     def test_c10_missing_db_denies_without_initializing_a_plane(self) -> None:
         empty_root = Path(tempfile.mkdtemp(prefix="kaizen-c10-empty-"))
-        self.addCleanup(shutil.rmtree, empty_root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, empty_root)
         rc, payload = kaizen(empty_root, "C10", "--agent-run-id", "missing-run")
         self.assertEqual(rc, 0, payload)
         self.assertEqual(payload["code"], "DENIED_AGENT_RUN_NOT_DRIVEN")
@@ -574,7 +574,7 @@ class ZeroProcessSessionReadsTest(unittest.TestCase):
 
     def _runtime_entries(self) -> list[str]:
         """Return the names under the orchestration runtime dir (lock/token/addr artifacts a daemon leaves)."""
-        runtime = self.root / "AI" / "work" / "orchestration" / "runtime"
+        runtime = self.root / "AI" / "runtime" / "orchestration" / "runtime"
         if not runtime.exists():
             return []
         return sorted(path.name for path in runtime.iterdir())

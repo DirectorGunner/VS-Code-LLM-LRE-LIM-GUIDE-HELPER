@@ -63,17 +63,24 @@ def assemble_case_set(args: Any) -> dict[str, Any]:
     category = getattr(args, "category", None)
     if category:
         cases = fetch_all(
-            "SELECT id, category, title, summary FROM eval_cases WHERE category = ? ORDER BY created_at DESC LIMIT ?",
+            "SELECT id, category, title, summary FROM eval_cases "
+            "WHERE category = ? AND is_test = 0 ORDER BY created_at DESC LIMIT ?",
             (category, limit),
         )
     else:
         cases = fetch_all(
-            "SELECT id, category, title, summary FROM eval_cases ORDER BY created_at DESC LIMIT ?",
+            "SELECT id, category, title, summary FROM eval_cases WHERE is_test = 0 "
+            "ORDER BY created_at DESC LIMIT ?",
             (limit,),
         )
-    exemplars = fetch_all("SELECT id, title, summary FROM learned ORDER BY created_at DESC LIMIT ?", (limit,))
+    exemplars = fetch_all(
+        "SELECT id, title, summary FROM learned WHERE is_test = 0 "
+        "ORDER BY created_at DESC LIMIT ?",
+        (limit,),
+    )
     gotchas = fetch_all(
-        "SELECT id, title, summary FROM gotcha WHERE status = 'active' ORDER BY created_at DESC LIMIT ?",
+        "SELECT id, title, summary FROM gotcha WHERE status = 'active' AND is_test = 0 "
+        "ORDER BY created_at DESC LIMIT ?",
         (limit,),
     )
 
@@ -115,6 +122,12 @@ def add_proposal(args: Any) -> dict[str, Any]:
     ``status`` is a free-text label for human triage; nothing in the lab acts on it.
     """
     contract = _require_contract(args)
+    if getattr(args, "test", False):
+        raise KaizenDenied(
+            "DENIED_LEGACY_TEST_SURFACE_RETIRED",
+            {"required_action": "write test data through the retained tests table"},
+            exit_code=2,
+        )
     title = _text_arg(args, "title", "")
     if not title:
         raise KaizenDenied("DENIED_TITLE_REQUIRED", {"required_action": "resubmit with --title"}, exit_code=2)
@@ -177,7 +190,7 @@ def add_proposal(args: Any) -> dict[str, Any]:
                 metric,
                 payload_json,
                 content_hash,
-                1 if getattr(args, "test", False) else 0,
+                0,
             ),
         )
 
@@ -190,7 +203,8 @@ def proposal_report(args: Any) -> dict[str, Any]:
     contract = _require_contract(args)
     rows = fetch_all(
         "SELECT id, status, title, baseline_score, candidate_score, metric, summary FROM improvement_proposals "
-        "WHERE contract = ? ORDER BY (candidate_score IS NOT NULL AND baseline_score IS NOT NULL) DESC, "
+        "WHERE contract = ? AND is_test = 0 "
+        "ORDER BY (candidate_score IS NOT NULL AND baseline_score IS NOT NULL) DESC, "
         "(COALESCE(candidate_score, 0) - COALESCE(baseline_score, 0)) DESC, created_at DESC",
         (contract,),
     )
@@ -227,6 +241,13 @@ def lab_evaluate(args: Any) -> dict[str, Any]:
     to a ``kind='judge'`` trace). ADVISORY ONLY: it never changes ``status`` and never promotes --
     ``O3`` then reorders and a human promotes the winner via ``L2``/``L3``.
     """
+    if getattr(args, "test", False):
+        raise KaizenDenied(
+            "DENIED_LEGACY_TEST_SURFACE_RETIRED",
+            {"required_action": "write test data through the retained tests table"},
+            exit_code=2,
+        )
+
     from .backends import get_text_backend
     from .model_ops import _judge_candidate, _record_judge_trace
     from .trace_records import write_eval_score
@@ -243,12 +264,14 @@ def lab_evaluate(args: Any) -> dict[str, Any]:
     category = getattr(args, "category", None)
     if category:
         cases = fetch_all(
-            "SELECT id, summary, expected_json, body FROM eval_cases WHERE category = ? ORDER BY created_at DESC LIMIT ?",
+            "SELECT id, summary, expected_json, body FROM eval_cases "
+            "WHERE category = ? AND is_test = 0 ORDER BY created_at DESC LIMIT ?",
             (category, limit),
         )
     else:
         cases = fetch_all(
-            "SELECT id, summary, expected_json, body FROM eval_cases ORDER BY created_at DESC LIMIT ?",
+            "SELECT id, summary, expected_json, body FROM eval_cases WHERE is_test = 0 "
+            "ORDER BY created_at DESC LIMIT ?",
             (limit,),
         )
     if not cases:
@@ -258,7 +281,8 @@ def lab_evaluate(args: Any) -> dict[str, Any]:
             exit_code=2,
         )
     proposals = fetch_all(
-        "SELECT id, title, body FROM improvement_proposals WHERE contract = ? ORDER BY created_at DESC",
+        "SELECT id, title, body FROM improvement_proposals WHERE contract = ? AND is_test = 0 "
+        "ORDER BY created_at DESC",
         (contract,),
     )
     if not proposals:
@@ -288,14 +312,18 @@ def lab_evaluate(args: Any) -> dict[str, Any]:
             "latency_ms": agg["latency_ms"],
             "raw_text": "\n---\n".join(agg["raw"]),
         }
-        is_test = 1 if getattr(args, "test", False) else 0
+        is_test = 0
         trace_event_id = _record_judge_trace(
             backend.name, backend.model, judged_agg, getattr(args, "task_id", None), getattr(args, "trace_id", None),
             summary, is_test
         )
         if mean is not None:
             def _update(conn: Any, _attempt: int, _pid: str = pid, _mean: float = mean) -> None:
-                conn.execute("UPDATE improvement_proposals SET candidate_score = ? WHERE id = ?", (_mean, _pid))
+                conn.execute(
+                    "UPDATE improvement_proposals SET candidate_score = ? "
+                    "WHERE id = ? AND is_test = 0",
+                    (_mean, _pid),
+                )
 
             write_tx(_update)
         value, data_type = (mean, "numeric") if mean is not None else ("no-numeric-verdict", "categorical")

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from tests._harness import REPO_ROOT
+from tests._fixture_isolation import inherited_test_root
 
 sys.path.insert(0, str(REPO_ROOT))
 
@@ -42,6 +43,10 @@ from kaizen_components.orchestration.supervisor import Supervisor  # noqa: E402
 from kaizen_components.orchestration.supervisor_core import _SessionPolicyGate  # noqa: E402
 
 ATTEST_FLAG = "--agent-kaizen-attest-v1"
+BASE_PERMISSION_CAPABILITIES = {
+    "pre_tool_command_hook": True,
+    "bounded_read_access": True,
+}
 
 
 class _DrivenSession:
@@ -121,7 +126,7 @@ class CodexPostAttestationTestPart1:
 
     def _tmp(self, prefix: str) -> Path:
         root = Path(tempfile.mkdtemp(prefix=prefix))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         return root
 
     def _adapter(self) -> C.CodexAdapter:
@@ -245,8 +250,14 @@ class CodexPostAttestationTestPart1:
         # The post-hook is one of two gates on ``agent``; the sandbox readiness probe is the other, and
         # it is proved on both forced platform branches in the 8.1 sibling module. Naming it here keeps
         # this case about the hook axis rather than about the host it happens to run on.
-        with_post = C.permission_modes_for_capabilities({"post_tool_command_hook": True})
-        without = C.permission_modes_for_capabilities({"post_tool_command_hook": False})
+        with_post = C.permission_modes_for_capabilities({
+            **BASE_PERMISSION_CAPABILITIES,
+            "post_tool_command_hook": True,
+        })
+        without = C.permission_modes_for_capabilities({
+            **BASE_PERMISSION_CAPABILITIES,
+            "post_tool_command_hook": False,
+        })
         self.assertEqual("agent" in with_post, C.sandbox_readiness_probe_exists())
         self.assertNotIn("agent", without)
         self.assertEqual(["plan", "ask"], [mode for mode in without if mode in ("plan", "ask")])
@@ -570,7 +581,7 @@ class CodexPostAttestationTestPart1:
         sup._session_policy_gates[binding.gate_id] = binding
         adapter = self._adapter()
         sup._get_driven = lambda _run: _DrivenSession(adapter)
-        target = str(REPO_ROOT / "AI" / "work" / "attest-probe.txt")
+        target = str(inherited_test_root() / "attest-probe.txt")
         payload = self._payload(target)
         sup._record_policy_intent(binding, payload)
         answer = sup._handle_session_policy_attest({

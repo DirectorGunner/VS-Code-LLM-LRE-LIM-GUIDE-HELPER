@@ -283,7 +283,7 @@ class SupervisorLocalCapabilitiesPart:
             summary=_CLAUDE_CAPABILITY_PROBE_SUMMARY,
             id=None,
             task_id=None,
-            test=self._driven_test_records,
+            test=False,
         ))
         session_id = str(session["id"])
         try:
@@ -305,7 +305,7 @@ class SupervisorLocalCapabilitiesPart:
                 task_id=None,
                 agent_type="other",
                 surface="capability_probe",
-                test=self._driven_test_records,
+                test=False,
             ))
         except Exception:
             self._close_session_record(session_id, "failed")

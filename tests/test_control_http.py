@@ -50,7 +50,7 @@ class _ServiceHarness(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m11-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.db_path = self.root / "fleet.db"
         self.server_ident = _mint_identity("nserver00000001")
         self.client_ident = _mint_identity("nclient00000001")
@@ -369,7 +369,7 @@ class MalformedTest(_ServiceHarness):
 class StoreAppendIntegrityTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m11-store-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.db_path = self.root / "fleet.db"
 
     def test_append_stamps_content_hash_and_never_a_signature(self) -> None:
@@ -388,7 +388,7 @@ class StoreAppendIntegrityTest(unittest.TestCase):
 class CoordinationRegressionTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m11-co-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.store = FleetStore(db_path=self.root / "fleet.db", node=_mint_identity("nco00000000001"))
         self.addCleanup(self.store.close)
 
@@ -403,7 +403,7 @@ class CoordinationRegressionTest(unittest.TestCase):
 class StoreLockSmokeTest(unittest.TestCase):
     def test_concurrent_appends_all_land(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="kaizen-m11-lock-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         store = FleetStore(db_path=root / "fleet.db", node=_mint_identity("nlock0000000001"))
         self.addCleanup(store.close)
         errors: list[str] = []
@@ -442,7 +442,7 @@ class SupervisorWiringTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m11-sup-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc = run(self.root, "K1", "--json", timeout=60).returncode
         self.assertEqual(rc, 0)
 

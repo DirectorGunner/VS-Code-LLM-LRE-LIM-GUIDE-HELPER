@@ -208,7 +208,7 @@ class ClaudeRuntimeInstallTestPart2:
         fake_repo = self.root / "repo"
         (fake_repo / "AI").mkdir(parents=True)
         (fake_repo / "kaizen.py").write_text("", encoding="utf-8")
-        runtime = fake_repo / "AI/work/orchestration/provider-runtime/claude-agent"
+        runtime = fake_repo / "AI/runtime/orchestration/provider-runtime/claude-agent"
         install_runtime(fake_repo, node_executable=self.node, npm_executable=self.npm,
                         source_root=self.source, runner=FakeNpmRunner(), system="win32", machine="AMD64")
         self.assertEqual(runtime_capability(fake_repo)["runtime_status"], "ready")
@@ -325,7 +325,7 @@ class ClaudeWorkerSourceContractTestPart1:
         self.assertIs(native["optional"], True)
 
     def test_installed_windows_native_matches_semantically_audited_artifact(self) -> None:
-        runtime_root = WORK_ROOT / "orchestration" / "provider-runtime" / "claude-agent"
+        runtime_root = REPO_ROOT / "AI" / "runtime" / "orchestration" / "provider-runtime" / "claude-agent"
         pointer_path = runtime_root / "current.json"
         if os.name != "nt" or not pointer_path.is_file():
             self.skipTest("installed win32-x64 Claude runtime is unavailable")

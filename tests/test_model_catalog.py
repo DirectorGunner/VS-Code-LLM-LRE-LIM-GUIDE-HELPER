@@ -18,7 +18,7 @@ class ModelCatalogTest(IsolatedDBTest):
     def setUp(self) -> None:
         super().setUp()
         self.devroot = Path(tempfile.mkdtemp(prefix="kaizen-models-"))
-        self.addCleanup(shutil.rmtree, self.devroot, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.devroot)
         self.workspace = str(self.root / "workspace")
 
     def _gguf(self, root: Path | None = None, name: str = "tiny.gguf") -> Path:
@@ -92,7 +92,7 @@ class ModelCatalogTest(IsolatedDBTest):
         self.assertEqual(missing["availability"]["code"], "DENIED_MODEL_ASSET_MISSING")
 
         external_root = Path(tempfile.mkdtemp(prefix="kaizen-external-model-"))
-        self.addCleanup(shutil.rmtree, external_root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, external_root)
         external = self._gguf(external_root)
         rc, relinked = self.kz(
             "C11", "--action", "relink", "--workspace-root", self.workspace,

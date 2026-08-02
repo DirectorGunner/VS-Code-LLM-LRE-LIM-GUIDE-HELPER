@@ -177,7 +177,7 @@ def dry_run(args: Any) -> dict[str, Any]:
 def apply(args: Any) -> dict[str, Any]:
     """DESTRUCTIVE: backs up then overwrites/unlinks/moves surface files per the `dry_run` plan; writes a timestamped backups dir + `manifest.json`; returns changed paths. Highest-value docstring."""
     plan = dry_run(args)
-    task_dir = operation_task_dir("kaizen-v4-migration")
+    task_dir = operation_task_dir("migration_learning")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup_root = task_dir / "backups" / stamp
     files_root = backup_root / "files"
@@ -273,7 +273,7 @@ def verify(args: Any) -> dict[str, Any]:
 def migration_report(args: Any) -> dict[str, Any]:
     """Writes a timestamped human-facing MD summary of the `dry_run` plan under the task reports dir."""
     result = dry_run(args)
-    task_dir = operation_task_dir("kaizen-v4-migration")
+    task_dir = operation_task_dir("migration_learning")
     report_dir = task_dir / "reports"
     report_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")

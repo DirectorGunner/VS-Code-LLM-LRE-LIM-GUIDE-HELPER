@@ -2,7 +2,7 @@
 
 ``provision`` NEVER installs: it validates the runtime and emits the exact installer command
 (the owner runs installers). ``start``/``stop`` manage a detached local server process with a
-pidfile under ``AI/work/comfyui/``; ``doctor`` composes the ``runtime_profile`` recorded on runs.
+pidfile under ``AI/runtime/comfyui/``; ``doctor`` composes the ``runtime_profile`` recorded on runs.
 No C-drive writes: state lives under the repo, the runtime under ``$DEVROOT``.
 """
 
@@ -22,7 +22,7 @@ from .db import now
 from .denials import KaizenDenied
 from .paths import AI_ROOT, REPO_ROOT, repo_relative
 
-_STATE_DIR = AI_ROOT / "work" / "comfyui"
+_STATE_DIR = AI_ROOT / "runtime" / "comfyui"
 _PIDFILE = _STATE_DIR / "runtime.json"
 _ACTIONS = ("status", "provision", "start", "stop", "doctor")
 
@@ -163,6 +163,22 @@ def runtime_start(args: Any) -> dict[str, Any]:
             exit_code=2,
         )
     _STATE_DIR.mkdir(parents=True, exist_ok=True)
+    temporary = _STATE_DIR / "tmp"
+    cache = _STATE_DIR / "cache"
+    pycache = _STATE_DIR / "pycache"
+    for directory in (temporary, cache, pycache):
+        directory.mkdir(parents=True, exist_ok=True)
+    child_env = dict(os.environ)
+    child_env.update({
+        "TEMP": str(temporary),
+        "TMP": str(temporary),
+        "TMPDIR": str(temporary),
+        "SQLITE_TMPDIR": str(temporary),
+        "XDG_CACHE_HOME": str(cache),
+        "TORCH_HOME": str(cache / "torch"),
+        "HF_HOME": str(cache / "huggingface"),
+        "PYTHONPYCACHEPREFIX": str(pycache),
+    })
     _prune_logs(keep=9)
     stamp = "".join(ch for ch in now() if ch.isdigit())
     log_path = _STATE_DIR / f"server-{stamp}.log"
@@ -173,7 +189,7 @@ def runtime_start(args: Any) -> dict[str, Any]:
     with log_path.open("ab") as log:
         proc = subprocess.Popen(
             [str(_venv_python(home)), "main.py", "--port", str(port), "--listen", listen_host],
-            cwd=str(home), stdout=log, stderr=subprocess.STDOUT, creationflags=flags,
+            cwd=str(home), env=child_env, stdout=log, stderr=subprocess.STDOUT, creationflags=flags,
         )
     _write_pidfile({"pid": proc.pid, "port": port, "started_at": now(), "log": repo_relative(log_path)})
     deadline = time.monotonic() + _timeout_arg(args, "timeout", 120.0)

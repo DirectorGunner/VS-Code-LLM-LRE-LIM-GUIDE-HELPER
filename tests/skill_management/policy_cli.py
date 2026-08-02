@@ -27,6 +27,27 @@ class PolicyTestPart1:
         write_leaf(self.store, "alpha")
         links = build_link_plan(self.project, self.store, ("claude",), ("alpha",))
         apply_link_plan(self.project, self.store, ("claude",), ("alpha",), confirm_plan=links["plan_sha256"])
+        self._allocation_sequence = 0
+        work_root = self.project / "AI" / "work"
+        work_root.mkdir(parents=True)
+        for patcher in (
+            mock.patch.object(policy_module, "REPO_ROOT", self.project),
+            mock.patch.object(policy_module, "WORK_ROOT", work_root),
+            mock.patch.object(
+                policy_module,
+                "allocate_tracked_work_directory",
+                side_effect=self._allocate_policy_work,
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _allocate_policy_work(self, *, work_root: Path, subject: str) -> dict[str, str]:
+        self._allocation_sequence += 1
+        run_id = f"20260801T000000{self._allocation_sequence:06d}Z"
+        path = Path(work_root) / run_id / subject
+        path.mkdir(parents=True)
+        return {"run_id": run_id, "subject": subject, "path": str(path)}
 
     def test_policy_apply_and_explicit_restore(self):
         status = policy_status(self.project)
@@ -40,6 +61,7 @@ class PolicyTestPart1:
         self.assertTrue(applied["restart_required"])
         self.assertEqual(policy_status(self.project)["skills"][0]["current_policy"], "off")
         record = applied["rollback_record"]
+        self.assertEqual(Path(record).parent.name, "skill_management")
         restore_plan = build_policy_restore_plan(self.project, record)
         restored = restore_policy(self.project, record, restore_plan["plan_sha256"])
         self.assertTrue(restored["restart_required"])

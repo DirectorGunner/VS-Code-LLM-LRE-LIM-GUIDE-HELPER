@@ -33,9 +33,10 @@ from unittest import mock
 from kaizen_components.denials import KaizenDenied
 
 from tests._harness import REPO_ROOT, kaizen
+from tests._fixture_isolation import inherited_test_root
 
 
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 DEVROOT = REPO_ROOT.parent
 ARC_043 = (
     "A code file should stay below a 500 code-line target and MUST stay below 800 code lines. "
@@ -98,15 +99,13 @@ print("stopped" if vector_store.shutdown("code-vectors") else "no-funnel")
 class _InlineMaintenanceFixture:
     """An isolated Q11 plane whose temp root survives a leaked funnel handle.
 
-    ``shutil.rmtree(ignore_errors=True)`` rather than ``TemporaryDirectory.cleanup``: a funnel that
-    outlived its audit holds the shard and ``funnel.lock`` open, and on Windows ``cleanup()`` raises on
-    a locked file -- which would turn a vector-plane hiccup into a core-lane error for every agent
-    sharing this module.
+    ``shutil.rmtree()`` exposes any funnel that outlives its audit by failing strict teardown when its
+    shard or ``funnel.lock`` remains open.
     """
 
     def _plane(self, *sources: tuple[str, str]) -> None:
         root = Path(tempfile.mkdtemp(dir=WORK_ROOT, prefix="q11-maint-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         self.workspace = root / "project"
         (self.workspace / "docs").mkdir(parents=True)
         (self.workspace / "docs" / "ARCHITECTURE_main.html").write_text(
@@ -221,7 +220,7 @@ class InlineShardMaintenancePart(_InlineMaintenanceFixture):
             "a fresh workspace stood up a shard it had no vectors for",
         )
         self.assertFalse(
-            (self.workspace / "AI" / "work" / "orchestration" / "vector" / "code-vectors").exists(),
+            (self.workspace / "AI" / "runtime" / "orchestration" / "vector" / "code-vectors").exists(),
             "a fresh workspace spawned a funnel it had no shard for",
         )
 
@@ -310,7 +309,7 @@ class ShardMaintenanceThroughFunnelPart(_InlineMaintenanceFixture):
     STAMP = "2026-07-31T00:00:00+00:00"
 
     def _runtime_dir(self) -> Path:
-        return self.workspace / "AI" / "work" / "orchestration" / "vector" / "code-vectors"
+        return self.workspace / "AI" / "runtime" / "orchestration" / "vector" / "code-vectors"
 
     def _stop_funnel(self) -> None:
         """Hard teardown guard: a survivor holds the shard and blocks the temp-root removal."""

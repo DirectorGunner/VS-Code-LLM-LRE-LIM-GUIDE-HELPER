@@ -29,6 +29,7 @@ from ..approvals_support import (
     transition_approval_conn,
     validate_approval_open_body,
 )
+from ...legacy_test_rows import reject_legacy_test_write
 
 
 class ApprovalBrokerOpenRefreshPart:
@@ -47,7 +48,7 @@ class ApprovalBrokerOpenRefreshPart:
         def read(conn: Any) -> dict[str, Any] | None:
             row = conn.execute(
                 "SELECT id, session_id, correlation_id, request_type, state, decided_by, rule_id, "
-                "summary, created_at, updated_at FROM approval_requests WHERE id = ?",
+                "summary, created_at, updated_at FROM approval_requests WHERE id = ? AND is_test = 0",
                 (approval_id,),
             ).fetchone()
             if row is None:
@@ -55,7 +56,7 @@ class ApprovalBrokerOpenRefreshPart:
             event = conn.execute(
                 "SELECT e.agent_run_id, e.source_event_id, e.body, e.name "
                 "FROM agent_events e JOIN agent_runs r ON r.id = e.agent_run_id "
-                "WHERE r.session_id = ? AND e.correlation_id = ? AND e.source_event_id LIKE ? "
+                "WHERE r.session_id = ? AND r.is_test = 0 AND e.correlation_id = ? AND e.source_event_id LIKE ? "
                 "ORDER BY e.sequence_no DESC LIMIT 1",
                 (row[1], row[2], f"approval:{approval_id}:open:%"),
             ).fetchone()
@@ -102,6 +103,7 @@ class ApprovalBrokerOpenRefreshPart:
         session_fence: Any = None,
     ) -> dict[str, Any]:
         """Atomically create pending C4 + approval/open, or a sanitized terminal denial on bad input."""
+        is_test = bool(reject_legacy_test_write(is_test))
         approval_id = db.new_id("apr")
         opened_at = datetime.now(timezone.utc)
         created = opened_at.isoformat()
@@ -131,7 +133,8 @@ class ApprovalBrokerOpenRefreshPart:
             _assert_run_link(conn, agent_run_id, session_id)
             existing_rows = conn.execute(
                 "SELECT id, content_hash, request_type FROM approval_requests "
-                "WHERE session_id = ? AND correlation_id = ? AND state = 'open' ORDER BY created_at",
+                "WHERE session_id = ? AND correlation_id = ? AND state = 'open' AND is_test = 0 "
+                "ORDER BY created_at",
                 (session_id, correlation_id),
             ).fetchall()
             for existing in existing_rows:
@@ -231,7 +234,7 @@ class ApprovalBrokerOpenRefreshPart:
 
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             row = conn.execute(
-                "SELECT session_id, correlation_id, state FROM approval_requests WHERE id = ?",
+                "SELECT session_id, correlation_id, state FROM approval_requests WHERE id = ? AND is_test = 0",
                 (approval_id,),
             ).fetchone()
             if row is None:
@@ -318,6 +321,7 @@ class ApprovalBrokerOpenRefreshPart:
         session_fence: Any = None,
     ) -> dict[str, Any]:
         """Persist the sanitized invalid-body/snapshot terminal fixture, then release denied once."""
+        is_test = bool(reject_legacy_test_write(is_test))
         if denial_code not in (DENIED_BODY_INVALID, DENIED_SNAPSHOT_INVALID, DENIED_STALE):
             denial_code = DENIED_BODY_INVALID
         approval_id = approval_id or db.new_id("apr")
@@ -326,7 +330,10 @@ class ApprovalBrokerOpenRefreshPart:
 
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             _assert_run_link(conn, agent_run_id, session_id)
-            row = conn.execute("SELECT state FROM approval_requests WHERE id = ?", (approval_id,)).fetchone()
+            row = conn.execute(
+                "SELECT state FROM approval_requests WHERE id = ? AND is_test = 0",
+                (approval_id,),
+            ).fetchone()
             if row is None:
                 inserted = insert_approval_conn(
                     conn, approval_id=approval_id, session_id=session_id, correlation_id=correlation_id,

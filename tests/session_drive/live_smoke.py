@@ -14,6 +14,7 @@ from tests._session_drive_support import (
     sys,
     tempfile,
 )
+from tests._fixture_isolation import inherited_test_root
 class LiveDrivenSmokeTestPart1:
 
     # Id-scoped cleanup of one driven run's rows (events -> approvals -> run -> session).
@@ -32,7 +33,7 @@ class LiveDrivenSmokeTestPart1:
         second_prompt = 'Reply with JSON whose "final" contains the marker from the prior conversation.'
         body = (
             "from kaizen_components import db\n"
-            "sup=Supervisor(); sup.boot(); sup._driven_test_records=True\n"
+            "sup=Supervisor(); sup.boot(); sup._live_test_authorized=True\n"
             "start=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':"
             + repr(first_prompt) + ",'max_turns':3,'model':" + repr(os.environ["KAIZEN_LLM_MODEL"]) + "}})\n"
             "rid,sid=start['agent_run_id'],start['session_id']; wait_idle(sup,rid,budget=120.0)\n"
@@ -71,7 +72,7 @@ class LiveDrivenSmokeTestPart1:
         )
         body = (
             "sup = Supervisor(); sup.boot()\n"
-            "sup._driven_test_records = True\n"
+            "sup._live_test_authorized = True\n"
             "from pathlib import Path as _P\n"
             "target = _P(str(sup.repo_root)) / " + repr(target_rel) + "\n"
             "if target.exists(): target.unlink()\n"
@@ -114,9 +115,9 @@ class LiveDrivenSmokeTestPart1:
         )
         out = self._drive_real(body)
         self.assertTrue(out["session"])
-        self.assertEqual(out["session_is_test"], 1)
+        self.assertEqual(out["session_is_test"], 0)
         self.assertEqual(out["run_surface"], "app-server")
-        self.assertEqual(out["run_is_test"], 1)
+        self.assertEqual(out["run_is_test"], 0)
         self.assertEqual(out["turn2"]["status"], "OK")
         self.assertFalse(out["pre1"])
         self.assertFalse(out["pre2"])
@@ -151,7 +152,7 @@ class LiveDrivenSmokeTestPart1:
         )
         body = (
             "sup = Supervisor(); sup.boot()\n"
-            "sup._driven_test_records = True\n"
+            "sup._live_test_authorized = True\n"
             # permission_mode 'ask' explicitly: under the new default 'plan', AI/work is a DESIGNATED root
             # (allow, no ask) so the write would not gate -- 'ask' keeps the approval round-trip exercised.
             "start = sup._handle_control({'op': 'session/start', 'args': {'engine': 'local_llm', 'prompt': "
@@ -204,7 +205,7 @@ class LiveDrivenSmokeTestPart1:
         )
         body = (
             "sup = Supervisor(); sup.boot()\n"
-            "sup._driven_test_records = True\n"
+            "sup._live_test_authorized = True\n"
             "start = sup._handle_control({'op': 'session/start', 'args': {'engine': 'local_llm', 'prompt': "
             + repr(prompt) + ", 'max_turns': 4, 'profile': {'permission_mode': 'plan'}, 'model': "
             + repr(os.environ["KAIZEN_LLM_MODEL"]) + "}})\n"
@@ -249,8 +250,7 @@ class LiveDrivenSmokeTestPart1:
         # H2.7 negative live proof.  The target is deliberately outside the isolated KAIZEN_REPO_ROOT
         # but remains a harmless D-drive scratch file owned by this test.  Plan's write_out ceiling must
         # deny before tool execution; the conversation stays idle/non-terminal until explicit close.
-        scratch_parent = REPO_ROOT / "AI/work/harness-ui-v1"
-        scratch_parent.mkdir(parents=True, exist_ok=True)
+        scratch_parent = inherited_test_root()
         target_dir = Path(tempfile.mkdtemp(prefix="h2.7-denied-", dir=str(scratch_parent)))
         target = target_dir / "outside.txt"
         marker = "kaizen-h2.7-must-not-exist"
@@ -263,7 +263,7 @@ class LiveDrivenSmokeTestPart1:
         try:
             body = (
                 "sup = Supervisor(); sup.boot()\n"
-                "sup._driven_test_records = True\n"
+                "sup._live_test_authorized = True\n"
                 "from pathlib import Path as _P\n"
                 "target = _P(" + repr(str(target)) + ")\n"
                 "start = sup._handle_control({'op': 'session/start', 'args': {'engine': 'local_llm', 'prompt': "
@@ -309,8 +309,7 @@ class LiveDrivenSmokeTestPart1:
         """Initialize a fresh live-test scratch plane under AI/work, execute BODY with the configured local model, and parse its RESULT within the extended timeout."""
         script = "BODY = " + repr(body) + "\n" + _PREAMBLE
         full = dict(os.environ)
-        scratch_parent = REPO_ROOT / "AI/work/harness-ui-v1"
-        scratch_parent.mkdir(parents=True, exist_ok=True)
+        scratch_parent = inherited_test_root()
         root = Path(tempfile.mkdtemp(prefix="driven-live-", dir=str(scratch_parent)))
         try:
             rc, payload = kaizen(root, "K1")

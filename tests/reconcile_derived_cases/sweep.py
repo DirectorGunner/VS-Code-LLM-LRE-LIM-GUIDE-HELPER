@@ -663,7 +663,7 @@ class ReconcileDerivedAuditPart(_InlineMaintenanceFixture):
         return kaizen(self.workspace, "Q12", *args, env=self.environment, timeout=180)
 
     def _runtime_dir(self):
-        return self.workspace / "AI" / "work" / "orchestration" / "vector" / "code-vectors"
+        return self.workspace / "AI" / "runtime" / "orchestration" / "vector" / "code-vectors"
 
     def _stop_funnel(self) -> None:
         import time

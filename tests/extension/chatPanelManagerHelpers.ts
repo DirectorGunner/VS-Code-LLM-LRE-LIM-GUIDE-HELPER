@@ -32,9 +32,19 @@ export class MemoryWorkspace implements WorkspaceMemento {
 
 export class ListClient implements SessionListClient {
   calls = 0;
+  pollCalls = 0;
+  historyCalls = 0;
   response: Record<string, unknown> | Error = { status: "OK", sessions: [] };
   readonly responses: Array<Record<string, unknown> | Error> = [];
-  async list(): Promise<Record<string, unknown>> {
+  pollList(): Promise<Record<string, unknown>> {
+    this.pollCalls += 1;
+    return this.read();
+  }
+  list(): Promise<Record<string, unknown>> {
+    this.historyCalls += 1;
+    return this.read();
+  }
+  private async read(): Promise<Record<string, unknown>> {
     this.calls += 1;
     const response = this.responses.shift() ?? this.response;
     if (response instanceof Error) throw response;

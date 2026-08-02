@@ -41,13 +41,16 @@ def governed_task_id(session_id: str | None) -> str | None:
     """Return the session's bound governing task id, or ``None`` for free chat."""
     if not session_id:
         return None
-    row = fetch_one("SELECT task_id FROM agent_sessions WHERE id = ?", (session_id,))
+    row = fetch_one("SELECT task_id FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,))
     return str(row[0]) if row and row[0] else None
 
 
 def task_verified(task_id: str) -> bool:
     """True once any Q2 verification row links the task — the go/no-go exists, pass or fail."""
-    row = fetch_one("SELECT 1 FROM verification_events WHERE task_id = ? LIMIT 1", (task_id,))
+    row = fetch_one(
+        "SELECT 1 FROM verification_events WHERE task_id = ? AND is_test = 0 LIMIT 1",
+        (task_id,),
+    )
     return row is not None
 
 
@@ -94,8 +97,14 @@ def govern_start(args: Mapping[str, Any], *, get_driven: Callable[[str], Any]) -
     task_id = str(created["id"])
 
     def bind(conn: Any, _attempt: int) -> None:
-        conn.execute("UPDATE agent_sessions SET task_id = ? WHERE id = ?", (task_id, session_id))
-        conn.execute("UPDATE agent_runs SET task_id = ? WHERE id = ?", (task_id, agent_run_id))
+        conn.execute(
+            "UPDATE agent_sessions SET task_id = ? WHERE id = ? AND is_test = 0",
+            (task_id, session_id),
+        )
+        conn.execute(
+            "UPDATE agent_runs SET task_id = ? WHERE id = ? AND is_test = 0",
+            (task_id, agent_run_id),
+        )
 
     write_tx(bind)
     task_records.add_ledger_event(
@@ -118,8 +127,8 @@ def govern_status(args: Mapping[str, Any], *, get_driven: Callable[[str], Any]) 
     task_id = governed_task_id(str(session.session_id))
     if task_id is None:
         return {"status": "OK", "governed": False, "agent_run_id": agent_run_id}
-    task = fetch_one("SELECT status, title FROM tasks WHERE id = ?", (task_id,))
-    ledger = fetch_one("SELECT COUNT(*) FROM ledger_events WHERE task_id = ?", (task_id,))
+    task = fetch_one("SELECT status, title FROM tasks WHERE id = ? AND is_test = 0", (task_id,))
+    ledger = fetch_one("SELECT COUNT(*) FROM ledger_events WHERE task_id = ? AND is_test = 0", (task_id,))
     return {
         "status": "OK", "governed": True, "agent_run_id": agent_run_id, "task_id": task_id,
         "task_status": str(task[0]) if task else None,

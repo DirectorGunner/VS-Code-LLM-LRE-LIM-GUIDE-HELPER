@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
-import {
+const compiledRoot = process.env.KAIZEN_CLAUDE_WORKER_COMPILED_ROOT;
+if (!compiledRoot || !path.isAbsolute(compiledRoot)) {
+  throw new Error("KAIZEN_CLAUDE_WORKER_COMPILED_ROOT must name the run-owned compiled worker output");
+}
+const workflowModule = path.join(compiledRoot, "workflow.js");
+if (!fs.existsSync(workflowModule) || !fs.statSync(workflowModule).isFile()) {
+  throw new Error(`compiled Claude workflow is missing: ${workflowModule}`);
+}
+const {
   WorkflowRelaunchFailure,
   WorkflowRelaunchLatch,
   workflowRelaunchIntent,
-} from "../kaizen_components/orchestration/vendor_workers/claude_agent/workflow.ts";
+} = await import(pathToFileURL(workflowModule).href);
 
 function canonical(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -16,6 +27,11 @@ function canonical(value) {
 
 function digest(value) {
   return createHash("sha256").update(Buffer.from(canonical(value), "utf8")).digest("hex");
+}
+
+/** @param {unknown} error */
+function failureCode(error) {
+  return typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
 }
 
 function intent(route = "resume") {
@@ -99,7 +115,7 @@ test("mismatch, duplicate, recursive, non-Workflow, and scriptPath calls fail cl
   pathBacked.expected_input_sha256 = digest(pathBacked.expected_input);
   assert.throws(
     () => workflowRelaunchIntent(pathBacked),
-    (error) => error instanceof WorkflowRelaunchFailure && error.code === "DENIED_WORKFLOW_EVENT_INVALID",
+    (error) => error instanceof WorkflowRelaunchFailure && failureCode(error) === "DENIED_WORKFLOW_EVENT_INVALID",
   );
 });
 

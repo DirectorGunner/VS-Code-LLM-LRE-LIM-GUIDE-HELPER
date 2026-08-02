@@ -42,6 +42,7 @@ def promote_profiles(confirmation: str) -> dict[str, object]:
     # The candidate's own payload count, taken from the row the confirmation hash is built from, so
     # the smoke test below can tell an abstention apart from a gate that has stopped answering.
     payload_rows: dict[str, int] = {}
+    payload_storage: dict[str, str] = {}
 
     def _hash(scope: str, key: int) -> str | None:
         rows = vector_store.profile_read(
@@ -49,6 +50,7 @@ def promote_profiles(confirmation: str) -> dict[str, object]:
         if not rows:
             return None
         payload_rows[scope] = int(rows[0]["payload_rows"])
+        payload_storage[scope] = str(rows[0]["storage_type"])
         return str(rows[0]["profile_sha256"])
 
     expected = _sha({
@@ -101,7 +103,12 @@ def promote_profiles(confirmation: str) -> dict[str, object]:
             a failed gate, not a neutral one.
             """
             for scope, key in (("file", file_key), ("line", line_key)):
-                sample = vector_store.self_smoke("code-vectors", scope=scope, profile_key=key)
+                storage = payload_storage[scope]
+                sample = vector_store.self_smoke(
+                    "code-vectors", scope=scope, profile_key=key, storage=storage,
+                )
+                if sample.get("storage") != storage:
+                    return False
                 distance = sample.get("self_distance")
                 if distance is None:
                     if payload_rows.get(scope):

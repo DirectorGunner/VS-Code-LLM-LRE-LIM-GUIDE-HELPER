@@ -17,18 +17,16 @@ Four phases, all against an isolated ``KAIZEN_REPO_ROOT`` temp root (the real
    median local agent session transcript (aggregate sizes only — content never leaves
    the machine, and the phase skips gracefully when no transcripts exist).
 
-Outputs: ``docs/benchmarks.json`` + ``docs/BENCHMARKS.md`` (fully regenerated), SVG
-charts under ``docs/images/`` (render everywhere, including previews that cannot draw
-Mermaid), and the ``## Benchmarks`` + ``## Benchmarks Preview`` sections in ``README.md``
-(plus ``readme-section.md`` and ``teaser-section.md`` when ``--out`` is used)
-(located by heading and replaced up to the next heading). Only derived numbers and coarse
+Outputs stay beneath the inherited test run: ``benchmarks.json``, ``BENCHMARKS.md``, SVG
+charts, and standalone README sections are emitted without rewriting tracked docs. Only derived
+numbers and coarse
 machine info are written —
 never op payloads, hostnames, or personal paths.
 
 Usage:
-    python tests/bench_kaizen.py                 # full run, updates docs/ + README
-    python tests/bench_kaizen.py --quick         # tiny run, writes to a temp dir
-    python tests/bench_kaizen.py --out DIR       # redirect all artifacts (dry run)
+    python tests/bench_kaizen.py                 # full run, allocated test output only
+    python tests/bench_kaizen.py --quick         # tiny run, same isolation contract
+    python tests/bench_kaizen.py --out DIR       # DIR must be inside KAIZEN_TEST_TEMP_ROOT
     python tests/bench_kaizen.py --from-json P   # re-render artifacts, no measuring
     python tests/bench_kaizen.py --allow-semantic  # keep embed env vars; time E4 --semantic
 """
@@ -36,11 +34,54 @@ Usage:
 from __future__ import annotations
 
 import sys as _sys
+import os as _os
+import subprocess as _subprocess
 from pathlib import Path as _Path
 
 _REPO_ROOT = _Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in _sys.path:
     _sys.path.insert(0, str(_REPO_ROOT))
+
+if __name__ == "__main__" and _os.environ.get("KAIZEN_BENCHMARK_CHILD") != "1":
+    from kaizen_components.workspace_allocation import (
+        allocate_test_component as _allocate_test_component,
+        cleanup_test_component as _cleanup_test_component,
+        cleanup_test_context as _cleanup_test_context,
+        resolve_test_context as _resolve_test_context,
+        test_child_environment as _test_child_environment,
+    )
+
+    _context = _resolve_test_context(_REPO_ROOT)
+    try:
+        _benchmark_repository = _allocate_test_component(
+            _context,
+            "benchmarks",
+            "benchmark-repository-",
+        )
+        try:
+            _environment = _test_child_environment(_context, base=_os.environ)
+            _environment["KAIZEN_BENCHMARK_CHILD"] = "1"
+            _environment["KAIZEN_REPO_ROOT"] = _os.fspath(_benchmark_repository)
+            if "--allow-semantic" not in _sys.argv[1:]:
+                for _name in (
+                    "KAIZEN_EMBED_MODEL",
+                    "KAIZEN_EMBED_BACKEND",
+                    "KAIZEN_LLM_MODEL",
+                    "KAIZEN_TURSO_FTS",
+                ):
+                    _environment.pop(_name, None)
+            _child = _subprocess.run(
+                [_sys.executable, _os.fspath(_Path(__file__).resolve()), *_sys.argv[1:]],
+                cwd=_REPO_ROOT,
+                env=_environment,
+                check=False,
+            )
+        finally:
+            _cleanup_test_component(_context, _benchmark_repository)
+    finally:
+        if _context.outer:
+            _cleanup_test_context(_context)
+    raise SystemExit(_child.returncode)
 
 from tests.bench_kaizen_support import (
     BACKEND_ENV_VARS,

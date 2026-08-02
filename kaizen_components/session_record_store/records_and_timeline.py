@@ -24,6 +24,7 @@ from .session_lifecycle import (
     insert_approval_conn,
     transition_approval_conn,
 )
+from ..legacy_test_rows import product_row_flag
 def set_vendor_session_root(session_id: str, vendor_session_root_id: str) -> bool:
     """Trusted daemon bookkeeping: persist the driven conversation's vendor resume key on its C1 row,
     first-writer-wins (an already-set DIFFERENT root is never overwritten -- the caller's adapter
@@ -35,12 +36,15 @@ def set_vendor_session_root(session_id: str, vendor_session_root_id: str) -> boo
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
             "UPDATE agent_sessions SET vendor_session_root_id = ? "
-            "WHERE id = ? AND (vendor_session_root_id IS NULL OR vendor_session_root_id = '')",
+            "WHERE id = ? AND is_test = 0 AND (vendor_session_root_id IS NULL OR vendor_session_root_id = '')",
             (vendor_session_root_id, session_id),
         )
 
     write_tx(op)
-    row = fetch_one("SELECT vendor_session_root_id FROM agent_sessions WHERE id = ?", (session_id,))
+    row = fetch_one(
+        "SELECT vendor_session_root_id FROM agent_sessions WHERE id = ? AND is_test = 0",
+        (session_id,),
+    )
     return bool(row and row[0] == vendor_session_root_id)
 def instruction_add(args: Any) -> dict[str, Any]:
     """Append one gapless session instruction under the M10b owning-node fence.
@@ -48,6 +52,7 @@ def instruction_add(args: Any) -> dict[str, Any]:
     A foreign active-mode writer is denied ``DENIED_STALE_FENCE``; distribution-off mode supplies no
     fence and retains the legacy behavior. The ordinal is allocated on the same write connection.
     """
+    is_test = product_row_flag(args)
     session_id = _require(args, "session_id", "DENIED_SESSION_ID_REQUIRED", "resubmit with --session-id")
     payload = _payload(args)
     instruction = _text(args, "body", payload.get("instruction", ""))
@@ -64,7 +69,6 @@ def instruction_add(args: Any) -> dict[str, Any]:
     record_id = new_id("ui")
     created = now()
     content_hash = utc_text_hash({"id": record_id, **clean})
-    is_test = 1 if getattr(args, "test", False) else 0
 
     def op(conn: Any, _attempt: int) -> dict[str, Any]:
         if _fetch_session(conn, session_id) is None:
@@ -75,7 +79,7 @@ def instruction_add(args: Any) -> dict[str, Any]:
             )
         # Single-writer libSQL: MAX+1 is a gapless per-session ordinal (same idiom as agent_events).
         seq = int(conn.execute(
-            "SELECT COALESCE(MAX(seq), 0) FROM user_instructions WHERE session_id = ?",
+            "SELECT COALESCE(MAX(seq), 0) FROM user_instructions WHERE session_id = ? AND is_test = 0",
             (session_id,),
         ).fetchone()[0]) + 1
         conn.execute(
@@ -93,6 +97,7 @@ def instruction_add(args: Any) -> dict[str, Any]:
 def goal_upsert(args: Any) -> dict[str, Any]:
     """C3: create a goal, or update one in place when --id names an existing goal. The Kaizen goal is
     the canonical cross-vendor goal (engines with no native goal store project here)."""
+    is_test = product_row_flag(args)
     payload = _payload(args)
     goal_id = getattr(args, "id", None)
     summary = _text(args, "summary", payload.get("summary", ""))
@@ -102,7 +107,8 @@ def goal_upsert(args: Any) -> dict[str, Any]:
 
     if goal_id:
         row = fetch_one(
-            "SELECT session_id, state, title, summary, body FROM goals WHERE id = ?", (goal_id,)
+            "SELECT session_id, state, title, summary, body FROM goals WHERE id = ? AND is_test = 0",
+            (goal_id,),
         )
         if row is None:
             raise KaizenDenied("DENIED_GOAL_NOT_FOUND", {"id": goal_id, "required_action": "check the id with C5"}, exit_code=1)
@@ -117,13 +123,17 @@ def goal_upsert(args: Any) -> dict[str, Any]:
         content_hash = utc_text_hash({"id": goal_id, **clean})
 
         def op_update(conn: Any, _attempt: int) -> None:
-            existing = conn.execute("SELECT session_id FROM goals WHERE id = ?", (goal_id,)).fetchone()
+            existing = conn.execute(
+                "SELECT session_id FROM goals WHERE id = ? AND is_test = 0",
+                (goal_id,),
+            ).fetchone()
             if existing is None or existing[0] != session_id:
                 raise KaizenDenied(
                     "DENIED_RECORD_NOT_FOUND", {"id": goal_id, "table": "goals"}, exit_code=1,
                 )
             conn.execute(
-                "UPDATE goals SET updated_at = ?, state = ?, title = ?, summary = ?, body = ?, content_hash = ? WHERE id = ?",
+                "UPDATE goals SET updated_at = ?, state = ?, title = ?, summary = ?, body = ?, content_hash = ? "
+                "WHERE id = ? AND is_test = 0",
                 (updated, state, title, summary, body, content_hash, goal_id),
             )
 
@@ -137,7 +147,6 @@ def goal_upsert(args: Any) -> dict[str, Any]:
     record_id = new_id("goal")
     created = now()
     content_hash = utc_text_hash({"id": record_id, **clean})
-    is_test = 1 if getattr(args, "test", False) else 0
 
     def op_create(conn: Any, _attempt: int) -> None:
         if _fetch_session(conn, session_id) is None:
@@ -161,6 +170,7 @@ def approval_upsert(args: Any) -> dict[str, Any]:
     The C4 state machine: an approval already in a decided terminal state ({approved, denied, canceled,
     cleared_by_engine}) may not be re-decided (DENIED_APPROVAL_ALREADY_DECIDED). decided_by/rule_id are
     recorded on the transition to a decided state."""
+    is_test = product_row_flag(args)
     payload = _payload(args)
     approval_id = getattr(args, "id", None)
     state = (getattr(args, "status", None) or payload.get("state") or "open").strip()
@@ -178,7 +188,10 @@ def approval_upsert(args: Any) -> dict[str, Any]:
     if approval_id:
         # The preliminary read is only for selecting the session fence; the authoritative state check
         # and guarded UPDATE both run on the transaction connection in transition_approval_conn.
-        row = fetch_one("SELECT session_id FROM approval_requests WHERE id = ?", (approval_id,))
+        row = fetch_one(
+            "SELECT session_id FROM approval_requests WHERE id = ? AND is_test = 0",
+            (approval_id,),
+        )
         if row is None:
             raise KaizenDenied(
                 "DENIED_APPROVAL_NOT_FOUND",
@@ -218,7 +231,6 @@ def approval_upsert(args: Any) -> dict[str, Any]:
     assert_redacted({"summary": summary, "correlation_id": correlation_id or "", "rule_id": rule_id or ""})
     record_id = new_id("apr")
     created = now()
-    is_test = 1 if getattr(args, "test", False) else 0
 
     def op_create(conn: Any, _attempt: int) -> dict[str, Any]:
         # Transaction-local replay check: ordinary duplicate asks reuse the durable open request; a
@@ -226,8 +238,8 @@ def approval_upsert(args: Any) -> dict[str, Any]:
         if state == "open" and correlation_id:
             existing = conn.execute(
                 "SELECT id, content_hash FROM approval_requests "
-                "WHERE session_id = ? AND correlation_id = ? AND state = 'open' AND is_test = ?",
-                (session_id, correlation_id, is_test),
+                "WHERE session_id = ? AND correlation_id = ? AND state = 'open' AND is_test = 0",
+                (session_id, correlation_id),
             ).fetchone()
             if existing is not None:
                 return {"id": existing[0], "content_hash": existing[1], "deduplicated": True}
@@ -264,7 +276,8 @@ def attach_session(
 
     def op(conn: Any, _attempt: int) -> dict[str, Any]:
         row = conn.execute(
-            "SELECT owning_node, node_epoch FROM agent_sessions WHERE id = ?", (session_id,)
+            "SELECT owning_node, node_epoch FROM agent_sessions WHERE id = ? AND is_test = 0",
+            (session_id,),
         ).fetchone()
         if row is None:
             raise KaizenDenied(
@@ -273,7 +286,7 @@ def attach_session(
                 exit_code=1,
             )
         conn.execute(
-            "UPDATE agent_sessions SET owning_node = ?, node_epoch = ? WHERE id = ?",
+            "UPDATE agent_sessions SET owning_node = ?, node_epoch = ? WHERE id = ? AND is_test = 0",
             (new_owning_node, new_epoch, session_id),
         )
         return {"owning_node": new_owning_node, "node_epoch": new_epoch}
@@ -318,7 +331,7 @@ def session_timeline(args: Any) -> dict[str, Any]:
         "SELECT id, created_at, task_id, controller, mode, engine, auth_mode, owning_node, node_epoch, "
         "vendor_session_root_id, vendor_thread_id, cwd, git_branch, state, summary, "
         "requested_model, requested_reasoning_effort, permission_mode, profile_hash, title "
-        "FROM agent_sessions WHERE id = ?",
+        "FROM agent_sessions WHERE id = ? AND is_test = 0",
         (session_id,),
     )
     if session is None:
@@ -340,7 +353,7 @@ def session_timeline(args: Any) -> dict[str, Any]:
         {"id": r[0], "seq": r[1], "created_at": r[2], "instruction": r[3], "summary": r[4]}
         for r in fetch_all(
             "SELECT id, seq, created_at, instruction, summary FROM user_instructions "
-            "WHERE session_id = ? ORDER BY seq",
+            "WHERE session_id = ? AND is_test = 0 ORDER BY seq",
             (session_id,),
         )
     ]
@@ -348,7 +361,7 @@ def session_timeline(args: Any) -> dict[str, Any]:
         {"id": r[0], "created_at": r[1], "updated_at": r[2], "state": r[3], "title": r[4], "summary": r[5]}
         for r in fetch_all(
             "SELECT id, created_at, updated_at, state, title, summary FROM goals "
-            "WHERE session_id = ? ORDER BY created_at",
+            "WHERE session_id = ? AND is_test = 0 ORDER BY created_at",
             (session_id,),
         )
     ]
@@ -357,7 +370,7 @@ def session_timeline(args: Any) -> dict[str, Any]:
          "request_type": r[4], "state": r[5], "decided_by": r[6], "rule_id": r[7], "summary": r[8]}
         for r in fetch_all(
             "SELECT id, created_at, updated_at, correlation_id, request_type, state, decided_by, rule_id, summary "
-            "FROM approval_requests WHERE session_id = ? ORDER BY created_at",
+            "FROM approval_requests WHERE session_id = ? AND is_test = 0 ORDER BY created_at",
             (session_id,),
         )
     ]

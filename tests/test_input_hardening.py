@@ -29,7 +29,7 @@ def _external_file(name: str, content: str) -> Path:
 class PathPolicyTest(IsolatedDBTest):
     def test_e1_external_denied_without_flag(self):
         ext = _external_file("note.txt", "outside-repo content")
-        self.addCleanup(shutil.rmtree, ext.parent, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, ext.parent)
         rc, payload = self.kz("E1", "--path", str(ext))
         self.assertEqual(rc, 2, payload)
         self.assertEqual(payload.get("code"), "DENIED_PATH_OUTSIDE_REPO", payload)
@@ -42,7 +42,7 @@ class PathPolicyTest(IsolatedDBTest):
 
     def test_e1_external_allowed_stores_sanitized_origin(self):
         ext = _external_file("secret-notes.txt", "# Doc\n\nExternal but allowed.\n")
-        self.addCleanup(shutil.rmtree, ext.parent, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, ext.parent)
         rc, payload = self.kz("E1", "--path", str(ext), "--allow-external")
         self.assertEqual(rc, 0, payload)
         origin = payload.get("origin_ref", "")
@@ -53,7 +53,7 @@ class PathPolicyTest(IsolatedDBTest):
 
     def test_a2_external_denied_without_flag_then_sanitized_with_flag(self):
         ext = _external_file("hashme.txt", "content to hash")
-        self.addCleanup(shutil.rmtree, ext.parent, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, ext.parent)
         rc, denied = self.kz("A2", "--path", str(ext))
         self.assertEqual(rc, 2, denied)
         self.assertEqual(denied.get("code"), "DENIED_PATH_OUTSIDE_REPO", denied)

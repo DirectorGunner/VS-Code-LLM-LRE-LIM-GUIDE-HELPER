@@ -105,12 +105,11 @@ def restamp_manifest() -> dict[str, Any]:
             },
             exit_code=2,
         )
-    with_retry(
-        connect,
+    write_tx(
         lambda conn, _a: conn.execute(
             "UPDATE schema_version SET manifest_hash = ?, tool_version = ? WHERE id = ?",
             (new_hash, TOOL_VERSION, "current"),
-        ),
+        )
     )
     return {"restamped": True, "old_manifest_hash": old_hash, "manifest_hash": new_hash, "integrity": integrity}
 def _classified_schema(reader: Callable[[Any], Any], evaluated_at: str, *, identity_only: bool) -> dict[str, Any]:
@@ -216,7 +215,7 @@ def integrity_scan(*, mode: str = "operator-full") -> dict[str, Any]:
             """Recompute child leaks on the already-open read connection while writes are drift-gated."""
 
             violations = []
-            for (run_id,) in conn.execute("SELECT id FROM agent_runs").fetchall():
+            for (run_id,) in conn.execute("SELECT id FROM agent_runs WHERE is_test = 0").fetchall():
                 state = reduce_run_conn(conn, run_id)
                 if state["child_leak"]:
                     violations.append({"agent_run_id": run_id, "open_children": state["open_children"]})
@@ -312,15 +311,22 @@ def write_tx(
       M14 and will pass a concrete epoch).
     A row with ``owning_node IS NULL`` (unfenced legacy/off-mode row) is NOT checked (back-compat); a
     MISSING row is NOT checked here (the op's own not-found handling owns that)."""
-    ensure_schema()
+    from .schema_lifecycle import _admit_write_connection
+
+    def admitted(conn: Any, attempt: int) -> Any:
+        _admit_write_connection(conn)
+        return operation(conn, attempt)
+
     if session_fence is None:
-        return with_retry(connect, operation)
+        return with_retry(connect, admitted)
 
     session_id, expected_owning_node, expected_node_epoch = session_fence
 
     def fenced(conn: Any, attempt: int) -> Any:
+        _admit_write_connection(conn)
         row = conn.execute(
-            "SELECT owning_node, node_epoch FROM agent_sessions WHERE id = ?", (session_id,)
+            "SELECT owning_node, node_epoch FROM agent_sessions WHERE id = ? AND is_test = 0",
+            (session_id,),
         ).fetchone()
         # Missing row => let the operation's own not-found path handle it. Unfenced (owning_node NULL)
         # legacy/off-mode row => no fence (back-compat: pre-M10b sessions carry no owner).
@@ -358,7 +364,9 @@ def read_retry(operation: Callable[[Any], Any]) -> Any:
     """Runs a read op on a fresh conn per attempt w/ backoff on retryable faults else DENIED_DB_READ_RETRY_EXHAUSTED (note F2 conn-held-across-sleep)."""
     last_error: Exception | None = None
     for attempt in range(1, ATTEMPTS + 1):
-        conn = connect()
+        from .schema_lifecycle import connect_readonly
+
+        conn = connect_readonly()
         retry = False
         try:
             return operation(conn)
@@ -503,5 +511,6 @@ def export_manifest() -> dict[str, Any]:
     if registry_reason:
         manifest["corpus_registry_unreadable"] = registry_reason
     path = MANIFEST_ROOT / f"kaizen-db-manifest-{stamp}.json"
+    MANIFEST_ROOT.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return {"manifest_path": repo_relative(path), "manifest": manifest}

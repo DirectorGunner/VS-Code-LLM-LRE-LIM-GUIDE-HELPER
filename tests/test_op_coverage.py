@@ -122,6 +122,8 @@ class OpCoverageTest(IsolatedDBTest):
         structured(rc, payload)
         rc, payload = self.kz("SK7", "--query", "coverage smoke", "--host", "claude")
         structured(rc, payload)
+        rc, payload = self.kz("K4", "--action", "plan", "--backup-dir", "missing")
+        structured(rc, payload)
 
     def test_g2_gotcha_list_round_trip(self):
         # G2 lives here because no other suite file invokes it; this closes the matrix

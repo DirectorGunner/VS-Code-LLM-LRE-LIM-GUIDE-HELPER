@@ -1,11 +1,12 @@
 /**
- * SessionReadClient tests (node:test, no vscode, no real python/socket). Proves the D21 / P1R
- * zero-process read routing (plan v6 milestone P1R focused gate): browsing history/lists, events, and model-I/O
- * must never wake or spawn an engine, and route per the shared CONTRACT:
- *   - no control token  => the CLI C7/C8/C10 read is invoked directly (a fake execFile via cliRead);
+ * SessionReadClient tests (node:test, no vscode, no real Python/socket). Proves the ARC-070
+ * read boundary: automatic list/digest/timeline polls are loopback-only, while
+ * explicit history, event, and model-I/O reads may use one bounded CLI subprocess:
+ *   - automatic polls without a token fail cold without invoking the CLI;
+ *   - explicit reads without a token invoke their bounded C7/C8/C10 CLI route;
  *   - token + reachable => loopback session/list and session/model-io answer, CLI is never touched;
- *   - token + unreachable (DaemonUnreachable) => fall back to the CLI C7/C8 read;
- *   - a structured DENIED loopback reply RESOLVES (it is not a transport outage) — no CLI fallback;
+ *   - token + unreachable => automatic polls propagate while explicit reads fall back to C7/C8;
+ *   - non-fallback-eligible structured DENIED replies resolve without invoking the CLI;
  *   - the returned object is the byte-identical loopback shape (thread_rating, rating_updated_at, runs,
  *     resumable, fidelity fields) so SessionIndex/historyModel consumers are unchanged.
  *
@@ -74,7 +75,7 @@ test("kaizenRead preserves structured stderr only for a failed process", async (
   const tempRoot = process.env.KAIZEN_TEST_TEMP_ROOT;
   assert.ok(tempRoot, "the extension test harness must provide its D-drive temp root");
   const root = fs.mkdtempSync(path.join(tempRoot, "kaizen-cli-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: false }));
   const script = path.join(root, "kaizen.py");
   fs.writeFileSync(
     script,
@@ -292,35 +293,42 @@ test("session/list fidelity fields pass through byte-identically for historyMode
   });
 });
 
-test("digest and timeline poll reads use exact loopback args or direct R0/C5 CLI args", async () => {
+test("digest and timeline automatic polls use exact loopback args and never invoke CLI", async () => {
   const live = harness({ hasToken: true });
-  const direct = harness({ hasToken: false });
-  await new SessionReadClient(live.deps).digest();
-  await new SessionReadClient(live.deps).timeline("session-1");
-  await new SessionReadClient(direct.deps).digest();
-  await new SessionReadClient(direct.deps).timeline("session-1");
+  await new SessionReadClient(live.deps).pollDigest();
+  await new SessionReadClient(live.deps).pollTimeline("session-1");
   assert.deepEqual(live.loopbackCalls.map(({ op, args }) => ({ op, args })), [
     { op: "session/digest", args: {} },
     { op: "session/timeline", args: { session_id: "session-1" } },
   ]);
   assert.equal(live.cliCalls.length, 0, "a reachable loopback serves both poll reads with zero processes");
-  assert.equal(direct.loopbackCalls.length, 0);
-  assert.deepEqual(direct.cliCalls, [["R0"], ["C5", "--session-id", "session-1"]]);
 });
 
-test("digest and timeline fall back to the R0/C5 CLI reads only on a loopback transport outage", async () => {
+test("repeated cold automatic polls make zero CLI calls and one explicit history refresh makes one", async () => {
+  const state = harness({ hasToken: false, cliRead: () => Promise.resolve(listReply("cli")) });
+  const client = new SessionReadClient(state.deps);
+  for (let index = 0; index < 3; index += 1) {
+    await assert.rejects(client.pollList({ limit: 1_000 }), DaemonUnreachable);
+    await assert.rejects(client.pollDigest(), DaemonUnreachable);
+    await assert.rejects(client.pollTimeline("session-1"), DaemonUnreachable);
+  }
+  assert.equal(state.loopbackCalls.length, 0);
+  assert.equal(state.cliCalls.length, 0, "automatic cold polling never invokes the CLI");
+  assert.equal((await client.list({ limit: 1_000 })).source, "cli");
+  assert.deepEqual(state.cliCalls, [["session-list", "--limit", "1000"]]);
+});
+
+test("automatic polls propagate loopback transport loss without a CLI fallback", async () => {
   const state = harness({
     hasToken: true,
     loopback: () => Promise.reject(new DaemonUnreachable("pipe absent")),
-    cliRead: () => Promise.resolve({ status: "OK", source: "cli" }),
   });
   const client = new SessionReadClient(state.deps);
-  const digest = await client.digest();
-  const timeline = await client.timeline("session-1");
-  assert.equal(digest.source, "cli");
-  assert.equal(timeline.source, "cli");
-  assert.deepEqual(state.loopbackCalls.map(({ op }) => op), ["session/digest", "session/timeline"]);
-  assert.deepEqual(state.cliCalls, [["R0"], ["C5", "--session-id", "session-1"]]);
+  await assert.rejects(client.pollList(), DaemonUnreachable);
+  await assert.rejects(client.pollDigest(), DaemonUnreachable);
+  await assert.rejects(client.pollTimeline("session-1"), DaemonUnreachable);
+  assert.deepEqual(state.loopbackCalls.map(({ op }) => op), ["session/list", "session/digest", "session/timeline"]);
+  assert.equal(state.cliCalls.length, 0);
 });
 
 test("durable event browse uses exact loopback session/events args or direct C10 args", async () => {

@@ -6,19 +6,20 @@ import { test } from "node:test";
 import { InterpreterUnavailableError, resolvePython } from "../../extension/src/kaizenCli";
 import { assertAmbientTempIsPinned, makeSocketTestRepoRoot, makeTestTempDir, testTempRoot } from "./tempRoot";
 
-test("test runner pins ambient temp variables to its guarded D-workspace root", () => {
-  assertAmbientTempIsPinned();
-  const root = testTempRoot();
-  const child = makeTestTempDir("temp-root-proof-");
-  assert.equal(path.dirname(child), root);
-  fs.rmSync(child, { recursive: true, force: true });
+test("test runner pins ambient temp variables to its deterministic run root", () => {
+    assertAmbientTempIsPinned();
+    const root = testTempRoot();
+    assert.equal(path.basename(root), process.env.KAIZEN_TEST_RUN_ID);
+    const child = makeTestTempDir("temp-root-proof-");
+    assert.equal(path.dirname(child), root);
+    fs.rmSync(child, { recursive: true, force: false });
 });
 
 test("POSIX daemon fixtures keep real control sockets beneath AI/work and within the portable UDS limit", { skip: process.platform === "win32" }, () => {
   const socketRoot = makeSocketTestRepoRoot();
   const repoRoot = path.resolve(process.cwd(), "..");
   const workRoot = path.join(repoRoot, "AI", "work");
-  const socketPath = path.join(socketRoot, "AI", "work", "orchestration", "runtime", "control.sock");
+  const socketPath = path.join(socketRoot, "AI", "runtime", "orchestration", "runtime", "control.sock");
   assert.ok(path.relative(workRoot, socketRoot) && !path.relative(workRoot, socketRoot).startsWith(".."));
   assert.ok(Buffer.byteLength(socketPath, "utf-8") <= 103, socketPath);
 });
@@ -26,18 +27,19 @@ test("POSIX daemon fixtures keep real control sockets beneath AI/work and within
 test("test entrypoint routes npm and every child beneath guarded AI/work scratch", () => {
   const extensionRoot = path.resolve(process.cwd());
   const repoRoot = path.resolve(extensionRoot, "..");
-  const runner = fs.readFileSync(path.join(repoRoot, "tests", "extension", "run-tests.mjs"), "utf-8");
-  const npmrc = fs.readFileSync(path.join(extensionRoot, ".npmrc"), "utf-8");
-  // Deliberate source-level tamper guard: update these wiring assertions when refactoring the runner.
-  assert.match(runner, /if \(!isDescendant\(WORK_ROOT, candidate\)\)/);
-  assert.match(runner, /KAIZEN_TEST_TEMP_ROOT: runRoot/);
-  assert.match(runner, /TEMP: runRoot[\s\S]*TMP: runRoot[\s\S]*TMPDIR: runRoot/);
-  assert.match(runner, /PYTHONPYCACHEPREFIX: path\.join\(runRoot, "pycache"\)/);
-  assert.match(runner, /NODE_COMPILE_CACHE: path\.join\(runRoot, "node-compile-cache"\)/);
-  assert.match(runner, /const compiledRoot = path\.join\(runRoot, "compiled"\)/);
-  assert.match(runner, /sharedPython\(\{ repoRoot: REPO_ROOT, env \}\)/);
-  assert.match(npmrc, /cache=\.\.\/AI\/work\/test-temp\/npm-cache/);
-  assert.match(npmrc, /logs-dir=\.\.\/AI\/work\/test-temp\/npm-logs/);
+    const runner = fs.readFileSync(path.join(repoRoot, "tests", "extension", "run-tests.mjs"), "utf-8");
+    const context = fs.readFileSync(path.join(repoRoot, "tests", "extension", "testContext.mjs"), "utf-8");
+    const npmrc = fs.readFileSync(path.join(extensionRoot, ".npmrc"), "utf-8");
+    // Deliberate source-level tamper guard: update these wiring assertions when refactoring the runner.
+    assert.match(runner, /resolveTestContext\(REPO_ROOT\)/);
+    assert.match(runner, /discoverTestSources\(TEST_ROOT\)/);
+    assert.match(runner, /entry\.name\.endsWith\("\.test\.ts"\)/);
+    assert.match(runner, /const compiledRoot = path\.join\(context\.root, "compiled"\)/);
+    assert.match(runner, /sharedPython\(\{ repoRoot: REPO_ROOT, env \}\)/);
+    assert.doesNotMatch(runner, /KAIZEN_REPO_ROOT/);
+    assert.match(context, /NPM_CONFIG_CACHE: at\("npm-cache"\)/);
+    assert.match(context, /NPM_CONFIG_LOGS_DIR: at\("npm-logs"\)/);
+    assert.doesNotMatch(npmrc, /AI\/work\/test-temp/);
 });
 
 test("unset Python selectors discover the shared sibling venv without a nonexistent fs API", () => {
@@ -74,7 +76,7 @@ test("Python selector precedence and DEVROOT override are explicit", () => {
   fs.mkdirSync(path.dirname(candidate), { recursive: true });
   fs.writeFileSync(candidate, "fixture");
   assert.equal(selector.sharedPython({ env: { DEVROOT: `${devRoot}${path.sep}` }, platform: process.platform, repoRoot: `${repoRoot}${path.sep}` }), candidate);
-  fs.rmSync(devRoot, { recursive: true, force: true });
+  fs.rmSync(devRoot, { recursive: true, force: false });
 });
 
 test("extension Python resolution finds the repo-parent shared venv without DEVROOT", () => {
@@ -101,7 +103,7 @@ test("extension Python resolution finds the repo-parent shared venv without DEVR
   } finally {
     if (prior === undefined) delete process.env.DEVROOT;
     else process.env.DEVROOT = prior;
-    fs.rmSync(devRoot, { recursive: true, force: true });
+    fs.rmSync(devRoot, { recursive: true, force: false });
   }
 });
 
@@ -126,6 +128,6 @@ test("an absent managed environment refuses instead of returning an ambient PATH
   } finally {
     if (prior === undefined) delete process.env.DEVROOT;
     else process.env.DEVROOT = prior;
-    fs.rmSync(devRoot, { recursive: true, force: true });
+    fs.rmSync(devRoot, { recursive: true, force: false });
   }
 });

@@ -44,7 +44,7 @@ from ..supervisor_core import (
 
 class SupervisorLifecyclePart:
     def __init__(self, repo_root: Path | None = None, *, workspace_root: Path | None = None) -> None:
-        """Enumerate injectable test seams (`_adapter_factory`, `_dispatch_runner`, `_clock`, `_sleep`, `_driven_test_records`)."""
+        """Enumerate injectable test seams (`_adapter_factory`, `_dispatch_runner`, `_clock`, `_sleep`, `_live_test_authorized`)."""
         from ...database_lifecycle import integrity_report
 
         self.repo_root = Path(os.path.abspath(repo_root or REPO_ROOT)).resolve()
@@ -54,7 +54,7 @@ class SupervisorLifecyclePart:
             self.workspace_root = workspace_candidate.resolve(strict=True)
         finally:
             workspace_preflight.close()
-        self.runtime_dir = self.repo_root / "AI" / "work" / "orchestration" / "runtime"
+        self.runtime_dir = self.repo_root / "AI" / "runtime" / "orchestration" / "runtime"
         self.nonce = secrets.token_hex(16)
         self.token = secrets.token_hex(32)
         self._log_lock = threading.RLock()
@@ -116,9 +116,9 @@ class SupervisorLifecyclePart:
         self._resume_locks: dict[str, threading.RLock] = {}
         self._resume_locks_guard = threading.RLock()
         self._adapter_factory: Any = None
-        # Private verification seam: live smoke rows can be is_test-marked and exact-id cleaned without
-        # adding a public session/start wire field. Production remains False.
-        self._driven_test_records = False
+        # Private live-provider verification admission seam. Persistent product rows remain normal;
+        # test isolation is owned by the runner's scratch database and retained tests table.
+        self._live_test_authorized = False
         self._workflow_probe_stop_capabilities: dict[str, _WorkflowProbeStopBinding] = {}
         self._workflow_probe_stop_lock = threading.RLock()
         self._clock: Any = None
@@ -177,7 +177,7 @@ class SupervisorLifecyclePart:
         self._session_policy_gates_lock = threading.RLock()
         # P0 writer serialization. The in-memory slot is authoritative while this daemon lives; its
         # reserved OWNERSHIP_FILE marker exists only to make pre-record crashes recoverable.
-        ownership_file = self.repo_root / "AI" / "work" / "orchestration" / "runtime" / "owned_runs.json"
+        ownership_file = self.repo_root / "AI" / "runtime" / "orchestration" / "runtime" / "owned_runs.json"
         self._ownership_registry = OwnershipRegistry(ownership_file, workspace_root=self.repo_root)
         self._instance_lock: Any = None
         try:

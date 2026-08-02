@@ -1,12 +1,10 @@
-"""Manifest-neutral additive columns, indexes, and test-purge contracts."""
+"""Manifest-neutral additive columns, indexes, and retired-test write guards."""
 
 # Additive columns applied to EXISTING DBs (CREATE TABLE IF NOT EXISTS never alters a live table).
 # Idempotent: applied only when PRAGMA table_info shows the column absent. (table, column, type-def).
-# These carry the is_test marker so live-integration test rows can be purged safely (K7 purge-test).
-# is_test marks a row as a removable live-test record (K7 purge-test). Every ROOT record table an op
-# writes carries it; revision/child tables inherit removal via their parent link (below), so they need
-# no column. Added via the ADDITIVE path (not the CREATE TABLE DDL), so ddl_sha256 / the manifest is
-# UNCHANGED -- no SCHEMA_VERSION bump and no K1 --restamp-manifest required.
+# These retain the legacy is_test marker without rebuilding existing production tables. New test
+# data belongs in the regular quoted tests table; guards below reject any new is_test=1 root row.
+# Added via the ADDITIVE path (not CREATE TABLE DDL) so old databases keep their exact table shape.
 _IS_TEST = "INTEGER NOT NULL DEFAULT 0"
 # Root record tables that carry is_test (evidence_documents/trace_events/pii_scan already had it).
 TEST_ROOT_TABLES: tuple[str, ...] = (
@@ -19,22 +17,44 @@ TEST_ROOT_TABLES: tuple[str, ...] = (
     "agent_sessions", "user_instructions", "goals", "approval_requests", "mode_profiles",
     # v8 M3 policy authority rules (root; is_test via the ADDITIVE path).
     "authority_rules",
-    # v8 M13 backend registry endpoints (root; is_test via the ADDITIVE path so live-test rows purge).
+    # v8 M13 backend registry endpoints (legacy root; marker retained for compatibility).
     "backend_endpoints",
-    # Skill context snapshot root; contexts/surfaces/events purge through their owning sync.
+    # Skill context snapshot root; product child access resolves through its owning sync.
     "skill_context_syncs",
-    # ARC-039 capability snapshot root (composite PK; is_test via the ADDITIVE path so live-test rows purge).
+    # ARC-039 capability snapshot root (composite PK; legacy marker retained).
     "capability_snapshots",
     # ARC-068 session request receipts. is_test is in the CREATE body (the table is new, so it shifts
     # the manifest either way and the column belongs with the shape); listing it here is the idempotent
-    # warm-database path -- _apply_additive_columns skips a column PRAGMA table_info already reports --
-    # and it is what earns the K7 count/purge entries below.
+    # warm-database path -- _apply_additive_columns skips a column PRAGMA table_info already reports.
     "session_request_receipts",
     # ARC-068 two-phase claim intents. Same reasoning as the receipts above: is_test is in the CREATE
-    # body because the table is new, and listing it here is the idempotent warm-database path plus the
-    # K7 count/purge entries below.
+    # body because the table is new; listing it here is the idempotent warm-database path.
     "session_request_intents",
 )
+# Every control-plane table that directly retains an ``is_test`` marker. The route table shipped
+# with the marker in its original CREATE body, so it does not belong in the additive-column list,
+# but it must receive the same write guards as every additive legacy root.
+LEGACY_TEST_MARKED_TABLES: tuple[str, ...] = (*TEST_ROOT_TABLES, "generative_run_routes")
+
+# Child tables without their own marker. Normal product access to each child must resolve through
+# at least one listed non-test owner. This is also the complete inventory consumed by the static
+# legacy-exclusion regression guard; adding a new child relationship requires extending it here.
+LEGACY_TEST_DESCENDANT_OWNERS: dict[str, tuple[str, ...]] = {
+    "gotcha_revision": ("gotcha",),
+    "learning_revision": ("learning",),
+    "learned_revision": ("learned",),
+    "task_revision": ("tasks",),
+    "plan_revision": ("plans",),
+    "private_policy_revision": ("private_policy",),
+    "evidence_blocks": ("evidence_documents",),
+    "evidence_chunks": ("evidence_documents",),
+    "agent_events": ("agent_runs",),
+    "model_io_entries": ("agent_runs",),
+    "provider_io_entries": ("agent_runs",),
+    "skill_contexts": ("skill_context_syncs",),
+    "skill_context_surfaces": ("skill_context_syncs",),
+    "skill_context_events": ("skill_context_syncs",),
+}
 ADDITIVE_COLUMNS: list[tuple[str, str, str]] = [(t, "is_test", _IS_TEST) for t in TEST_ROOT_TABLES]
 # v8 M9 fleet fence columns on kaizen.db root tables (NULL-default; applied via the ADDITIVE path so
 # ddl_sha256 / the manifest is UNCHANGED -- no SCHEMA_VERSION bump, no K1 --restamp-manifest). SCHEMA-ONLY
@@ -136,109 +156,20 @@ ADDITIVE_INDEX_SQL: list[str] = [
     "CREATE INDEX IF NOT EXISTS idx_agent_runs_session_id ON agent_runs(session_id)",
 ]
 
-
-# Test-record purge cascade (K7): delete children by their parent link first, then every flagged root.
-# The schema ships no FK constraints, so order is logical-only, but children-first keeps the intent clear.
-# Every row removed is either is_test=1 or a descendant of an is_test=1 root.
-TEST_PURGE_SQL: list[str] = [
-    # revision tables -> by their owning record's is_test
-    "DELETE FROM gotcha_revision WHERE gotcha_id IN (SELECT id FROM gotcha WHERE is_test = 1)",
-    "DELETE FROM learning_revision WHERE learning_id IN (SELECT id FROM learning WHERE is_test = 1)",
-    "DELETE FROM learned_revision WHERE learned_id IN (SELECT id FROM learned WHERE is_test = 1)",
-    "DELETE FROM task_revision WHERE task_id IN (SELECT id FROM tasks WHERE is_test = 1)",
-    "DELETE FROM plan_revision WHERE plan_id IN (SELECT id FROM plans WHERE is_test = 1)",
-    "DELETE FROM private_policy_revision WHERE policy_id IN (SELECT id FROM private_policy WHERE is_test = 1)",
-    # evidence children -> by their document's is_test (chunk embeddings live in the evidence
-    # corpus shard now; K7 purges them through that shard's funnel, not this control-DB cascade).
-    "DELETE FROM evidence_chunks WHERE document_id IN (SELECT id FROM evidence_documents WHERE is_test = 1)",
-    "DELETE FROM evidence_blocks WHERE document_id IN (SELECT id FROM evidence_documents WHERE is_test = 1)",
-    # eval_scores/eval_runs -> own flag OR any is_test parent link
-    "DELETE FROM eval_scores WHERE is_test = 1 "
-    "OR trace_event_id IN (SELECT id FROM trace_events WHERE is_test = 1) "
-    "OR eval_run_id IN (SELECT id FROM eval_runs WHERE is_test = 1) "
-    "OR verification_id IN (SELECT id FROM verification_events WHERE is_test = 1)",
-    "DELETE FROM eval_runs WHERE is_test = 1 OR eval_case_id IN (SELECT id FROM eval_cases WHERE is_test = 1)",
-    # roots
-    "DELETE FROM gotcha WHERE is_test = 1",
-    "DELETE FROM learning WHERE is_test = 1",
-    "DELETE FROM learned WHERE is_test = 1",
-    "DELETE FROM tasks WHERE is_test = 1",
-    "DELETE FROM plans WHERE is_test = 1",
-    "DELETE FROM ledger_events WHERE is_test = 1",
-    "DELETE FROM verification_events WHERE is_test = 1",
-    "DELETE FROM artifacts WHERE is_test = 1",
-    "DELETE FROM eval_cases WHERE is_test = 1",
-    "DELETE FROM source_locks WHERE is_test = 1",
-    "DELETE FROM irl_reviews WHERE is_test = 1",
-    "DELETE FROM subagent_packets WHERE is_test = 1",
-    "DELETE FROM diagnostic_packets WHERE is_test = 1",
-    "DELETE FROM anti_patterns WHERE is_test = 1",
-    "DELETE FROM agentgateway_events WHERE is_test = 1",
-    "DELETE FROM reports WHERE is_test = 1",
-    "DELETE FROM private_policy WHERE is_test = 1",
-    "DELETE FROM improvement_proposals WHERE is_test = 1",
-    "DELETE FROM generative_run_routes WHERE is_test = 1 OR run_id IN (SELECT id FROM generative_runs WHERE is_test = 1)",
-    "DELETE FROM generative_runs WHERE is_test = 1",
-    "DELETE FROM evidence_documents WHERE is_test = 1",
-    "DELETE FROM trace_events WHERE is_test = 1",
-    "DELETE FROM pii_scan WHERE is_test = 1",
-    # Model-I/O is a logical child of sessions/runs/events and has no is_test column. Remove every
-    # descendant of a test run or test session before correlated events and parent records.
-    "DELETE FROM model_io_entries WHERE agent_run_id IN (SELECT id FROM agent_runs WHERE is_test = 1) "
-    "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1)",
-    "DELETE FROM provider_io_entries WHERE agent_run_id IN (SELECT id FROM agent_runs WHERE is_test = 1) "
-    "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1)",
-    # ARC-068 receipts: own flag OR descended from a test session. A receipt whose session is NOT
-    # is_test is never touched here, so K7 cannot drop a nonterminal conversation's receipt.
-    "DELETE FROM session_request_receipts WHERE is_test = 1 "
-    "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1)",
-    # ARC-068 intents carry no session link -- they exist only between a request's vendor spawn and
-    # its claim -- so the row's own flag is the whole rule.
-    "DELETE FROM session_request_intents WHERE is_test = 1",
-    # agent_events (child) first, then every run explicitly marked test or descended from a test session.
-    "DELETE FROM agent_events WHERE agent_run_id IN (SELECT id FROM agent_runs WHERE is_test = 1 "
-    "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1))",
-    "DELETE FROM agent_runs WHERE is_test = 1 "
-    "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1)",
-    # v8 M2 session records: session-scoped children (own is_test OR parent session is_test) first,
-    # then the flagged session/profile roots. mode_profiles is standalone (no session link).
-    "DELETE FROM user_instructions WHERE is_test = 1 "
-    "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1)",
-    "DELETE FROM goals WHERE is_test = 1 "
-    "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1)",
-    "DELETE FROM approval_requests WHERE is_test = 1 "
-    "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1)",
-    "DELETE FROM agent_sessions WHERE is_test = 1",
-    "DELETE FROM mode_profiles WHERE is_test = 1",
-    # v8 M3 policy authority rules (standalone root; no session link).
-    "DELETE FROM authority_rules WHERE is_test = 1",
-    # v8 M13 backend registry (standalone config root; no children).
-    "DELETE FROM backend_endpoints WHERE is_test = 1",
-    # Skill context snapshot children first, then their flagged sync root.
-    "DELETE FROM skill_context_surfaces WHERE context_id IN "
-    "(SELECT id FROM skill_contexts WHERE sync_id IN (SELECT id FROM skill_context_syncs WHERE is_test = 1))",
-    "DELETE FROM skill_context_events WHERE sync_id IN (SELECT id FROM skill_context_syncs WHERE is_test = 1)",
-    "DELETE FROM skill_contexts WHERE sync_id IN (SELECT id FROM skill_context_syncs WHERE is_test = 1)",
-    "DELETE FROM skill_context_syncs WHERE is_test = 1",
-    # ARC-039 capability snapshots (standalone config root; no children).
-    "DELETE FROM capability_snapshots WHERE is_test = 1",
-]
-# Count query per root table so K7 can report what it removed (captured before the deletes run).
-TEST_COUNT_SQL: dict[str, str] = {t: f"SELECT COUNT(*) FROM {t} WHERE is_test = 1" for t in TEST_ROOT_TABLES}
-TEST_COUNT_SQL.update(
-    {
-        "generative_run_routes": "SELECT COUNT(*) FROM generative_run_routes WHERE is_test = 1",
-        "model_io_entries": "SELECT COUNT(*) FROM model_io_entries WHERE agent_run_id IN "
-        "(SELECT id FROM agent_runs WHERE is_test = 1) OR session_id IN "
-        "(SELECT id FROM agent_sessions WHERE is_test = 1)",
-        "provider_io_entries": "SELECT COUNT(*) FROM provider_io_entries WHERE agent_run_id IN "
-        "(SELECT id FROM agent_runs WHERE is_test = 1) OR session_id IN "
-        "(SELECT id FROM agent_sessions WHERE is_test = 1)",
-        "agent_runs": "SELECT COUNT(*) FROM agent_runs WHERE is_test = 1 OR session_id IN "
-        "(SELECT id FROM agent_sessions WHERE is_test = 1)",
-        "session_request_receipts": "SELECT COUNT(*) FROM session_request_receipts WHERE is_test = 1 "
-        "OR session_id IN (SELECT id FROM agent_sessions WHERE is_test = 1)",
-    }
+# Legacy test roots remain in place and are excluded by product queries. These guards prevent a
+# private/internal caller from bypassing the retired --test surface and creating new legacy rows.
+# K1 applies them after ADDITIVE_COLUMNS, because warm tables may not have is_test until that step.
+LEGACY_TEST_GUARD_SQL: tuple[str, ...] = tuple(
+    statement
+    for table in LEGACY_TEST_MARKED_TABLES
+    for statement in (
+        f'''CREATE TRIGGER IF NOT EXISTS "{table}_reject_legacy_test_insert"
+            BEFORE INSERT ON "{table}" WHEN NEW.is_test <> 0
+            BEGIN SELECT RAISE(ABORT, 'legacy is_test writes are retired'); END''',
+        f'''CREATE TRIGGER IF NOT EXISTS "{table}_reject_legacy_test_update"
+            BEFORE UPDATE OF is_test ON "{table}" WHEN NEW.is_test <> 0
+            BEGIN SELECT RAISE(ABORT, 'legacy is_test writes are retired'); END''',
+    )
 )
 
 

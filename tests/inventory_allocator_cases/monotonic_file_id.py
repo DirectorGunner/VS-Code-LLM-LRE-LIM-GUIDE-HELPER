@@ -40,9 +40,10 @@ import tempfile
 from pathlib import Path
 
 from tests._harness import REPO_ROOT, kaizen
+from tests._fixture_isolation import inherited_test_root
 
 
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 DEVROOT = REPO_ROOT.parent
 
 ARC_043 = (
@@ -196,7 +197,7 @@ class MonotonicFileIdPart:
 
     # --- the warm database that predates the counter -----------------------------------------
 
-    def test_a_database_predating_the_counter_migrates_without_denying_a_write(self) -> None:
+    def test_a_database_predating_the_counter_requires_k1_before_write(self) -> None:
         """A live inventory whose state table has no file counter: apply, reconcile, seed, allocate.
 
         The table is rebuilt in its exact pre-task shape rather than altered, because the counter
@@ -238,17 +239,27 @@ class MonotonicFileIdPart:
         self.assertEqual(list(difference["classes"]), ["expected_additive"], difference)
         self.assertFalse(difference["blocking"], difference)
 
-        # No write-denied window: an ordinary control-plane write must succeed against the warm
-        # database BEFORE any repair command runs.
+        # Missing declared columns deny ordinary writes until the explicit K1 additive upgrade.
+        rc, written = kaizen(
+            self.workspace, "G1", "--title", "file counter migration probe",
+            "--summary", "One sentence.", "--body", "x", env=self.environment,
+        )
+        self.assertEqual(rc, 2, written)
+        self.assertEqual(written["code"], "DENIED_SCHEMA_STATUS", written)
+        self.assertEqual(
+            written["missing_columns"],
+            ["verification_code_inventory_state.file_id_watermark"],
+            written,
+        )
+
+        rc, applied = kaizen(self.workspace, "K1", env=self.environment)
+        self.assertEqual(rc, 0, applied)
+        self.assertTrue(applied["schema"]["manifest_match"], applied)
         rc, written = kaizen(
             self.workspace, "G1", "--title", "file counter migration probe",
             "--summary", "One sentence.", "--body", "x", env=self.environment,
         )
         self.assertEqual(rc, 0, written)
-
-        rc, applied = kaizen(self.workspace, "K1", env=self.environment)
-        self.assertEqual(rc, 0, applied)
-        self.assertTrue(applied["schema"]["manifest_match"], applied)
 
         # The seed must clear the live rows, or the first post-migration audit collides with them.
         (self.workspace / retired_file).unlink()

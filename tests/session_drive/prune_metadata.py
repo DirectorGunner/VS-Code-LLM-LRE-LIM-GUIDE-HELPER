@@ -3,6 +3,32 @@
 from __future__ import annotations
 
 class SessionPruneTestPart1:
+    def test_legacy_test_roots_are_absent_from_prune_and_shutdown_proof(self) -> None:
+        out = self.drive(
+            "from kaizen_components import db\n"
+            "from kaizen_components.db_schema_additive import LEGACY_TEST_GUARD_SQL\n"
+            "sid='as_legacy_test'; rid='ar_legacy_test'; stamp='2026-07-20T00:00:00+00:00'\n"
+            "tables=('agent_sessions','agent_runs','approval_requests')\n"
+            "def seed(conn,attempt):\n"
+            " for table in tables: conn.execute(f'DROP TRIGGER {table}_reject_legacy_test_insert')\n"
+            " conn.execute(\"INSERT INTO agent_sessions (id,created_at,controller,mode,auth_mode,state,summary,content_hash,is_test) VALUES (?,?,?,?,?,?,?,?,1)\",(sid,stamp,'kaizen','orchestrate','none','closed','session','h'))\n"
+            " conn.execute(\"INSERT INTO agent_runs (id,created_at,agent_type,surface,state,summary,body,content_hash,session_id,is_test) VALUES (?,?,?,?,?,?,?,?,?,1)\",(rid,stamp,'other','app-server','started','run','','h',sid))\n"
+            " conn.execute(\"INSERT INTO approval_requests (id,created_at,updated_at,session_id,correlation_id,request_type,state,summary,content_hash,is_test) VALUES (?,?,?,?,?,?,?,?,?,1)\",('ap_legacy_test',stamp,stamp,sid,'corr','process','open','approval','h'))\n"
+            " conn.execute(\"INSERT INTO model_io_entries (id,created_at,session_id,agent_run_id,created_event_id,source_event_id,direction,boundary_kind,payload_format,payload,payload_sha256,payload_bytes,delivery_state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)\",('mio_legacy_test',stamp,sid,rid,'ae_legacy_test','source','outbound','user_message','sdk-json-v1',b'{}','a'*64,2,'prepared'))\n"
+            " for statement in LEGACY_TEST_GUARD_SQL:\n"
+            "  if any(f'{table}_reject_legacy_test_insert' in statement for table in tables): conn.execute(statement)\n"
+            "db.write_tx(seed); sup=Supervisor()\n"
+            "proof=sup._shutdown_proof(cleanup_proven=True)\n"
+            "prune=sup._handle_control({'op':'session/prune','args':{'session_id':sid}})\n"
+            "counts=[db.fetch_one('SELECT COUNT(*) FROM agent_sessions WHERE id=?',(sid,))[0],db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE id=?',(rid,))[0],db.fetch_one('SELECT COUNT(*) FROM model_io_entries WHERE agent_run_id=?',(rid,))[0]]\n"
+            "sup.shutdown(); out={'proof':proof,'prune':prune,'counts':counts}\n"
+        )
+        self.assertEqual(out["proof"]["approvals"], 0)
+        self.assertEqual(out["proof"]["prepared"], 0)
+        self.assertTrue(out["proof"]["children_clean"])
+        self.assertEqual(out["prune"]["code"], "DENIED_SESSION_NOT_FOUND")
+        self.assertEqual(out["counts"], [1, 1, 1])
+
     def test_complete_closure_is_deleted_once_and_unrelated_rows_survive(self) -> None:
         out = self.drive(
             "from kaizen_components import db\n"

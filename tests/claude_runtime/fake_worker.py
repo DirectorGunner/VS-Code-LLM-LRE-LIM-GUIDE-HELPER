@@ -64,8 +64,8 @@ class CompiledFakeWorkerTestPart2:
         connection = sqlite3.connect(":memory:")
         self.addCleanup(connection.close)
         connection.executescript(
-            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY);"
-            "CREATE TABLE agent_runs(id TEXT PRIMARY KEY, session_id TEXT);"
+            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY,is_test INTEGER NOT NULL DEFAULT 0);"
+            "CREATE TABLE agent_runs(id TEXT PRIMARY KEY,session_id TEXT,is_test INTEGER NOT NULL DEFAULT 0);"
             "CREATE TABLE agent_events("
             "id TEXT PRIMARY KEY,created_at TEXT NOT NULL,agent_run_id TEXT NOT NULL,sequence_no INTEGER NOT NULL,"
             "source_event_id TEXT,correlation_id TEXT,event_kind TEXT NOT NULL,marker TEXT NOT NULL,code TEXT,name TEXT,"

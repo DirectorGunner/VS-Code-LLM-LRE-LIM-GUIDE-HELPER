@@ -38,6 +38,26 @@ def open_connection(db_path: str) -> sqlite3.Connection:
         return _connect(path)
 
 
+def open_readonly_connection(db_path: str) -> sqlite3.Connection:
+    """Open an existing fleet database without creating files or mutating journal configuration."""
+    path = Path(db_path).resolve(strict=True)
+    connection = sqlite3.connect(
+        f"{path.as_uri()}?mode=ro&immutable=1",
+        uri=True,
+        timeout=5.0,
+        isolation_level=None,
+        check_same_thread=False,
+    )
+    try:
+        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA temp_store=MEMORY")
+        connection.execute("PRAGMA query_only=ON")
+    except sqlite3.DatabaseError:
+        connection.close()
+        raise
+    return connection
+
+
 def _connect(path: Path) -> sqlite3.Connection:
     # connect() opens lazily; an unreadable file surfaces at the first PRAGMA. Close the handle
     # before re-raising or the re-bootstrap rename hits the still-open file on Windows.

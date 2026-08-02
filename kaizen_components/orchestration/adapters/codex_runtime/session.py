@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from ....workspace_allocation import (
+    TestRunContext,
+    allocate_test_component,
+    cleanup_test_component,
+    resolve_inherited_test_context,
+)
 from ..codex_support import (
     API_KEY_FILE_ENV,
     DENIED_CODEX_VERSION,
@@ -10,7 +16,6 @@ from ..codex_support import (
     MAX_RPC_LINE_BYTES,
     RUNTIME_DIR,
     SUPPORTED_AUTH_MODES,
-    SUPPORTED_PERMISSION_MODES,
     VERSION_FLOOR,
     CodexAdapterError,
     Mapping,
@@ -25,6 +30,7 @@ from ..codex_support import (
     load_api_key_file,
     os,
     parse_user_agent_version,
+    permission_modes_for_capabilities,
     sandbox_readiness_probe_exists,
     shutil,
     subprocess,
@@ -92,8 +98,22 @@ class CodexAdapterSessionPart:
         self._approval_timeout = approval_timeout
         self._turn_timeout = turn_timeout
         self._mutation_guard: MutationGuard | None = None
-        self._lease = _LeaseRegistry(lease_path or (RUNTIME_DIR / "codex-leases.json"))
         repo_root = Path(__file__).resolve().parents[4]
+        self._test_context_error: RuntimeError | None = None
+        try:
+            self._test_context = resolve_inherited_test_context(repo_root)
+        except RuntimeError as error:
+            if lease_path is None:
+                raise
+            self._test_context = None
+            self._test_context_error = error
+        if lease_path is None:
+            lease_path = (
+                self._test_context.root / "runtime" / "orchestration" / "codex-leases.json"
+                if self._test_context is not None
+                else RUNTIME_DIR / "codex-leases.json"
+            )
+        self._lease = _LeaseRegistry(lease_path)
         orchestration_root = repo_root / "kaizen_components" / "orchestration"
         self._hook_script = Path(hook_script) if hook_script else orchestration_root / "codex_hook_shim.py"
         self._scrubber_script = orchestration_root / "vendor_env_scrub.py"
@@ -101,6 +121,7 @@ class CodexAdapterSessionPart:
         self._runtime_dir: Path | None = None
         self._runtime_home: Path | None = None
         self._runtime_temp: Path | None = None
+        self._runtime_test_context: TestRunContext | None = None
 
         self._child: children.OwnedChild | None = None
         self._rpc: _JsonRpcClient | None = None
@@ -254,6 +275,14 @@ class CodexAdapterSessionPart:
         """Capability report. ``sandbox_mode`` and ``containment`` carry MEASURED containment state
         (ARC-065) and read ``unmeasured`` until the readiness probe runs; ``orchestrate`` flips false
         once the version gate has put the adapter in observe-only."""
+        permission_modes = (
+            permission_modes_for_capabilities(
+                self._schema_capabilities,
+                runtime_readiness=self._runtime_readiness,
+            )
+            if self._schema_capabilities is not None and not self.observe_only
+            else []
+        )
         return {
             "containment": self.containment_status(),
             "engine": self._engine,
@@ -268,11 +297,24 @@ class CodexAdapterSessionPart:
             "version_floor": ".".join(str(x) for x in VERSION_FLOOR),
             "server_version": ".".join(str(x) for x in self.server_version) if self.server_version else None,
             "models": [dict(model) for model in self._runtime_models],
-            "permission_modes": list(SUPPORTED_PERMISSION_MODES),
+            "permission_modes": permission_modes,
             "auth_modes": list(SUPPORTED_AUTH_MODES),
         }
 
     # --- lifecycle: spawn + handshake + version gate -------------------------------------------
+
+    def _test_runtime_context(self) -> TestRunContext | None:
+        """Return the constructor-pinned test authority, or replay its fail-closed validation error."""
+        if self._test_context_error is not None:
+            raise RuntimeError(str(self._test_context_error)) from self._test_context_error
+        return self._test_context
+
+    def _schema_runtime_dir(self) -> Path:
+        """Project the schema probe into the inherited run without creating its parent."""
+        context = self._test_runtime_context()
+        if context is None:
+            return RUNTIME_DIR
+        return context.root / "runtime" / "orchestration" / "schema-probe"
 
     def _create_private_runtime(self, cwd: str | None) -> None:
         """Create one bounded off-system-drive workspace runtime for CODEX_HOME and temp variables."""
@@ -284,7 +326,23 @@ class CodexAdapterSessionPart:
                 DENIED_POLICY_GATE_UNAVAILABLE,
                 required_action="Codex driven runtime must be inside an off-system-drive workspace",
             )
-        default_parent = workspace / "AI" / "work" / "orchestration" / "runtime" / "codex-driving"
+        test_context = self._test_runtime_context()
+        if test_context is not None and self._codex_home is None:
+            runtime = allocate_test_component(test_context, "runtime", "codex-driving-")
+            try:
+                home = runtime / "codex-home"
+                temp = runtime / "tmp"
+                home.mkdir(exist_ok=False)
+                temp.mkdir(exist_ok=False)
+            except BaseException:
+                cleanup_test_component(test_context, runtime)
+                raise
+            self._runtime_dir = runtime
+            self._runtime_home = home
+            self._runtime_temp = temp
+            self._runtime_test_context = test_context
+            return
+        default_parent = workspace / "AI" / "runtime" / "orchestration" / "runtime" / "codex-driving"
         parent = Path(self._codex_home).resolve() if self._codex_home else default_parent
         try:
             parent.relative_to(workspace)
@@ -307,8 +365,20 @@ class CodexAdapterSessionPart:
         runtime = self._runtime_dir
         if runtime is None:
             return []
+        test_context = self._runtime_test_context
+        if test_context is not None:
+            try:
+                cleanup_test_component(test_context, runtime)
+            except (OSError, RuntimeError) as error:
+                self._log(f"codex runtime cleanup failed ({type(error).__name__})")
+                return ["runtime_remove_failed"]
+            self._runtime_dir = None
+            self._runtime_home = None
+            self._runtime_temp = None
+            self._runtime_test_context = None
+            return []
         workspace = Path(self._policy_snapshot.workspace_root if self._policy_snapshot else Path.cwd()).resolve()
-        expected = workspace / "AI" / "work" / "orchestration" / "runtime" / "codex-driving"
+        expected = workspace / "AI" / "runtime" / "orchestration" / "runtime" / "codex-driving"
         if self._codex_home:
             expected = Path(self._codex_home).resolve()
         try:
@@ -326,6 +396,7 @@ class CodexAdapterSessionPart:
         self._runtime_dir = None
         self._runtime_home = None
         self._runtime_temp = None
+        self._runtime_test_context = None
         return []
 
     def _compose_child_env(self, profile: Mapping[str, Any] | None) -> dict[str, str]:
@@ -359,7 +430,7 @@ class CodexAdapterSessionPart:
                 ambient = os.environ.get(key)
                 if ambient:
                     child_env[key] = ambient
-        for name in ("TEMP", "TMP", "TMPDIR"):
+        for name in ("TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR"):
             child_env[name] = str(self._runtime_temp)
         return child_env
 

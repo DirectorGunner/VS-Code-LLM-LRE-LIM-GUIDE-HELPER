@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,11 @@ from tests._harness import REPO_ROOT, IsolatedDBTest  # noqa: E402
 
 # get_embedding_backend() -> None: Ollama selector with no model = unconfigured, no torch import.
 _UNCONFIGURED = {"KAIZEN_EMBED_BACKEND": "ollama", "KAIZEN_EMBED_MODEL": ""}
+
+_STOP_EVIDENCE_FUNNEL = r'''
+from kaizen_components import vector_store
+print("stopped" if vector_store.shutdown("evidence") else "no-funnel")
+'''
 
 
 _SEED_SHARD = r'''
@@ -26,7 +32,7 @@ from kaizen_components.code_vectors.shard_schema import encode_blob, pack_f32
 vectors = json.loads(sys.argv[1])
 rows = [
     {"chunk_id": f"ch_dedup_{i}", "embedding_model": "test-embed", "dim": len(vec),
-     "embedding_b64": encode_blob(pack_f32(vec)), "created_at": "2026-07-07T00:00:00+00:00", "is_test": 1}
+     "embedding_b64": encode_blob(pack_f32(vec)), "created_at": "2026-07-07T00:00:00+00:00", "is_test": 0}
     for i, vec in enumerate(vectors)
 ]
 print(vector_store.upsert("evidence", rows, mode="replace"))
@@ -47,7 +53,7 @@ def _seed_evidence_vectors(root, db_path: str, vectors: list[list[float]]) -> li
             "(id, created_at, origin_kind, origin_ref, backend, summary, body, content_hash, is_test) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ("doc_dedup_test", "2026-07-07T00:00:00+00:00", "file", "fixture://dedup", "test",
-             "dedup fixture", "", "h_doc", 1),
+             "dedup fixture", "", "h_doc", 0),
         )
         ids: list[str] = []
         for i, vec in enumerate(vectors):
@@ -84,6 +90,40 @@ def _count(db_path: str, sql: str) -> int:
 
 
 class DedupEvidenceOfflineTest(IsolatedDBTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(self._stop_evidence_funnel)
+
+    def _stop_evidence_funnel(self) -> None:
+        import os
+        import subprocess
+
+        from kaizen_components.orchestration.children import pid_alive
+
+        runtime = self.root / "AI" / "runtime" / "orchestration" / "vector" / "evidence"
+        identity = runtime / "funnel.json"
+        pid = None
+        if identity.is_file():
+            try:
+                pid = int(json.loads(identity.read_text(encoding="utf-8"))["pid"])
+            except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
+                pid = None
+        environment = dict(os.environ)
+        environment["KAIZEN_REPO_ROOT"] = str(self.root)
+        deadline = time.monotonic() + 10.0
+        while pid is not None and pid_alive(pid) and time.monotonic() < deadline:
+            subprocess.run(
+                [sys.executable, "-c", _STOP_EVIDENCE_FUNNEL],
+                cwd=str(REPO_ROOT),
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            time.sleep(0.2)
+        if pid is not None:
+            self.assertFalse(pid_alive(pid), f"evidence funnel pid {pid} survived test teardown")
+
     def _db_path(self) -> str:
         return str(self.k1_payload["schema"]["db_path"])
 

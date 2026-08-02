@@ -16,7 +16,10 @@ def scan_provider_io_invariants(conn: Any, *, limit: int = 8) -> dict[str, Any]:
     violations: list[dict[str, Any]] = []
     rows = conn.execute(
         f"SELECT {_QUALIFIED_SELECT},e.rowid FROM provider_io_entries p "
-        "JOIN agent_events e ON e.id = p.created_event_id ORDER BY e.rowid"
+        "JOIN agent_events e ON e.id = p.created_event_id "
+        "JOIN agent_runs r ON r.id = p.agent_run_id "
+        "JOIN agent_sessions s ON s.id = r.session_id "
+        "WHERE r.is_test = 0 AND s.is_test = 0 ORDER BY e.rowid"
     ).fetchall()
     for raw in rows:
         entry = _row_dict(raw[:-1])
@@ -33,7 +36,10 @@ def scan_provider_io_invariants(conn: Any, *, limit: int = 8) -> dict[str, Any]:
         if entry["supersedes_provider_io_id"]:
             prior = conn.execute(
                 "SELECT p.session_id,e.rowid FROM provider_io_entries p "
-                "JOIN agent_events e ON e.id = p.created_event_id WHERE p.id = ?",
+                "JOIN agent_events e ON e.id = p.created_event_id "
+                "JOIN agent_runs r ON r.id = p.agent_run_id "
+                "JOIN agent_sessions s ON s.id = r.session_id "
+                "WHERE p.id = ? AND r.is_test = 0 AND s.is_test = 0",
                 (entry["supersedes_provider_io_id"],),
             ).fetchone()
             if prior is None or prior[0] != entry["session_id"] \

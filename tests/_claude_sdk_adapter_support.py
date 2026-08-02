@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.orchestration.claude_worker_protocol import (
     CAPABILITY_PROBE_FEATURES,
     WorkerProtocolError,
@@ -39,7 +41,7 @@ from kaizen_components.orchestration.adapters.claude_model_io import ClaudeModel
 from kaizen_components.orchestration.adapters.claude_worker_client import ClaudeWorkerClient
 
 FAKE = Path(__file__).with_name("fake_claude_agent_worker.py")
-AI_WORK = Path(__file__).resolve().parents[1] / "AI" / "work"
+AI_WORK = inherited_test_root()
 
 def authority_manifest() -> dict[str, object]:
     return {

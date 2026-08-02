@@ -45,6 +45,11 @@ ARC065_FIELDS = (
 
 # The labels ARC-065 forbids: asserted about a control that nothing measured.
 INFERRED_LABELS = ("effectively-unsandboxed",)
+BASE_PERMISSION_CAPABILITIES = {
+    "pre_tool_command_hook": True,
+    "bounded_read_access": True,
+    "post_tool_command_hook": True,
+}
 
 
 class _StubRpc:
@@ -101,7 +106,7 @@ class CodexContainmentTestPart1:
 
     def _adapter(self) -> C.CodexAdapter:
         root = Path(tempfile.mkdtemp(prefix="codex-containment-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         return C.CodexAdapter(
             policy.PolicyEngine([], [], []),
             cmd=[sys.executable, "-c", "pass"],
@@ -177,6 +182,21 @@ class CodexContainmentTestPart1:
         caps = adapter.capabilities()
         self.assertEqual(caps["sandbox_mode"], "unmeasured")
         self.assertEqual(caps["containment"], adapter.containment_status())
+        self.assertEqual(caps["permission_modes"], [])
+
+    def test_active_capabilities_use_the_shared_permission_predicate(self):
+        self._forced_platform("nt")
+        adapter = self._adapter()
+        adapter._schema_capabilities = dict(BASE_PERMISSION_CAPABILITIES)
+        adapter._runtime_readiness = {"status": "ready"}
+        expected = C.permission_modes_for_capabilities(
+            adapter._schema_capabilities,
+            runtime_readiness=adapter._runtime_readiness,
+        )
+        self.assertEqual(adapter.capabilities()["permission_modes"], expected)
+        self.assertIn("agent", expected)
+        adapter._runtime_readiness = {"status": "unavailable"}
+        self.assertEqual(adapter.capabilities()["permission_modes"], [])
 
     # --- the MEASUREMENT itself: the probe result is what gets reported ------------------------------
 
@@ -313,13 +333,20 @@ class CodexContainmentTestPart1:
 
     def test_a_platform_without_a_readiness_probe_does_not_advertise_agent(self):
         self._forced_platform("posix")
-        modes = C.permission_modes_for_capabilities({"post_tool_command_hook": True})
+        modes = C.permission_modes_for_capabilities(BASE_PERMISSION_CAPABILITIES)
         self.assertNotIn("agent", modes)
         self.assertEqual(["plan", "ask"], [mode for mode in modes if mode in ("plan", "ask")])
 
+    def test_no_mode_is_advertised_without_each_runtime_schema_gate(self):
+        for missing in ("pre_tool_command_hook", "bounded_read_access"):
+            with self.subTest(missing=missing):
+                capabilities = dict(BASE_PERMISSION_CAPABILITIES)
+                capabilities[missing] = False
+                self.assertEqual(C.permission_modes_for_capabilities(capabilities), [])
+
     def test_a_platform_with_a_readiness_probe_still_advertises_agent(self):
         self._forced_platform("nt")
-        self.assertIn("agent", C.permission_modes_for_capabilities({"post_tool_command_hook": True}))
+        self.assertIn("agent", C.permission_modes_for_capabilities(BASE_PERMISSION_CAPABILITIES))
 
     def test_the_advertised_agent_mode_is_exactly_what_the_containment_gate_admits(self):
         """The two halves asserted against EACH OTHER, so they cannot drift apart again unnoticed."""
@@ -327,7 +354,7 @@ class CodexContainmentTestPart1:
             with self.subTest(platform=platform):
                 self._forced_platform(platform)
                 advertised = "agent" in C.permission_modes_for_capabilities(
-                    {"post_tool_command_hook": True},
+                    BASE_PERMISSION_CAPABILITIES,
                 )
                 adapter = self._adapter()
                 adapter._rpc = _ProbeRpc({"status": "ready"})
@@ -346,7 +373,7 @@ class CodexContainmentTestPart1:
         for platform in ("posix", "nt"):
             with self.subTest(platform=platform):
                 self._forced_platform(platform)
-                modes = C.permission_modes_for_capabilities({"post_tool_command_hook": True})
+                modes = C.permission_modes_for_capabilities(BASE_PERMISSION_CAPABILITIES)
                 self.assertEqual(["plan", "ask"], [m for m in modes if m in ("plan", "ask")])
 
     def test_the_installed_descriptor_names_the_readiness_probe_as_the_reason(self):

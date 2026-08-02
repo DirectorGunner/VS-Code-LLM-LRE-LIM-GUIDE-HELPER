@@ -296,6 +296,9 @@ def fetch_outputs(url: str, entry: dict[str, Any], dest_dir: Path, *, timeout: f
     return saved
 def _insert_artifact(conn: Any, *, artifact_id: str, created: str, task_id: str | None, kind: str, path: Path, summary: str, is_test: int = 0) -> None:
     """Inserts one `artifacts` row; hashes the file if present (sha256+bytes), else nulls; stores repo-relative path; empty body. Idempotency/caller-transaction expectation (must run inside `write_tx`)."""
+    from ..legacy_test_rows import reject_legacy_test_write
+
+    is_test = reject_legacy_test_write(is_test)
     sha = file_sha256(path) if path.is_file() else None
     size = path.stat().st_size if path.is_file() else None
     rel = repo_relative(path)
@@ -307,6 +310,9 @@ def _insert_artifact(conn: Any, *, artifact_id: str, created: str, task_id: str 
     )
 def run_workflow(args: Any) -> dict[str, Any]:
     """Y1: submit + record a reproducible ComfyUI run (or `--dry-run` to record without a server)."""
+    from ..legacy_test_rows import product_row_flag
+
+    product_row_flag(args)
     url = _endpoint(args)
     dry_run = bool(getattr(args, "dry_run", False))
     validate = bool(getattr(args, "validate", False))

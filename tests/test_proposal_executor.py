@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.orchestration.proposal_executor import (
     DENIED_APPROVAL_STALE_RERUN_REQUIRED,
     DENIED_WORKSPACE_PROPOSAL_ALREADY_APPLIED,
@@ -20,7 +22,7 @@ from kaizen_components.orchestration.proposal_executor import (
 from kaizen_components.orchestration.workspace_path_authority import WorkspacePathError
 
 
-WORK_ROOT = Path(__file__).resolve().parents[1] / "AI" / "work" / "proposal-executor-tests"
+WORK_ROOT = inherited_test_root() / "proposal-executor-tests"
 
 
 class WorkspaceProposalExecutorTest(unittest.TestCase):

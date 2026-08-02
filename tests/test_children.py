@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests._harness import REPO_ROOT
+from tests._fixture_isolation import inherited_test_root
 
 sys.path.insert(0, str(REPO_ROOT))
 
@@ -143,12 +144,12 @@ class WindowsSpawnRollbackTest(unittest.TestCase):
 
 class GrandchildReapTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = REPO_ROOT / "AI" / "work" / f"child-lab-{id(self)}"
+        self.tmp = inherited_test_root() / f"child-lab-{id(self)}"
         self.tmp.mkdir(parents=True, exist_ok=True)
         self.pidfile = self.tmp / "grandchild.pid"
 
     def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        shutil.rmtree(self.tmp)
 
     def _wait_for_pidfile(self, timeout: float = 15.0) -> int:
         deadline = time.monotonic() + timeout

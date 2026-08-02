@@ -25,7 +25,7 @@ class SingleInstanceTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m1-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, _ = kaizen(self.root, "K1")
         self.assertEqual(rc, 0)
 
@@ -51,9 +51,9 @@ class SingleInstanceTestPart1:
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_supervisor_refuses_cross_process_while_os_lock_is_held(self) -> None:
-        relative = "AI/work/orchestration/runtime/supervisor.lock"
+        relative = "AI/runtime/orchestration/runtime/supervisor.lock"
         with WorkspacePathAuthority(self.root) as authority:
-            authority.ensure_directory("AI/work/orchestration/runtime")
+            authority.ensure_directory("AI/runtime/orchestration/runtime")
             held = authority.acquire_process_lock(relative)
             try:
                 proc = run(self.root, "daemon", "run", "--exit-after-boot", "--json")
@@ -250,7 +250,7 @@ class StatusClientTestPart1:
         # `daemon status` is a loopback client; with no daemon up it reports a clean
         # not-running result (never a traceback).
         root = Path(tempfile.mkdtemp(prefix="kaizen-m1-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         proc = run(root, "daemon", "status", "--json")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         payload = json.loads(proc.stdout)
@@ -260,7 +260,7 @@ class Cp1252RegressionTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m1-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, _ = kaizen(self.root, "K1")
         self.assertEqual(rc, 0)
 
@@ -323,7 +323,7 @@ class LoopbackAuthTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m1-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.runtime = _runtime_dir(self.root)
         self.server = loopback.LoopbackServer(
             self.root, self.runtime, "secret-token", self._handler

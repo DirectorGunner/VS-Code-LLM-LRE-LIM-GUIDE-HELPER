@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Extract ordered architecture rules into one compact subagent-contract string.
+"""Extract one ordered contract-rule family into a compact context string.
 
-Rule discovery may use docs/ARCHITECTURE_main_minified.md or docs/DESIGN_main_minified.md,
-but extraction uses a structured HTML authority: docs/ARCHITECTURE_main.html (ARC-###, the
-default) or docs/DESIGN_main.html (UIX-###, pass --source). The <li id="ARC-###"> and
-<li id="UIX-###"> boundaries distinguish rule definitions from cross-reference citations
-without loading unrelated prose. docs/Methods_main.html (MOO-###) is a third defining contract
-using the same <li id="..."> boundaries; this extractor does NOT yet accept MOO-### identifiers.
+Extraction uses the structured HTML authorities for ARC, UIX, and MOO rules. Stable ``li`` IDs
+distinguish definitions from cross-reference citations without loading unrelated prose.
 
 The command is read-only and fail-closed: malformed, duplicate, missing, or duplicate-defined
 identifiers produce no partial context.
@@ -26,7 +22,12 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE = REPO_ROOT / "docs" / "ARCHITECTURE_main.html"
-RULE_ID_PATTERN = re.compile(r"(?:ARC|UIX)-\d{3}\Z")
+DEFAULT_SOURCES = {
+    "ARC": DEFAULT_SOURCE,
+    "UIX": REPO_ROOT / "docs" / "DESIGN_main.html",
+    "MOO": REPO_ROOT / "docs" / "Methods_main.html",
+}
+RULE_ID_PATTERN = re.compile(r"(?:ARC|UIX|MOO)-\d{3}\Z")
 VOID_ELEMENTS = {
     "area",
     "base",
@@ -58,6 +59,7 @@ class RuleCatalog:
 
     source: Path
     source_sha256: str
+    family: str
     rules: dict[str, str]
 
 
@@ -121,7 +123,7 @@ def parse_identifiers(values: list[str], parser: argparse.ArgumentParser) -> lis
                 parser.error("identifiers must not contain empty comma-delimited values")
             if RULE_ID_PATTERN.fullmatch(identifier) is None:
                 parser.error(
-                    f"invalid rule identifier {identifier!r}; expected ARC-### or UIX-###"
+                    f"invalid rule identifier {identifier!r}; expected ARC-###, UIX-###, or MOO-###"
                 )
             identifiers.append(identifier)
 
@@ -133,6 +135,9 @@ def parse_identifiers(values: list[str], parser: argparse.ArgumentParser) -> lis
         seen.add(identifier)
     if duplicates:
         parser.error("duplicate rule identifier(s): " + ", ".join(duplicates))
+    families = {identifier.split("-", 1)[0] for identifier in identifiers}
+    if len(families) != 1:
+        parser.error("mixed rule families are not allowed: " + ", ".join(sorted(families)))
     return identifiers
 
 
@@ -151,7 +156,12 @@ def load_rule_catalog(source: Path) -> RuleCatalog:
             "duplicate rule definition(s): " + ", ".join(sorted(parser.duplicate_ids))
         )
     if not parser.rules:
-        raise ContractSourceError("no ARC-### or UIX-### rule definitions found")
+        raise ContractSourceError("no ARC-###, UIX-###, or MOO-### rule definitions found")
+    families = {rule_id.split("-", 1)[0] for rule_id in parser.rules}
+    if len(families) != 1:
+        raise ContractSourceError(
+            "source defines mixed rule families: " + ", ".join(sorted(families))
+        )
     malformed = [
         rule_id
         for rule_id, text in parser.rules.items()
@@ -165,6 +175,7 @@ def load_rule_catalog(source: Path) -> RuleCatalog:
     return RuleCatalog(
         source=source,
         source_sha256=hashlib.sha256(source_bytes).hexdigest(),
+        family=next(iter(families)),
         rules=parser.rules,
     )
 
@@ -172,6 +183,14 @@ def load_rule_catalog(source: Path) -> RuleCatalog:
 def contextify(catalog: RuleCatalog, identifiers: list[str]) -> str:
     """Return exact requested definitions in caller order as one whitespace-minified line."""
 
+    families = {identifier.split("-", 1)[0] for identifier in identifiers}
+    if len(families) != 1:
+        raise ContractSourceError("mixed rule families are not allowed")
+    requested_family = next(iter(families))
+    if requested_family != catalog.family:
+        raise ContractSourceError(
+            f"source family {catalog.family} does not match requested family {requested_family}"
+        )
     missing = [identifier for identifier in identifiers if identifier not in catalog.rules]
     if missing:
         raise MissingRulesError("rule identifier(s) not found: " + ", ".join(missing))
@@ -185,11 +204,11 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the public CLI contract."""
 
     parser = argparse.ArgumentParser(
-        description="Extract exact architecture rules in caller order as one context string.",
+        description="Extract exact ARC, UIX, or MOO rules in caller order as one context string.",
         epilog=(
             "Examples:\n"
-            "  contract_rules_contextifier.py ARC-001,ARC-004,UIX-003\n"
-            "  contract_rules_contextifier.py ARC-009 UIX-079 --json"
+            "  contract_rules_contextifier.py ARC-001,ARC-004\n"
+            "  contract_rules_contextifier.py MOO-004 MOO-006 --json"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -197,13 +216,13 @@ def build_parser() -> argparse.ArgumentParser:
         "identifiers",
         nargs="+",
         metavar="ID[,ID...]",
-        help="one or more ARC-### or UIX-### identifiers; commas and separate arguments work",
+        help="one family of ARC-###, UIX-###, or MOO-### identifiers; commas and separate arguments work",
     )
     parser.add_argument(
         "--source",
         type=Path,
-        default=DEFAULT_SOURCE,
-        help="structured HTML authority (default: repository docs/ARCHITECTURE_main.html; use docs/DESIGN_main.html for UIX-### rules; docs/Methods_main.html (MOO-###) is not yet supported)",
+        default=None,
+        help="matching structured HTML authority; omitted selects the repository authority by ID family",
     )
     parser.add_argument(
         "--json",
@@ -235,8 +254,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     identifiers = parse_identifiers(args.identifiers, parser)
+    family = identifiers[0].split("-", 1)[0]
+    source = args.source if args.source is not None else DEFAULT_SOURCES[family]
     try:
-        catalog = load_rule_catalog(args.source)
+        catalog = load_rule_catalog(source)
         context = contextify(catalog, identifiers)
     except (OSError, UnicodeError, ContractSourceError, MissingRulesError) as error:
         return _emit_runtime_error(str(error), args.as_json)

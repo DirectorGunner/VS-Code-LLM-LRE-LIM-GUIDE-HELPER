@@ -12,6 +12,7 @@ from tests._supervisor_support import (
     tempfile,
     threading,
 )
+from tests._fixture_isolation import inherited_test_root
 class SessionCliHelpTestPart1:
     def test_json_flag_survives_supported_subcommand_positions(self) -> None:
         from kaizen_components.orchestration.daemon_cli import build_daemon_parser
@@ -103,7 +104,7 @@ class SessionCliHelpTestPart1:
     def test_approve_answers_file_reaches_the_exact_loopback_wire(self) -> None:
         from kaizen_components.orchestration import daemon_cli
 
-        work = REPO_ROOT / "AI" / "work"
+        work = inherited_test_root()
         with tempfile.TemporaryDirectory(prefix="daemon-answers-", dir=work) as raw:
             answers = Path(raw) / "answers.json"
             answers.write_text(json.dumps({"reason": "  exact answer  "}), encoding="utf-8")
@@ -125,7 +126,7 @@ class SessionCliHelpTestPart1:
     def test_approve_answers_file_rejects_non_utf8_non_object_and_oversize_before_loopback(self) -> None:
         from kaizen_components.orchestration import daemon_cli
 
-        work = REPO_ROOT / "AI" / "work"
+        work = inherited_test_root()
         with tempfile.TemporaryDirectory(prefix="daemon-answers-invalid-", dir=work) as raw:
             root = Path(raw)
             cases = {
@@ -153,8 +154,12 @@ class DrivenIdleOrphanSweepTestPart1:
 
     def test_swept_leg_finalizes_once_and_conversation_resumes_as_new_leg(self) -> None:
         out = self.drive(
+            "import os\n"
+            "from pathlib import Path\n"
             "from kaizen_components import db\n"
             "from kaizen_components.orchestration import supervisor as S\n"
+            "repo=Path(os.environ['KAIZEN_REPO_ROOT']).resolve()\n"
+            "for rel in ('AI/work','AI/generation'): (repo/rel).mkdir(parents=True)\n"
             "sup = Supervisor(); sup.boot()\n"
             "install_factory(sup, scripted_provider([final_reply('one')]))\n"
             "start = sup._handle_control({'op': 'session/start', 'args': {'engine': 'local_llm', 'model': 'fixture-model', 'prompt': 'first'}})\n"

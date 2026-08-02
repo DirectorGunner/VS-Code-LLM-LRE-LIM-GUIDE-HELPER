@@ -104,9 +104,6 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
         raise usage_denial("K4 action must be plan or apply")
     if operation == "K6":
         return {"status": "OK", **db.export_manifest()}
-    if operation == "K7":
-        return db.purge_test_records()
-
     if operation in {"SK1", "SK2", "SK3", "SK4", "SK5"}:
         return _skill_management_dispatch(operation, args)
 
@@ -459,5 +456,4 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
         return policy_dispatch[operation]()
 
     raise usage_denial(f"operation {operation} is recognized but not implemented")
-
 

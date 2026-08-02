@@ -67,7 +67,7 @@ test("a workspace-scoped interpreter override is ignored by the gate and the mac
     });
     assert.equal(authority.interpreter("kaizen.py"), "D:/machine/python.exe");
   } finally {
-    fs.rmSync(fixture.devroot, { recursive: true, force: true });
+    fs.rmSync(fixture.devroot, { recursive: true, force: false });
   }
 });
 
@@ -92,7 +92,7 @@ test("an untrusted workspace runs no executable feature", () => {
     // The interpreter supplier is the same gate: an untrusted workspace never learns an executable path.
     assert.throws(() => authority.interpreter("kaizen.py"), ExecutableDenied);
   } finally {
-    fs.rmSync(fixture.devroot, { recursive: true, force: true });
+    fs.rmSync(fixture.devroot, { recursive: true, force: false });
   }
 });
 
@@ -124,7 +124,7 @@ test("revoking trust blocks the next executable action and terminates nothing", 
       assert.doesNotMatch(name, /kill|terminate|stop/i, `the trust gate must expose no termination member: ${name}`);
     }
   } finally {
-    fs.rmSync(fixture.devroot, { recursive: true, force: true });
+    fs.rmSync(fixture.devroot, { recursive: true, force: false });
   }
 });
 
@@ -167,7 +167,7 @@ test("an absent managed environment fails with an actionable message instead of 
   } finally {
     if (priorDevroot === undefined) delete process.env.DEVROOT;
     else process.env.DEVROOT = priorDevroot;
-    fs.rmSync(devroot, { recursive: true, force: true });
+    fs.rmSync(devroot, { recursive: true, force: false });
   }
 });
 

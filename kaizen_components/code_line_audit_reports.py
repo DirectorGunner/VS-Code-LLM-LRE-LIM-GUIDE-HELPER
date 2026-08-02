@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from .code_line_audit_scan import AuditError, AuditedFile, AuditLimits
+from .paths import WORK_ROOT
+from .test_data_store import allocate_tracked_work_directory
 
 
 def _cell(value: object) -> str:
@@ -153,23 +155,15 @@ def write_reports(
     timestamp_stem: str,
     excluded: tuple[str, ...],
 ) -> dict[str, str]:
-    """Write one collision-safe Q11 report directory beneath the workspace AI/work root."""
+    """Write one Q11 report set in a retained ordinary-work allocation."""
 
-    output_root = workspace / "AI" / "work"
+    del workspace, timestamp_stem
     try:
-        output_root.mkdir(parents=True, exist_ok=True)
-        base = f"codebase_linecount_audit_{timestamp_stem}"
-        output = next(
-            (
-                output_root / (base if index == 0 else f"{base}_{index:02d}")
-                for index in range(1000)
-                if not (output_root / (base if index == 0 else f"{base}_{index:02d}")).exists()
-            ),
-            None,
+        allocation = allocate_tracked_work_directory(
+            work_root=WORK_ROOT,
+            subject="code_audit",
         )
-        if output is None:
-            raise AuditError(f"cannot reserve report directory beneath {output_root}")
-        output.mkdir()
+        output = Path(str(allocation["path"]))
         violations = output / "violations.md"
         full = output / "all_code_files.md"
         violations.write_text(
@@ -179,7 +173,7 @@ def write_reports(
         )
         full.write_text(full_report(records, limits, checked_at=checked_at), encoding="utf-8", newline="\n")
     except OSError as error:
-        raise AuditError(f"cannot write Q11 reports beneath {output_root}: {error}") from error
+        raise AuditError(f"cannot write Q11 reports beneath {WORK_ROOT}: {error}") from error
     return {
         "output_directory": str(output),
         "violations": str(violations),

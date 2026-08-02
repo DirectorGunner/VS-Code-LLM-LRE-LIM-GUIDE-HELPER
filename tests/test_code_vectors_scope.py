@@ -82,6 +82,7 @@ from tests.typed_read_cases.read_parity import (
 )
 from tests.typed_read_cases.read_surface import TypedReadSurfaceTest
 from tests.typed_read_cases.self_smoke_gate import (
+    PromotionFloat64SmokeTest,
     PromotionSmokeAbstentionTest,
     PromotionSmokeGateTest,
 )

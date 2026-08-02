@@ -8,7 +8,7 @@ Every public performance/quality claim, mapped to its source and how to reproduc
 | Session-start digest reads back in ~0.11 s at 5,000 records | README hero | `R0` at 5,000 seeded records median **105.79 ms** — [Session Digest At Scale](BENCHMARKS.md#session-digest-at-scale) | same command |
 | Context restore ~28× cheaper than replaying a transcript | README hero + Benchmarks | `R0` digest ≈ **1,825 tokens** vs median transcript ≈ **51,558 tokens** (7,299 B vs 206,232 chars) — [Context Recovery](BENCHMARKS.md#context-recovery) | same command; baseline = this repo's own median session transcript |
 | Test suite | README Testing | [tests/README.md](../tests/README.md) | `python tests/run_tests.py` |
-| CI on Windows + Ubuntu | README Testing / badge | `os: [windows-latest, ubuntu-latest]` in [tests.yml](../.github/workflows/tests.yml) | GitHub Actions, every push |
+| Automatic runtime CI on Windows | README Testing / badge | `windows-current` in [tests.yml](../.github/workflows/tests.yml); genuine Linux and extension runtime jobs require manual development selection | GitHub Actions, every push |
 | Cross-agent continuity: Claude Code + Codex, one DB, one CLI | README "Why Not Just Built-In Agent Memory?" | both hosts write through `kaizen.py`; read back with `R0` | `CLAUDE.md` / `AGENTS.md` |
 | Verification is a recorded go/no-go, not a vibe | README | `Q2` writes conclusions (queried with `Q9`), linked to task + artifact hashes | `python kaizen.py Q2 --help` |
 | Lessons are gated with full lineage | README | GOTCHA `g_20260703083749_7af0ead4be` → LEARNING `l_20260703083759_4ea0351f7e` → LEARNED `ld_20260703083810_2b4b61a94f`, read back with `L10` | README "Does It Actually Pay Off?" (real record IDs) |

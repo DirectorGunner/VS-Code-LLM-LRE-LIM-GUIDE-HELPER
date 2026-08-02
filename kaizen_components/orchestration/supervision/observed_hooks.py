@@ -123,7 +123,7 @@ class SupervisorObservedHooksPart:
         }.get(hook_event)
         if not isinstance(display_text, str) or len(display_text.encode("utf-8")) > 1024 * 1024:
             display_text = f"Claude {hook_event}"
-        row = db.fetch_one("SELECT session_id FROM agent_runs WHERE id = ?", (run_id,))
+        row = db.fetch_one("SELECT session_id FROM agent_runs WHERE id = ? AND is_test = 0", (run_id,))
         if row is None:
             raise KaizenDenied(
                 "DENIED_PROVIDER_IO_RUN",
@@ -208,14 +208,14 @@ class SupervisorObservedHooksPart:
 
         cached = self._hook_sessions.get(vendor_session_id)
         if cached:
-            row = db.fetch_one("SELECT id FROM agent_sessions WHERE id = ?", (cached,))
+            row = db.fetch_one("SELECT id FROM agent_sessions WHERE id = ? AND is_test = 0", (cached,))
             if row:
                 return cached
             self._hook_sessions.pop(vendor_session_id, None)
         durable_vendor_session_id = f"claude-hook:{vendor_session_id}"
         row = db.fetch_one(
             "SELECT id FROM agent_sessions WHERE controller = 'observed' AND engine = 'claude' "
-            "AND vendor_session_root_id = ? ORDER BY created_at, id LIMIT 1",
+            "AND vendor_session_root_id = ? AND is_test = 0 ORDER BY created_at, id LIMIT 1",
             (durable_vendor_session_id,),
         )
         if row:
@@ -230,7 +230,7 @@ class SupervisorObservedHooksPart:
                 "auth_mode": "none", "vendor_session_root_id": durable_vendor_session_id,
                 "state": "open", "summary": "observed unclassified Claude hook conversation",
             }),
-            test=self._driven_test_records,
+            test=False,
         ))
         session_id = str(result["id"])
         self._hook_sessions[vendor_session_id] = session_id
@@ -241,7 +241,8 @@ class SupervisorObservedHooksPart:
         from ... import db
 
         row = db.fetch_one(
-            "SELECT id FROM agent_runs WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+            "SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0 "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
             (session_id,),
         )
         if not row:
@@ -282,7 +283,7 @@ class SupervisorObservedHooksPart:
         run_result = agent_runs.agent_run_start(_Namespace(
             payload_json=json.dumps(run_payload),
             summary=None, body=None, task_id=None, agent_type=None, surface=None,
-            test=self._driven_test_records,
+            test=False,
         ))
         run_id = str(run_result["id"])
         self._record_ownership(run_id)
@@ -361,7 +362,9 @@ class SupervisorObservedHooksPart:
         from ... import db
 
         return bool(db.fetch_one(
-            "SELECT id FROM agent_events WHERE agent_run_id = ? AND source_event_id = ?",
+            "SELECT id FROM agent_events WHERE agent_run_id = ? AND source_event_id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
             (run_id, source_event_id),
         ))
 
@@ -380,7 +383,9 @@ class SupervisorObservedHooksPart:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:20]
         latest = db.fetch_one(
             "SELECT source_event_id, body FROM agent_events WHERE agent_run_id = ? "
-            "AND event_kind = 'chat_message' ORDER BY sequence_no DESC LIMIT 1",
+            "AND event_kind = 'chat_message' AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
+            "ORDER BY sequence_no DESC LIMIT 1",
             (run_id,),
         )
         if latest and str(latest[0] or "").endswith(f"-{digest}"):
@@ -391,7 +396,9 @@ class SupervisorObservedHooksPart:
             if latest_body.get("role") == role:
                 return str(latest[0])
         count_row = db.fetch_one(
-            "SELECT COUNT(*) FROM agent_events WHERE agent_run_id = ? AND event_kind = 'chat_message'",
+            "SELECT COUNT(*) FROM agent_events WHERE agent_run_id = ? AND event_kind = 'chat_message' "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
             (run_id,),
         )
         ordinal = int(count_row[0] if count_row else 0) + 1
@@ -402,7 +409,9 @@ class SupervisorObservedHooksPart:
         from ... import db
 
         count_row = db.fetch_one(
-            "SELECT COUNT(*) FROM agent_events WHERE agent_run_id = ? AND event_kind = 'chat_message'",
+            "SELECT COUNT(*) FROM agent_events WHERE agent_run_id = ? AND event_kind = 'chat_message' "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
             (run_id,),
         )
         turn_ordinal = int(count_row[0] if count_row else 0)

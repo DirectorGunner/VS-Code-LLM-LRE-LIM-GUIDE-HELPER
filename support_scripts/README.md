@@ -1,6 +1,6 @@
 # Auxiliary Support Scripts
 
-This directory contains optional operator utilities plus one explicit canonical library exception: `skill_management/` is the stdlib-only filesystem authority used by the public `SK1`-`SK5` operations. Generated output, fetched data, backups, and temporary files belong under gitignored `AI/support_scripts_work/` or a task folder under `AI/work/`.
+This directory contains optional operator utilities plus one explicit canonical library exception: `skill_management/` is the stdlib-only filesystem authority used by the public `SK1`-`SK5` operations. Generated output, fetched data, backups, and temporary files belong beneath a deterministically allocated `AI/work/<run-id>/<subject>/` directory. Process-owned state belongs beneath `AI/runtime/`.
 
 Tests, benchmarks, verification tools, and acceptance launchers belong under [`tests/`](../tests/). Product runtime other than the narrowly scoped skill-management library belongs under [`kaizen_components/`](../kaizen_components/), and setup or installer helpers belong under [`setup/`](../setup/). Do not add other source classes here.
 
@@ -25,14 +25,15 @@ Tests, benchmarks, verification tools, and acceptance launchers belong under [`t
 & "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" support_scripts/context_minify.py AGENTS_unminified.md --out AGENTS.md --mirror-out CLAUDE.md --json
 ```
 
-Rule-selection work may inspect `docs/ARCHITECTURE_main_minified.md` or `docs/DESIGN_main_minified.md`; exact extraction uses stable definition boundaries in a structured HTML authority — `docs/ARCHITECTURE_main.html` (ARC-###, the default) or `docs/DESIGN_main.html` (UIX-###, via `--source`) — so citations cannot be mistaken for definitions. A third defining contract, `docs/Methods_main.html` (MOO-###, discovery via `docs/Methods_main_minified.md`), uses the same `<li id="...">` definition boundaries but is **not** yet supported by this extractor — its identifier pattern accepts ARC-### and UIX-### only. Identifiers may be comma-delimited, supplied as separate arguments, or mixed, and output order always matches input order:
+Rule-selection work may inspect the minified architecture, design, or methods projection; exact extraction uses stable definition boundaries in one structured HTML authority — `docs/ARCHITECTURE_main.html` for ARC-###, `docs/DESIGN_main.html` for UIX-###, or `docs/Methods_main.html` for MOO-### — so citations cannot be mistaken for definitions. Identifiers may be comma-delimited or supplied as separate arguments, but one invocation accepts exactly one identifier family and its matching source. Output order always matches input order:
 
 ```powershell
-& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" support_scripts/contract_rules_contextifier.py ARC-001,ARC-004,UIX-003
-& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" support_scripts/contract_rules_contextifier.py ARC-009 UIX-079 --json
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" support_scripts/contract_rules_contextifier.py ARC-001,ARC-004
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" support_scripts/contract_rules_contextifier.py MOO-001 MOO-010 --json
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" support_scripts/contract_rules_contextifier.py UIX-003 --source docs/DESIGN_main.html
 ```
 
-Malformed, duplicate, missing, or duplicate-defined identifiers fail without emitting partial contract context. JSON output includes the ordered identifiers and source SHA-256 for durable orchestration provenance.
+Malformed, duplicate, missing, mixed-family, source-family-mismatched, or duplicate-defined identifiers fail without emitting partial contract context. JSON output includes the ordered identifiers and source SHA-256 for durable orchestration provenance.
 
 ## Skill management
 
@@ -50,7 +51,7 @@ python support_scripts/skill_manager.py --json policy plan --policy skill-drafti
 python support_scripts/skill_manager.py --json store-index plan --skills-root D:\dev\SKILLS\skills --seed-covers
 ```
 
-Project policy applies only to `.claude/settings.local.json`. Codex policy inspection is explicitly audit-only because no supported project-local per-skill invocation-policy writer exists. Public plans expose hashes and operations, never unrelated settings values. A successful policy apply writes its explicit rollback record under `AI/work/skill-management/`; plan and status operations create no reports or scratch files.
+Project policy applies only to `.claude/settings.local.json`. Codex policy inspection is explicitly audit-only because no supported project-local per-skill invocation-policy writer exists. Public plans expose hashes and operations, never unrelated settings values. A successful policy apply writes its explicit rollback record beneath a deterministically allocated `AI/work/<run-id>/skill_management/` directory; plan and status operations create no reports or scratch files.
 
 ## GOTCHA backup and wipe
 
@@ -82,7 +83,7 @@ Automatic monitoring is read-only and system-wide. It reuses the `B6` data layer
 
 ## Model-candidate seeding
 
-The seeder writes explicit source-lock candidate records; `--test` marks test records but does not make this utility a test runner:
+The seeder writes explicit source-lock candidate records. It has no production-row test mode:
 
 ```powershell
 python support_scripts/seed_model_candidates.py --help

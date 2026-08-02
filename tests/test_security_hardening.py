@@ -65,7 +65,7 @@ class _LedgerCase(unittest.TestCase):
     """Scratch shared-fleet ledger fixture (CP-4: plain identities, no keys)."""
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m16-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.db_path = self.root / "fleet.db"
 
     def store(self, node_id: str) -> FleetStore:
@@ -313,7 +313,7 @@ class CrossNodeProtectedPathTest(unittest.TestCase):
         from kaizen_components.fleet import dispatch_remote
 
         root = Path(tempfile.mkdtemp(prefix="kaizen-m16-disp-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         origin = FleetStore(db_path=root / "fleet.db", node={"node_id": "nOrigin0000001", "created_at": "t"})
         self.addCleanup(origin.close)
         coordination.claim_coordinator(origin, summary="Origin claims.")

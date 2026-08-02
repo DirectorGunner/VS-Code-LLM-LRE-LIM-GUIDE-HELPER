@@ -14,6 +14,7 @@ from typing import Any
 from .db import fetch_all, new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import file_sha256, utc_text_hash
+from .legacy_test_rows import product_row_flag, reject_legacy_test_write
 from .paths import EXPORT_ROOT, read_text_file, repo_relative
 from .redaction import assert_redacted
 from .schemas import validate_record
@@ -38,6 +39,7 @@ def _payload_from_args(args: Any) -> dict[str, Any]:
 
 def add_trace_event(args: Any) -> dict[str, Any]:
     """T1 add path: merges flag defaults into payload, validates trace_event, runs the redaction gate over free-text fields, inserts one trace_events row; returns {status,id,content_hash}."""
+    is_test = product_row_flag(args)
     payload = _payload_from_args(args)
     if getattr(args, "kind", None):
         payload["kind"] = args.kind
@@ -72,7 +74,6 @@ def add_trace_event(args: Any) -> dict[str, Any]:
     created = now()
     content_hash = utc_text_hash({"id": record_id, **payload})
     tags_json = json.dumps(payload.get("tags", []))
-    is_test = 1 if getattr(args, "test", False) else 0
 
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
@@ -139,6 +140,7 @@ def record_model_call(
     is swallowed so observability can never break the ingest/search/dedup op that triggered it.
     Returns the trace id, or None on an unknown lane / swallowed write error.
     """
+    is_test = reject_legacy_test_write(is_test)
     if lane not in _MODEL_CALL_LANES:
         return None
     latency_ms = int(latency_ms)
@@ -186,13 +188,13 @@ def record_model_call(
 
 
 def add_eval_score(args: Any) -> dict[str, Any]:
-    """T3 CLI wrapper: parses payload from args, delegates to write_eval_score; --test marks the row removable (is_test=1)."""
-    return write_eval_score(_payload_from_args(args), is_test=1 if getattr(args, "test", False) else 0)
+    """T3 CLI wrapper: parse a payload and append one normal production score."""
+    return write_eval_score(_payload_from_args(args), is_test=product_row_flag(args))
 
 
 def write_eval_score(payload: dict[str, Any], *, is_test: int = 0) -> dict[str, Any]:
-    """Validate + write one eval_scores row from an explicit payload (reused by B4/O4). ``is_test``
-    marks the row removable (K7); B4/O4 rows also cascade-delete via their is_test judge trace."""
+    """Validate and write one normal eval score from an explicit payload (reused by B4/O4)."""
+    is_test = reject_legacy_test_write(is_test)
     validate_record("eval_score", payload)
 
     value = payload["value"]
@@ -265,7 +267,7 @@ def write_eval_score(payload: dict[str, Any], *, is_test: int = 0) -> dict[str, 
                 payload["source"],
                 payload.get("comment"),
                 content_hash,
-                1 if is_test else 0,
+                is_test,
             ),
         )
 
@@ -294,7 +296,7 @@ def query_eval_scores(args: Any) -> dict[str, Any]:
     if query:
         conditions.append("name LIKE ? ESCAPE '\\'")
         params.append(like_pattern(query))
-    where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+    where = (" AND " + " AND ".join(conditions)) if conditions else ""
     raw_limit = getattr(args, "limit", None)
     limit = int(50 if raw_limit is None else raw_limit)
     if limit < 0:
@@ -306,7 +308,8 @@ def query_eval_scores(args: Any) -> dict[str, Any]:
     params.append(limit)
     rows = fetch_all(
         "SELECT id, created_at, trace_event_id, eval_run_id, verification_id, name, value_num, value_label, "
-        f"data_type, source, comment FROM eval_scores{where} ORDER BY created_at DESC LIMIT ?",
+        f"data_type, source, comment FROM eval_scores WHERE is_test = 0{where} "
+        "ORDER BY created_at DESC LIMIT ?",
         tuple(params),
     )
     numeric = [float(r[6]) for r in rows if r[6] is not None and r[8] == "numeric"]
@@ -357,7 +360,7 @@ def trace_report(args: Any) -> dict[str, Any]:
         )
     rows = fetch_all(
         f"SELECT id, created_at, kind, level, status, model, total_tokens, cost, summary "
-        f"FROM trace_events WHERE {column} = ? ORDER BY created_at",
+        f"FROM trace_events WHERE {column} = ? AND is_test = 0 ORDER BY created_at",
         (key,),
     )
     total_tokens = sum(int(r[6] or 0) for r in rows)

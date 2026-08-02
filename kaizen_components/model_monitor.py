@@ -341,7 +341,8 @@ def recent_activity(limit: int) -> list[dict[str, Any]]:
 
         rows = fetch_all(
             "SELECT id, created_at, kind, name, model, provider, latency_ms FROM trace_events "
-            "WHERE kind IN ('model_call', 'judge') ORDER BY created_at DESC LIMIT ?",
+            "WHERE is_test = 0 AND kind IN ('model_call', 'judge') "
+            "ORDER BY created_at DESC LIMIT ?",
             (int(limit),),
         )
     except Exception:  # noqa: BLE001 -- a monitor never fails on a read

@@ -24,9 +24,7 @@ def _clean(name: str) -> dict[str, object]:
 
 
 class _ShardPath:
-    """Stands in for the resolved shard path. No file is created: importing ``kaizen_components``
-    redirects the process temp roots into the live plane (``paths.ensure_runtime_dirs``), so a real
-    temporary file here would be a live-plane write."""
+    """Stand in for a resolved shard path so this startup-safety test performs no shard IO."""
 
     def __init__(self, exists: bool) -> None:
         self._exists = exists

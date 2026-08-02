@@ -6,7 +6,7 @@ from tests._hooked_governor_support import (
     Path,
     REPO_ROOT,
     SHIM,
-    _rmtree,
+    _allocate_fixture,
     claude_hook_shim,
     hashlib,
     io,
@@ -17,13 +17,11 @@ from tests._hooked_governor_support import (
     prompt_payload,
     subprocess,
     sys,
-    tempfile,
 )
 class ShimFailClosedTestPart1:
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-shim-"))
-        self.addCleanup(_rmtree, self.root)
+        self.root = _allocate_fixture(self, "hook_shim")
         self.env = dict(os.environ)
         self.env["KAIZEN_REPO_ROOT"] = str(self.root)
 
@@ -236,11 +234,11 @@ class ShimFailClosedTestPart1:
 
 class HooksRelocationTestPart1:
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-hook-relocation-"))
-        self.addCleanup(_rmtree, self.root)
+        self.root = _allocate_fixture(self, "hook_relocation")
         from kaizen_components.orchestration.supervisor import Supervisor
 
         self.sup = Supervisor(repo_root=self.root)
+        self.addCleanup(self.sup.shutdown)
         self.sup._is_git_tracked = lambda _path: False
 
     def test_verify_rejects_legacy_shape_and_install_preserves_mode(self) -> None:

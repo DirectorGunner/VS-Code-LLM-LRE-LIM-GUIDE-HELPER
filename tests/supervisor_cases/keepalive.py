@@ -143,7 +143,7 @@ class OnDemandEngineSupervisorKeepaliveTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-p1r-keepalive-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.supervisor = supervisor_module.Supervisor(self.root)
         self.addCleanup(self.supervisor.shutdown)
 
@@ -212,7 +212,7 @@ class OnDemandEngineParentWatchTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-p1r-parent-watch-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, _ = kaizen(self.root, "K1")
         self.assertEqual(rc, 0)
 

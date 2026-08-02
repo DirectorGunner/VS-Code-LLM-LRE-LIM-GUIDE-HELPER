@@ -200,7 +200,7 @@ class ClaudeRuntimeInstallTestPart1:
         self.assertEqual(env["NPM_CONFIG_REPLACE_REGISTRY_HOST"], "never")
         self.assertEqual(env["NPM_CONFIG_STRICT_SSL"], "true")
         self.assertEqual(env["NPM_CONFIG_IGNORE_SCRIPTS"], "true")
-        for key in ("TEMP", "TMP", "TMPDIR", "NPM_CONFIG_CACHE", "NPM_CONFIG_USERCONFIG",
+        for key in ("TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR", "NPM_CONFIG_CACHE", "NPM_CONFIG_USERCONFIG",
                     "NPM_CONFIG_GLOBALCONFIG", "NPM_CONFIG_PREFIX", "NODE_REPL_HISTORY"):
             self.assertTrue(Path(env[key]).resolve().is_relative_to(self.runtime.resolve()), (key, env[key]))
         prune = next(args for args, _, _ in runner.calls if len(args) > 1 and args[1] == "prune")

@@ -104,7 +104,13 @@ class EngineRegistrationTest(EngineRegistrationTestPart1, unittest.TestCase):
 class SessionCliHelpTest(SessionCliHelpTestPart1, unittest.TestCase):
     pass
 class DrivenIdleOrphanSweepTest(DrivenIdleOrphanSweepTestPart1, _DrivenSubprocess):
-    'Sweep truthfulness + conversation continuation (owner decision 2026-07-10): a driven leg whose\n    daemon dies is force-finalized to EXACTLY ONE canceled T8 and stays replayable read-only -- but the\n    CONVERSATION is a durable asset: session/turn on the orphaned LATEST leg rehydrates a NEW linked T5\n    under the same open C1, seeded from durable chat events and deciding from the ORIGINAL stored\n    snapshot. Closed/killed conversations stay terminal (the resume marker gates on the sweep summary).'
+    (
+        'Sweep truthfulness + conversation continuation (owner decision 2026-07-10): a driven leg whose\n'
+        '    daemon dies is force-finalized to EXACTLY ONE canceled T8 and stays replayable read-only -- but the\n'
+        '    CONVERSATION is a durable asset: session/turn on the orphaned LATEST leg rehydrates a NEW linked T5\n'
+        '    under the same open C1, seeded from durable chat events and deciding from the ORIGINAL stored\n'
+        '    snapshot. Closed/killed conversations stay terminal (the resume marker gates on the sweep summary).'
+    )
 class ClaudeContinuationAuthorityTest(ClaudeContinuationAuthorityTestPart1, unittest.TestCase):
     pass
 class AuditOutputModeTest(AuditOutputModeTestPart1, unittest.TestCase):
@@ -112,11 +118,25 @@ class AuditOutputModeTest(AuditOutputModeTestPart1, unittest.TestCase):
 class OnDemandEngineKeepaliveRegistryTest(OnDemandEngineKeepaliveRegistryTestPart1, unittest.TestCase):
     'P1R keepalive registry + exit-rule logic (D21): refcount, linger, same-window replacement.\n\n    These exercise the exact ``KeepaliveRegistry``/``EngineExitPolicy`` code the loopback serve loop and the\n    parent-watch heartbeat consume, using injected closers and a fake monotonic clock so the 15s linger,\n    refcount transitions, and same-window replacement are deterministic and hermetic (no process, no socket,\n    no DB, no wall-clock wait).\n    '
 class OnDemandEngineSupervisorKeepaliveTest(OnDemandEngineSupervisorKeepaliveTestPart1, unittest.TestCase):
-    "P1R keepalive wired through a real Supervisor's serve-loop callbacks + owner provenance (D21).\n\n    Uses the supervisor's own ``_keepalive_register``/``_keepalive_deregister``/``_handle_engine_keepalive``\n    (the exact callables the loopback serve loop invokes) with an injected closer, so the registry,\n    same-window replacement, and reply shape are proven against real supervisor state without a live socket\n    (Windows named-pipe client timing is out of scope here; the transport wiring is proven elsewhere).\n    "
+    (
+        "P1R keepalive wired through a real Supervisor's serve-loop callbacks + owner provenance (D21).\n\n"
+        "    Uses the supervisor's own ``_keepalive_register``/``_keepalive_deregister``/``_handle_engine_keepalive``\n"
+        "    (the exact callables the loopback serve loop invokes) with an injected closer, so the registry,\n"
+        "    same-window replacement, and reply shape are proven against real supervisor state without a live socket\n"
+        "    (Windows named-pipe client timing is out of scope here; the transport wiring is proven elsewhere).\n"
+        "    "
+    )
 class OnDemandEngineParentWatchTest(OnDemandEngineParentWatchTestPart1, unittest.TestCase):
     'P1R parent-watch subprocess contract (D21): stdin-EOF quiesce + owner provenance + no-self-exit.\n\n    Every subprocess spawn has a bounded timeout (never unbounded per the doc-example GOTCHA). The daemon\n    boots on a fresh isolated data plane, so no network, vendor, or shared state is touched.\n    '
 class OnDemandEngineShutdownHardExitTest(OnDemandEngineShutdownHardExitTestPart1, unittest.TestCase):
-    'fix daemon-lifecycle: a stuck graceful shutdown must be escaped by the bounded hard-exit watchdog.\n\n    ``_shutdown_with_hard_exit_fallback`` runs graceful ``shutdown`` under a daemon watchdog thread that\n    ``os._exit(0)``s if teardown does not complete within the budget. Because ``os._exit`` kills the whole\n    interpreter, the wedged case is exercised in a SUBPROCESS with a tiny budget and a shutdown patched to\n    block forever; the clean case is verified in-process (the watchdog must NEVER fire on a fast shutdown).\n    '
+    (
+        'fix daemon-lifecycle: a stuck graceful shutdown must be escaped by the bounded hard-exit watchdog.\n\n'
+        '    ``_shutdown_with_hard_exit_fallback`` runs graceful ``shutdown`` under a daemon watchdog thread that\n'
+        '    ``os._exit(0)``s if teardown does not complete within the budget. Because ``os._exit`` kills the whole\n'
+        '    interpreter, the wedged case is exercised in a SUBPROCESS with a tiny budget and a shutdown patched to\n'
+        '    block forever; the clean case is verified in-process (the watchdog must NEVER fire on a fast shutdown).\n'
+        '    '
+    )
 
 
 

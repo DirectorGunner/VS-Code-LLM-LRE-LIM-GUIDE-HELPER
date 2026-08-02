@@ -5,16 +5,15 @@ from __future__ import annotations
 from tests._reconcile_target_support import (
     FakeStore,
     KaizenDenied,
-    Path,
+    _clone_bare_hub,
     _git_checked,
     _grant_to,
     _init_scratch_repo,
     _iso_hold,
     _iso_sentinel,
+    _missing_bare_hub,
     coordination,
     reconcile,
-    shutil,
-    tempfile,
 )
 class IsoBranchTestPart1:
     def test_iso_branch_suffix(self) -> None:
@@ -48,24 +47,25 @@ class OfflineStatusTestPart1:
         self.assertFalse(status["isolated"])
         self.assertTrue(status["can_work_local"])
         self.assertFalse(status["authoritative_blocked"])
+        self.assertEqual(status["connectivity"], "local")
 
-    def test_synced_clean_pull_not_isolated(self) -> None:
-        store = FakeStore("nA000000000001", synced=True)  # pull_and_reduce succeeds (no-op)
-        status = reconcile.offline_status(store)
-        self.assertTrue(status["synced"])
-        self.assertFalse(status["isolated"])
-
-    def test_synced_pull_failure_is_isolated_and_authoritative_blocked(self) -> None:
+    def test_synced_status_does_not_probe_or_claim_connectivity(self) -> None:
         store = FakeStore("nA000000000001", synced=True)
+        called = False
 
         def boom(limit=None):  # noqa: ANN001, ARG001
+            nonlocal called
+            called = True
             raise RuntimeError("hub unreachable")
 
         store.pull_and_reduce = boom  # type: ignore[assignment]
         status = reconcile.offline_status(store)
-        self.assertTrue(status["isolated"])
-        self.assertTrue(status["authoritative_blocked"])
-        self.assertTrue(status["can_work_local"])  # local work never stops
+        self.assertFalse(called)
+        self.assertTrue(status["synced"])
+        self.assertIsNone(status["isolated"])
+        self.assertIsNone(status["authoritative_blocked"])
+        self.assertEqual(status["connectivity"], "not_evaluated")
+        self.assertTrue(status["can_work_local"])
 
     def test_iso_scopes_surfaced(self) -> None:
         store = FakeStore("nSurvivor0001", synced=False)
@@ -262,15 +262,12 @@ class ReconcileOverlapTreeUntouchedTestPart1:
     def test_overlap_with_git_runner_never_touches_tree(self) -> None:
         # With a git_runner + hub attached, an overlap still records-then-refuses and NEVER merges: the
         # scratch tree/HEAD is unchanged.
-        repo = _init_scratch_repo(self, "kz-recon-repo-")
+        repo = _init_scratch_repo(self, "reconcile-overlap-repo-")
         head_before = _git_checked("-C", repo, "rev-parse", "HEAD").stdout.strip()
         # A real bare hub cloned from repo so the reconcile git-fetch leg SUCCEEDS (the fetch runs before
         # overlap detection); the point of this test is that overlap still record-then-refuses without
         # touching the tree.
-        hub = tempfile.mkdtemp(prefix="kz-recon-ovl-hub-")
-        self.addCleanup(shutil.rmtree, hub, ignore_errors=True)
-        shutil.rmtree(hub)
-        _git_checked("clone", "--bare", "-q", repo, hub)
+        hub = _clone_bare_hub(self, repo, "reconcile-overlap-hub-")
 
         store = FakeStore("nSurvivor0001", synced=False)
         _iso_hold(store, "p/alpha", epoch=5)
@@ -287,13 +284,10 @@ class ReconcileOverlapTreeUntouchedTestPart1:
 class ReconcilePublishTestPart1:
 
     def _repo_and_hub(self, branch: str) -> tuple[str, str]:
-        repo = _init_scratch_repo(self, "kz-recon-pub-", branch=branch)
+        repo = _init_scratch_repo(self, "reconcile-publish-repo-", branch=branch)
         # A LIVE bare hub cloned from repo -> git fetch <hub> succeeds. Delete the iso branch off the hub
         # so the allow_publish push is a real new-ref push (confirmable), not a no-op.
-        hub = tempfile.mkdtemp(prefix="kz-recon-hub-")
-        self.addCleanup(shutil.rmtree, hub, ignore_errors=True)
-        shutil.rmtree(hub)
-        _git_checked("clone", "--bare", "-q", repo, hub)
+        hub = _clone_bare_hub(self, repo, "reconcile-publish-hub-")
         _git_checked("-C", hub, "branch", "-D", branch)
         return repo, hub
 
@@ -358,13 +352,12 @@ class PublishScopeKeyDerivationRegressionTestPart1:
 class PublishIsoBranchesUnitTestPart1:
 
     def _repo_with_branch(self, branch: str) -> str:
-        return _init_scratch_repo(self, "kz-recon-pub-u-", branch=branch)
+        return _init_scratch_repo(self, "reconcile-unit-repo-", branch=branch)
 
     def test_push_to_dead_hub_is_push_failed(self) -> None:
         branch = reconcile.iso_branch("alpha", "nX00000000001")
         repo = self._repo_with_branch(branch)
-        dead_hub = str(Path(tempfile.mkdtemp(prefix="kz-recon-dead-")) / "no-such-bare")  # nonexistent
-        self.addCleanup(shutil.rmtree, str(Path(dead_hub).parent), ignore_errors=True)
+        dead_hub = _missing_bare_hub(self, "reconcile-dead-hub-")
         runner = coordination._default_git_runner(repo)
         published, would = reconcile._publish_iso_branches(runner, dead_hub, [branch], allow_publish=True)
         self.assertEqual(published, [])

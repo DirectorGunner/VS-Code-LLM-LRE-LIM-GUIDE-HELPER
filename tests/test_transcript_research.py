@@ -5,21 +5,36 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests._harness import IsolatedDBTest
+from tests._fixture_isolation import inherited_test_root
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MODEL_RESEARCH = REPO_ROOT / "AI" / "work" / "extension-v6" / "model-research"
-TEST_TEMP_ROOT = REPO_ROOT / "AI" / "work" / "test-temp"
-if str(MODEL_RESEARCH) not in sys.path:
-    sys.path.insert(0, str(MODEL_RESEARCH))
+TEST_TEMP_ROOT = inherited_test_root() / "test-temp"
+# Same absence as tests/test_yt_transcript_migration.py: MODEL_RESEARCH is under AI/work, which
+# `AI/.gitignore` excludes in full, so these two modules are importable in a working checkout and
+# missing from every clone. Importing them at module scope aborted lane COLLECTION on CI rather than
+# failing a test. `build_output_paths` is a different case -- support_scripts/ is tracked -- so it is
+# imported unconditionally and its absence would be a real defect.
+RESEARCH_AVAILABLE = MODEL_RESEARCH.is_dir()
+transcript_ingest = None
+transcript_inventory = None
+if RESEARCH_AVAILABLE:
+    if str(MODEL_RESEARCH) not in sys.path:
+        sys.path.insert(0, str(MODEL_RESEARCH))
+    import transcript_ingest  # noqa: E402
+    import transcript_inventory  # noqa: E402
 
-import transcript_ingest  # noqa: E402
-import transcript_inventory  # noqa: E402
 from support_scripts.yt_transcript import build_output_paths  # noqa: E402
 
 
@@ -28,6 +43,59 @@ VIDEO_URL = f"https://www.youtube.com/watch?v={VIDEO_ID}"
 TITLE = "Example transcript"
 CHANNEL = "Example Channel"
 CHANNEL_ID = "UCexample"
+
+
+class TranscriptMiningAllocationTest(IsolatedDBTest):
+    def test_default_output_uses_one_tracked_ordinary_allocation(self) -> None:
+        (self.root / "AI" / "work").mkdir(parents=True, exist_ok=True)
+        transcript_root = self.root / "input"
+        transcript_root.mkdir()
+        (transcript_root / "session.jsonl").write_text(
+            json.dumps({"type": "user", "message": {"content": "No, keep the read path pure."}}) + "\n",
+            encoding="utf-8",
+        )
+        environment = dict(os.environ)
+        environment["KAIZEN_REPO_ROOT"] = str(self.root)
+        process = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "support_scripts" / "mine_transcripts.py"),
+                "--dir",
+                str(transcript_root),
+                "--json",
+            ],
+            cwd=str(REPO_ROOT),
+            env=environment,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        payload = json.loads(process.stdout)
+        markdown = Path(payload["markdown"])
+        report = Path(payload["json"])
+        self.assertTrue(markdown.is_file())
+        self.assertTrue(report.is_file())
+        self.assertEqual(markdown.parent, report.parent)
+        self.assertEqual(markdown.parent.name, "transcript_mining")
+        self.assertRegex(markdown.parent.parent.name, r"^\d{8}T\d{12}Z$")
+        database_uri = (self.root / "AI" / "db" / "kaizen.db").resolve().as_uri()
+        with contextlib.closing(
+            sqlite3.connect(f"{database_uri}?mode=ro&immutable=1", uri=True)
+        ) as connection:
+            row = connection.execute(
+                'SELECT run_id, subject, relative_path FROM "temp" WHERE subject = ?',
+                ("transcript_mining",),
+            ).fetchone()
+        self.assertEqual(
+            row,
+            (
+                markdown.parent.parent.name,
+                "transcript_mining",
+                f"AI/work/{markdown.parent.parent.name}/transcript_mining",
+            ),
+        )
 
 
 def transcript_payload(source: str) -> dict:
@@ -49,6 +117,8 @@ def transcript_payload(source: str) -> dict:
     }
 
 
+@unittest.skipUnless(RESEARCH_AVAILABLE,
+    "model-research modules live under gitignored AI/work and are absent from clones")
 class TranscriptResearchHelperTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -58,7 +128,7 @@ class TranscriptResearchHelperTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(dir=TEST_TEMP_ROOT)
         self.addCleanup(temporary.cleanup)
         repo = Path(temporary.name) / "repo"
-        root = repo / "AI" / "support_scripts_work" / "transcripts"
+        root = repo / "AI" / "work" / "20260801T000000000000Z" / "transcript_research"
         root.mkdir(parents=True)
         return repo, root
 

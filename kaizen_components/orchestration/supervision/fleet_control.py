@@ -294,7 +294,10 @@ class SupervisorFleetControlPart:
             return None
         from ... import db
 
-        row = db.fetch_one("SELECT owning_node, node_epoch FROM agent_sessions WHERE id = ?", (session_id,))
+        row = db.fetch_one(
+            "SELECT owning_node, node_epoch FROM agent_sessions WHERE id = ? AND is_test = 0",
+            (session_id,),
+        )
         if row is None or row[0] is None:
             return None
         return (session_id, node_id, int(row[1]) if row[1] is not None else None)

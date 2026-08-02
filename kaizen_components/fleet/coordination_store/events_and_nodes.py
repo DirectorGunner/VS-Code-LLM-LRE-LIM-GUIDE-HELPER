@@ -16,7 +16,6 @@ from ..store_support import (
     _parse_iso,
     _payload_redaction_fields,
     assert_redacted,
-    ensure_runtime_dirs,
     fleet_sync,
     identity,
     is_retryable,
@@ -39,16 +38,32 @@ class FleetStoreEventsAndNodes:
         *,
         node: dict | None = None,
         logger: Any = None,
+        readonly: bool = False,
     ) -> None:
-        ensure_runtime_dirs()
         self.db_path = str(db_path)
-        self._node = node or identity.load_or_mint_node_identity()
+        self._readonly = bool(readonly)
+        self._node = node or (
+            identity.read_node_identity() if self._readonly else identity.load_or_mint_node_identity()
+        )
         if not isinstance(self._node, dict) or not isinstance(self._node.get("node_id"), str) or not self._node["node_id"]:
+            action = (
+                "run an explicit fleet write/start operation to establish node identity"
+                if self._readonly
+                else "provide a node identity dict with a non-empty node_id"
+            )
             raise KaizenDenied(
                 "DENIED_FLEET_NODE_IDENTITY",
-                {"required_action": "provide a node identity dict with a non-empty node_id"},
+                {"required_action": action},
                 exit_code=2,
             )
+        stored_project = self._node.get("project")
+        if self._readonly and not identity.valid_project(stored_project):
+            raise KaizenDenied(
+                "DENIED_FLEET_PROJECT_IDENTITY",
+                {"required_action": "run an explicit fleet write/start operation to establish project identity"},
+                exit_code=2,
+            )
+        self._project = dict(stored_project) if identity.valid_project(stored_project) else identity.project_id()
         self._logger = logger
         # M11: the ThreadingHTTPServer's per-connection worker threads + loopback threads + the daemon
         # thread all reach this ONE shared sqlite3 connection. This RLock serializes every _write and
@@ -60,13 +75,25 @@ class FleetStoreEventsAndNodes:
         # attached, arming the epoch-regression refusal on ingested ledgers.
         self.hub_attached = False
         self._conn = self._connect()
-        self._apply_schema()
+        if self._readonly:
+            try:
+                self._validate_read_schema()
+            except Exception:
+                self.close()
+                raise
+        else:
+            self._apply_schema()
 
     # --- identity passthroughs -----------------------------------------------------------------
 
     @property
     def node_id(self) -> str:
         return self._node["node_id"]
+
+    @property
+    def project(self) -> dict[str, str]:
+        """The project projection captured when this store was explicitly opened."""
+        return dict(self._project)
 
     # --- connection + retry (fleet-local; never imports db.connect) -----------------------------
 
@@ -76,7 +103,8 @@ class FleetStoreEventsAndNodes:
         last_error: Exception | None = None
         for attempt in range(1, ATTEMPTS + 1):
             try:
-                return fleet_sync.open_connection(self.db_path)
+                opener = fleet_sync.open_readonly_connection if self._readonly else fleet_sync.open_connection
+                return opener(self.db_path)
             except Exception as error:  # noqa: BLE001 -- classify + retry transient lock/contention only
                 last_error = error
                 if not is_retryable(error) or attempt == ATTEMPTS:
@@ -98,6 +126,12 @@ class FleetStoreEventsAndNodes:
 
         Serialized under ``self._lock`` (M11): control-service worker threads share the single sqlite3
         connection, so a BEGIN/COMMIT block must never interleave with another thread's read/write."""
+        if self._readonly:
+            raise KaizenDenied(
+                "DENIED_FLEET_READ_ONLY",
+                {"required_action": "open the fleet store through an explicit write/start operation"},
+                exit_code=2,
+            )
         with self._lock:
             for attempt in range(1, ATTEMPTS + 1):
                 try:
@@ -133,6 +167,31 @@ class FleetStoreEventsAndNodes:
             )
 
         self._write(op)
+
+    def _validate_read_schema(self) -> None:
+        """Deny a read when the existing fleet plane lacks a declared table; never repair it."""
+        required = {
+            "fleet_schema",
+            "nodes",
+            "projects",
+            "coord_events",
+            "remote_services",
+            "remote_dispatches",
+        }
+        present = {
+            str(row[0])
+            for row in self._read_all("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        missing = sorted(required - present)
+        if missing:
+            raise KaizenDenied(
+                "DENIED_FLEET_SCHEMA_UNAVAILABLE",
+                {
+                    "missing_objects": missing,
+                    "required_action": "run an explicit fleet write/start operation to initialize the fleet plane",
+                },
+                exit_code=2,
+            )
 
     def close(self) -> None:
         """Idempotent close of the held handle."""

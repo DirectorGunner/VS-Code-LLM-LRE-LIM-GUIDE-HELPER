@@ -46,6 +46,7 @@ from typing import Any, Callable, Mapping
 
 from ..db import fetch_all, fetch_one, now, write_tx
 from ..denials import KaizenDenied
+from ..legacy_test_rows import reject_legacy_test_write
 
 TABLE = "session_request_receipts"
 INTENT_TABLE = "session_request_intents"
@@ -109,7 +110,7 @@ def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
 
 def _read_conn(conn: Any, client_request_id: str) -> dict[str, Any] | None:
     row = conn.execute(
-        f"SELECT {_COLUMNS} FROM {TABLE} WHERE client_request_id = ?", (client_request_id,),
+        f"SELECT {_COLUMNS} FROM {TABLE} WHERE client_request_id = ? AND is_test = 0", (client_request_id,),
     ).fetchone()
     return _row_to_dict(row) if row else None
 
@@ -197,6 +198,7 @@ def claim(
     and the caller still owes its child a proven teardown before :func:`discard_intent`.
     """
 
+    test_flag = reject_legacy_test_write(is_test)
     if operation not in OPERATIONS:
         raise KaizenDenied(
             "DENIED_CLIENT_REQUEST_OPERATION_INVALID",
@@ -220,12 +222,12 @@ def claim(
         conn.execute(
             f"INSERT INTO {TABLE} (client_request_id, operation, request_sha256, state, created_at, "
             "updated_at, is_test) VALUES (?, ?, ?, 'claimed', ?, ?, ?)",
-            (client_request_id, operation, request_sha256, stamped, stamped, 1 if is_test else 0),
+            (client_request_id, operation, request_sha256, stamped, stamped, test_flag),
         )
         session_id, agent_run_id = effect(conn)
         conn.execute(
             f"UPDATE {TABLE} SET session_id = ?, agent_run_id = ?, updated_at = ? "
-            "WHERE client_request_id = ?",
+            "WHERE client_request_id = ? AND is_test = 0",
             (session_id, agent_run_id, now(), client_request_id),
         )
         _clear_intent(conn, intent_id)
@@ -249,7 +251,7 @@ def _clear_intent(conn: Any, intent_id: str | None) -> None:
     """Remove one intent on the caller's own connection, so it rides that caller's transaction."""
 
     if intent_id:
-        conn.execute(f"DELETE FROM {INTENT_TABLE} WHERE intent_id = ?", (intent_id,))
+        conn.execute(f"DELETE FROM {INTENT_TABLE} WHERE intent_id = ? AND is_test = 0", (intent_id,))
 
 
 def open_intent(
@@ -271,6 +273,7 @@ def open_intent(
     the receipt uses -- read then insert under ``BEGIN IMMEDIATE``, with the UNIQUE index behind it.
     """
 
+    test_flag = reject_legacy_test_write(is_test)
     if operation not in OPERATIONS:
         raise KaizenDenied(
             "DENIED_CLIENT_REQUEST_OPERATION_INVALID",
@@ -282,7 +285,7 @@ def open_intent(
     def op(conn: Any, _attempt: int) -> str:
         if client_request_id is not None:
             row = conn.execute(
-                f"SELECT intent_id FROM {INTENT_TABLE} WHERE client_request_id = ?",
+                f"SELECT intent_id FROM {INTENT_TABLE} WHERE client_request_id = ? AND is_test = 0",
                 (client_request_id,),
             ).fetchone()
             if row is not None:
@@ -304,7 +307,7 @@ def open_intent(
             f"INSERT INTO {INTENT_TABLE} (intent_id, client_request_id, operation, request_sha256, "
             "daemon_nonce, created_at, updated_at, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (intent_id, client_request_id, operation, request_sha256, daemon_nonce, stamped,
-             stamped, 1 if is_test else 0),
+             stamped, test_flag),
         )
         return intent_id
 
@@ -331,7 +334,7 @@ def bind_intent_child(
     def op(conn: Any, _attempt: int) -> bool:
         conn.execute(
             f"UPDATE {INTENT_TABLE} SET vendor_runtime_key = COALESCE(?, vendor_runtime_key), "
-            "child_pid = COALESCE(?, child_pid), updated_at = ? WHERE intent_id = ?",
+            "child_pid = COALESCE(?, child_pid), updated_at = ? WHERE intent_id = ? AND is_test = 0",
             (vendor_runtime_key, child_pid, now(), intent_id),
         )
         return True
@@ -351,7 +354,7 @@ def discard_intent(intent_id: str | None) -> bool:
         return False
 
     def op(conn: Any, _attempt: int) -> bool:
-        conn.execute(f"DELETE FROM {INTENT_TABLE} WHERE intent_id = ?", (intent_id,))
+        conn.execute(f"DELETE FROM {INTENT_TABLE} WHERE intent_id = ? AND is_test = 0", (intent_id,))
         return True
 
     return bool(write_tx(op))
@@ -366,7 +369,7 @@ def orphaned_intents(daemon_nonce: str) -> list[dict[str, Any]]:
     """
 
     rows = fetch_all(
-        f"SELECT {_INTENT_COLUMNS} FROM {INTENT_TABLE} WHERE daemon_nonce <> ? "
+        f"SELECT {_INTENT_COLUMNS} FROM {INTENT_TABLE} WHERE daemon_nonce <> ? AND is_test = 0 "
         "ORDER BY created_at, intent_id",
         (daemon_nonce,),
     )
@@ -383,6 +386,7 @@ def reconcile_intent(intent: Mapping[str, Any]) -> bool:
     the claim's own commit, and overwriting it would replace a real outcome with a refusal.
     """
 
+    reject_legacy_test_write(intent.get("is_test", False))
     intent_id = str(intent["intent_id"])
     client_request_id = intent.get("client_request_id")
 
@@ -394,7 +398,7 @@ def reconcile_intent(intent: Mapping[str, Any]) -> bool:
                 "response_code, created_at, updated_at, is_test) "
                 "VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?)",
                 (client_request_id, intent["operation"], intent["request_sha256"],
-                 ORPHANED_EFFECT_CODE, stamped, stamped, int(intent.get("is_test") or 0)),
+                 ORPHANED_EFFECT_CODE, stamped, stamped, 0),
             )
         _clear_intent(conn, intent_id)
         return True
@@ -432,11 +436,11 @@ def settle(
             f"UPDATE {TABLE} SET state = ?, updated_at = ?, "
             "session_id = COALESCE(?, session_id), agent_run_id = COALESCE(?, agent_run_id), "
             "response_code = COALESCE(?, response_code) "
-            "WHERE client_request_id = ? AND state = 'claimed'",
+            "WHERE client_request_id = ? AND state = 'claimed' AND is_test = 0",
             (state, now(), session_id, agent_run_id, response_code, client_request_id),
         )
         row = conn.execute(
-            f"SELECT state FROM {TABLE} WHERE client_request_id = ?", (client_request_id,),
+            f"SELECT state FROM {TABLE} WHERE client_request_id = ? AND is_test = 0", (client_request_id,),
         ).fetchone()
         return bool(row and row[0] == state)
 
@@ -454,7 +458,7 @@ def read_through(reader: Callable[..., Any], client_request_id: str | None) -> d
     if not client_request_id:
         return None
     row = reader(
-        f"SELECT {_COLUMNS} FROM {TABLE} WHERE client_request_id = ?", (client_request_id,),
+        f"SELECT {_COLUMNS} FROM {TABLE} WHERE client_request_id = ? AND is_test = 0", (client_request_id,),
     )
     return _row_to_dict(row) if row else None
 

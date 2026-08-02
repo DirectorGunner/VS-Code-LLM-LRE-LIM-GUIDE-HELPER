@@ -118,7 +118,7 @@ class SupervisorAdapterLifecyclePart:
                 adapter = self._adapter_factory(agent_run_id, recorder, constructor_kwargs)
             except Exception:
                 if vendor_runtime is not None:
-                    shutil.rmtree(vendor_runtime, ignore_errors=True)
+                    shutil.rmtree(vendor_runtime)
                 raise
             if vendor_runtime is not None:
                 setattr(adapter, "_kaizen_vendor_runtime", str(vendor_runtime))
@@ -159,7 +159,7 @@ class SupervisorAdapterLifecyclePart:
                     )
             except Exception:
                 if vendor_runtime is not None:
-                    shutil.rmtree(vendor_runtime, ignore_errors=True)
+                    shutil.rmtree(vendor_runtime)
                 raise
             setattr(adapter, "_kaizen_vendor_runtime", str(vendor_runtime))
             return adapter
@@ -240,7 +240,10 @@ class SupervisorAdapterLifecyclePart:
         event = validate_provider_event(event_value)
         from ... import db
 
-        row = db.fetch_one("SELECT session_id FROM agent_runs WHERE id = ?", (agent_run_id,))
+        row = db.fetch_one(
+            "SELECT session_id FROM agent_runs WHERE id = ? AND is_test = 0",
+            (agent_run_id,),
+        )
         if row is None:
             raise KaizenDenied(
                 "DENIED_PROVIDER_IO_RUN",
@@ -613,7 +616,10 @@ class SupervisorAdapterLifecyclePart:
         from ... import db
 
         try:
-            row = db.fetch_one("SELECT session_id FROM agent_runs WHERE id = ?", (agent_run_id,))
+            row = db.fetch_one(
+                "SELECT session_id FROM agent_runs WHERE id = ? AND is_test = 0",
+                (agent_run_id,),
+            )
         except Exception:  # noqa: BLE001 -- T8 remains authoritative if the cache lookup fails
             return None
         return str(row[0]) if row and row[0] else None
@@ -628,7 +634,10 @@ class SupervisorAdapterLifecyclePart:
         state = {"success": "closed", "canceled": "canceled"}.get(conclusion, "failed")
 
         def op(conn: Any, _attempt: int) -> None:
-            conn.execute("UPDATE agent_sessions SET state = ? WHERE id = ?", (state, session_id))
+            conn.execute(
+                "UPDATE agent_sessions SET state = ? WHERE id = ? AND is_test = 0",
+                (state, session_id),
+            )
 
         try:
             db.write_tx(op)

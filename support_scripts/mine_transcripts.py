@@ -5,8 +5,8 @@ Reads Claude Code session transcripts (JSONL under ``~/.claude/projects/<slug>/`
 extracts recurring friction signals — failed tool calls and user corrections —
 groups them by normalized signature, and drafts GOTCHA candidates for HUMAN review.
 
-The script never writes to the Kaizen DB: it emits a markdown + JSON draft under
-gitignored ``AI/work/transcript-mining/`` and suggests the ``kaizen.py G1`` commands.
+The script records one ordinary-work allocation, emits markdown + JSON beneath
+``AI/work/<run-id>/transcript_mining/``, and suggests the ``kaizen.py G1`` commands.
 A human (or an agent with the user's go-ahead) promotes drafts through the normal
 write gate, which also enforces redaction. Standard library only; read-only on the
 transcript directory.
@@ -27,8 +27,12 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-OUT_DIR = REPO_ROOT / "AI" / "work" / "transcript-mining"
+_PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+if str(_PACKAGE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PACKAGE_ROOT))
+
+from kaizen_components.paths import REPO_ROOT, WORK_ROOT  # noqa: E402
+from kaizen_components.test_data_store import allocate_tracked_work_directory  # noqa: E402
 
 # Phrases (lowercased) that usually open a user correction of agent behavior.
 CORRECTION_CUES = (
@@ -179,10 +183,10 @@ def _markdown_code(text: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Mine transcript dirs and write review drafts under OUT_DIR; return 0 or usage error 2."""
+    """Mine transcript dirs and write review drafts under one tracked ordinary allocation."""
     parser = argparse.ArgumentParser(
         prog="mine_transcripts.py",
-        description="Mine agent session transcripts for GOTCHA candidates (drafts only; never writes the DB).",
+        description="Mine agent session transcripts into a tracked ordinary-work draft allocation.",
     )
     parser.add_argument("--dir", action="append", help="transcript directory; repeatable (default: this repo's Claude Code project dir)")
     parser.add_argument("--min-count", type=int, default=2, help="minimum occurrences for a tool-error candidate (default 2)")
@@ -222,7 +226,11 @@ def main(argv: list[str] | None = None) -> int:
     error_candidates = group(all_errors, args.min_count)[: args.limit]
     correction_candidates = group(all_corrections, 1)[: args.limit]
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    allocation = allocate_tracked_work_directory(
+        work_root=WORK_ROOT,
+        subject="transcript_mining",
+    )
+    output_dir = Path(allocation["path"])
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -233,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         "correction_candidates": correction_candidates,
         "next_step": "review each candidate; promote real pitfalls with kaizen.py G1 (the write gate enforces redaction)",
     }
-    json_path = OUT_DIR / f"gotcha-candidates-{stamp}.json"
+    json_path = output_dir / f"gotcha-candidates-{stamp}.json"
     json_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     lines = [
@@ -242,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         f"Generated: {report['generated_at']}  |  Files scanned: {len(files)}  |  "
         f"Tool errors: {len(all_errors)}  |  Corrections: {len(all_corrections)}",
         "",
-        "Nothing below has been written to the Kaizen DB. Promote a candidate only after",
+        "No candidate below has been written as a Kaizen record. Promote one only after",
         "confirming it is a real, recurring pitfall (not a one-off or already fixed).",
         "",
         "## Recurring tool errors",
@@ -261,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         lines.append(f"  - draft: {_markdown_code(draft_g1('User correction', c))}")
     if not correction_candidates:
         lines.append("- none found")
-    md_path = OUT_DIR / f"gotcha-candidates-{stamp}.md"
+    md_path = output_dir / f"gotcha-candidates-{stamp}.md"
     md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     if args.json:

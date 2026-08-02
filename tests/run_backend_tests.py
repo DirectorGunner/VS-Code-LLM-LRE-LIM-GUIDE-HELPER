@@ -8,18 +8,16 @@ What actually touches the GPU (be precise -- the earlier version overstated this
                                PII models load in-process (torch, on the GPU) but only for a few seconds
                                per op; the Qwen judge is NOT loaded here -- it runs in the Ollama SERVER
                                over HTTP (so it shows in the monitor's Ollama panel, not as a python proc).
-  - test_transformers_backend -> loads the 9B into CPU RAM (real weights, slow; not on the GPU).
+  - test_transformers_backend -> mocked unit coverage; it does not load real model weights.
   - everything else          -> static / mock / deny / unit tests: they do NOT load real weights.
 
 Flow (live): (1) a robust PREFLIGHT so a no-op run explains itself; (2) auto-launch the monitor GUI so
 it is open for the WHOLE run; (3) run the backend tests -- ``test_model_integration`` (the live models,
-every backend-plan op x its real model) first, ``test_purge_test`` last; (4) a sustained
+every backend-plan op x its real model) first; (4) a sustained
 ``B6 --probe --hold`` that loads all four backends and holds them resident in the GUI -- the reliable
 "watch it load" moment, since each per-op test load is too brief for a 2s poll (also:
-``kaizen.py B6 --probe --hold 30`` standalone); (5) a final K7 that purges any is_test rows the live
-tests wrote to the REAL DB (each test also self-cleans in tearDownClass, so this is a belt-and-suspenders
-guarantee even if a test crashed before teardown). The held backends free themselves (Ollama evicted,
-torch cache emptied) on exit.
+``kaizen.py B6 --probe --hold 30`` standalone). The held backends free themselves (Ollama evicted,
+torch cache emptied) on exit. Retained test rows are intentionally not purged.
 
 Usage:
     tests\\run-backend-tests.cmd
@@ -46,6 +44,17 @@ import urllib.request
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+from kaizen_components.workspace_allocation import (
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+    test_child_environment,
+)
+
 _TESTS = _REPO / "tests"
 _GUI = _REPO / "support_scripts" / "model_monitor_gui.py"
 _KAIZEN = _REPO / "kaizen.py"
@@ -70,7 +79,7 @@ LIVE_BACKEND_ENV = {
 # test_model_integration exercises real models ON THE GPU; it runs first so it is observable up front.
 BACKEND_TESTS = [
     ("test_model_integration", True),    # LIVE on GPU: embedder/reranker/PII in-process, judge via Ollama
-    ("test_transformers_backend", True), # loads the 9B into CPU RAM (real weights, slow)
+    ("test_transformers_backend", False), # mocked transformers unit coverage; no real weights
     ("test_model_pins", False),          # defaults pinned to the approved plan (static)
     ("test_backends", False),            # backend Protocols + factories (mock)
     ("test_backends_live", False),       # embedder plumbing via a MOCK vector (no real weights)
@@ -79,11 +88,11 @@ BACKEND_TESTS = [
     ("test_judge", False),               # B4 LLM-as-judge deny / dry-run
     ("test_pii_scan", False),            # B5 PII scan (regex path) + B2/B4 PII-attach wiring
     ("test_dedup", False),               # O5 dedup offline evidence + deny paths
-    ("test_purge_test", False),          # is_test marker + K7 purge-test
 ]
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _DETACHED = getattr(subprocess, "DETACHED_PROCESS", 0)
+_BACKEND_CHILD_ENV = "KAIZEN_BACKEND_TEST_CHILD"
 
 
 def _ok(flag: bool) -> str:
@@ -142,11 +151,11 @@ def preflight() -> None:
     print()
 
 
-def launch_gui() -> None:
+def launch_gui() -> subprocess.Popen | None:
     """Auto-launch the monitor GUI, detached (venv pythonw on Windows, else sys.executable). Best-effort."""
     if os.name != "nt" and not os.environ.get("DISPLAY"):
         print("monitor GUI: skipped (no display)\n")
-        return
+        return None
     exe = sys.executable
     if os.name == "nt":
         pyw = Path(sys.executable).with_name("pythonw.exe")
@@ -158,35 +167,44 @@ def launch_gui() -> None:
             kwargs["creationflags"] = _NO_WINDOW | _DETACHED
         else:
             kwargs["start_new_session"] = True
-        subprocess.Popen([exe, str(_GUI), "--interval", "1.5"], **kwargs)
+        process = subprocess.Popen([exe, str(_GUI), "--interval", "1.5"], **kwargs)
         print("monitor GUI: launched (watch it for the sustained load at the end)\n")
+        return process
     except Exception as error:  # noqa: BLE001 -- the GUI is a convenience, never fail the run on it
         print(f"monitor GUI: could not launch ({type(error).__name__}); run support_scripts\\model-monitor.cmd\n")
+        return None
 
 
-def held_probe(hold_seconds: int) -> None:
-    """Load all four configured backends and hold them resident -- the reliable, observable load."""
-    env = dict(os.environ)
+def held_probe(hold_seconds: int) -> int:
+    """Run K1 and the held B6 probe as test subjects in one run-owned isolated repository."""
+    context = resolve_test_context(_REPO)
+    if context.outer:
+        cleanup_test_context(context)
+        raise RuntimeError("held probe requires the inherited backend-test run")
+    repository = allocate_test_component(context, "databases", "backend-probe-")
+    env = test_child_environment(context, base=os.environ)
     env.update(LIVE_BACKEND_ENV)
+    env["KAIZEN_REPO_ROOT"] = os.fspath(repository)
     print(f"\nSustained load: holding embed/rerank/pii + Qwen judge resident for {hold_seconds}s "
           f"(watch the monitor GUI). Ctrl-C releases early.\n")
-    subprocess.run([sys.executable, str(_KAIZEN), "B6", "--probe", "--hold", str(hold_seconds)],
-                   cwd=str(_REPO), env=env)
-
-
-def cleanup_real_db() -> None:
-    """Final safety net: purge any is_test rows the live tests wrote to the real DB. Each live test also
-    self-cleans in tearDownClass, so this normally reports 0 -- but it guarantees a clean DB even if a
-    test crashed before its teardown ran."""
-    proc = subprocess.run([sys.executable, str(_KAIZEN), "K7", "--json"],
-                          cwd=str(_REPO), capture_output=True, text=True)
-    if proc.returncode != 0:
-        print(f"cleanup warning: K7 exited {proc.returncode}: {proc.stderr.strip() or proc.stdout.strip()}")
     try:
-        total = json.loads(proc.stdout or "{}").get("total", "?")
-    except Exception:  # noqa: BLE001 -- cleanup reporting is best-effort
-        total = "?"
-    print(f"cleanup: K7 purged {total} real-DB is_test row(s)")
+        initialized = subprocess.run(
+            [sys.executable, str(_KAIZEN), "K1"],
+            cwd=str(_REPO),
+            env=env,
+            check=False,
+        )
+        if initialized.returncode != 0:
+            return initialized.returncode
+        probe = subprocess.run(
+            [sys.executable, str(_KAIZEN), "B6", "--probe", "--hold", str(hold_seconds)],
+            cwd=str(_REPO),
+            env=env,
+            check=False,
+        )
+        return probe.returncode
+    finally:
+        cleanup_test_component(context, repository)
 
 
 def _gpu_line(label: str) -> None:
@@ -201,7 +219,7 @@ def _gpu_line(label: str) -> None:
         pass
 
 
-def main(argv=None) -> int:
+def _run_selected(argv: list[str]) -> int:
     """Argv=None -> argparse reads sys.argv; orchestrates preflight/gui/suite/held-probe/cleanup; returns exit code (0 pass / 1 fail or no-match)."""
     ap = argparse.ArgumentParser(description="Run only the backend-model tests (with a visible sustained load).")
     ap.add_argument("--no-live", action="store_true", help="skip the real-weight loaders (fast, no GPU/heat)")
@@ -219,11 +237,13 @@ def main(argv=None) -> int:
         return 1
 
     real = [name for name, live in selected if live]
+    monitor = None
     if real and not args.no_live:
-        os.environ.setdefault("KAIZEN_RUN_LIVE", "1")   # must be set BEFORE the modules import (they read it)
+        if os.environ.get("KAIZEN_RUN_LIVE") != "1":
+            raise RuntimeError("live backend selection requires the entrypoint child overlay")
         preflight()
         if not args.no_gui:
-            launch_gui()   # open the GUI up front so the whole run (tests + held probe) is observable
+            monitor = launch_gui()
 
     sys.path.insert(0, str(_TESTS))
     loader = unittest.TestLoader()
@@ -234,19 +254,48 @@ def main(argv=None) -> int:
     print(f"backend-model tests: {len(selected)} file(s); real-model tests (GPU/CPU load): "
           f"{', '.join(real) if real else 'none (--no-live)'}")
     _gpu_line("before")
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-    _gpu_line("after")
+    try:
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        _gpu_line("after")
+        ok = result.wasSuccessful()
+        if real and not args.no_live and not args.no_hold:
+            ok = held_probe(args.hold_seconds) == 0 and ok
+        print(f"\nRESULT: {'PASS' if ok else 'FAIL'}  "
+              f"(ran {result.testsRun}, failures {len(result.failures)}, errors {len(result.errors)}, skipped {len(result.skipped)})")
+        return 0 if ok else 1
+    finally:
+        if monitor is not None and monitor.poll() is None:
+            monitor.terminate()
+            try:
+                monitor.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                monitor.kill()
+                monitor.wait(timeout=10)
 
-    ok = result.wasSuccessful()
-    print(f"\nRESULT: {'PASS' if ok else 'FAIL'}  "
-          f"(ran {result.testsRun}, failures {len(result.failures)}, errors {len(result.errors)}, skipped {len(result.skipped)})")
 
-    # End the live run with the sustained, observable load, then a real-DB cleanup so no is_test row lingers.
-    if real and not args.no_live:
-        if not args.no_hold:
-            held_probe(args.hold_seconds)
-        cleanup_real_db()
-    return 0 if ok else 1
+def main(argv=None) -> int:
+    """Run only in a child overlay; the allocating caller owns strict context cleanup."""
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if os.environ.get(_BACKEND_CHILD_ENV) == "1":
+        return _run_selected(raw_args)
+    context = resolve_test_context(_REPO)
+    try:
+        environment = test_child_environment(context, base=os.environ)
+        environment[_BACKEND_CHILD_ENV] = "1"
+        if "--no-live" in raw_args:
+            environment.pop("KAIZEN_RUN_LIVE", None)
+        else:
+            environment["KAIZEN_RUN_LIVE"] = "1"
+        child = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), *raw_args],
+            cwd=_REPO,
+            env=environment,
+            check=False,
+        )
+        return child.returncode
+    finally:
+        if context.outer:
+            cleanup_test_context(context)
 
 
 if __name__ == "__main__":

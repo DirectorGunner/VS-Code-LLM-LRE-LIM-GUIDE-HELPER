@@ -227,7 +227,7 @@ class IntegrationChainsTest(IsolatedDBTest):
 
     def test_a1_path_outside_repo_is_denied_and_writes_nothing(self):
         outside_dir = Path(tempfile.mkdtemp(prefix="kaizen-escape-"))
-        self.addCleanup(shutil.rmtree, outside_dir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, outside_dir)
         outside_file = outside_dir / "outside.txt"
         outside_file.write_text("external evidence", encoding="utf-8")
 

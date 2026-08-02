@@ -322,8 +322,9 @@ def _events_for_run(conn: Any, agent_run_id: str) -> list[dict[str, Any]]:
     """Fetch a run's raw events off the given (write) connection as reducer-shaped dicts."""
     rows = conn.execute(
         "SELECT id, created_at, sequence_no, event_kind, marker, correlation_id, code "
-        "FROM agent_events WHERE agent_run_id = ?",
-        (agent_run_id,),
+        "FROM agent_events WHERE agent_run_id = ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = ? AND is_test = 0)",
+        (agent_run_id, agent_run_id),
     ).fetchall()
     return [
         {
@@ -340,8 +341,9 @@ def reduce_run(agent_run_id: str) -> dict[str, Any]:
     """Read-only reduction of a run's state (own connection) -- used by T7, K1, and R0."""
     rows = fetch_all(
         "SELECT id, created_at, sequence_no, event_kind, marker, correlation_id, code "
-        "FROM agent_events WHERE agent_run_id = ?",
-        (agent_run_id,),
+        "FROM agent_events WHERE agent_run_id = ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = ? AND is_test = 0)",
+        (agent_run_id, agent_run_id),
     )
     return reduce([
         {"id": r[0], "created_at": r[1], "sequence_no": r[2], "event_kind": r[3],
@@ -352,7 +354,10 @@ def task_live_orchestration(conn: Any, task_id: str) -> dict[str, Any] | None:
     """Recompute, on the write connection, whether any agent_run linked to `task_id` still has live
     work. Returns None when nothing blocks (fail-open: no linked run, or all terminal/idle -> allow),
     else the aggregate the gate reports. Recomputed from events; the cached run.state is never trusted."""
-    rows = conn.execute("SELECT id FROM agent_runs WHERE task_id = ?", (task_id,)).fetchall()
+    rows = conn.execute(
+        "SELECT id FROM agent_runs WHERE task_id = ? AND is_test = 0",
+        (task_id,),
+    ).fetchall()
     blocking_runs: list[str] = []
     live_children = 0
     unresolved_approvals = 0
@@ -380,7 +385,7 @@ def _refresh_cache(conn: Any, agent_run_id: str, state: dict[str, Any] | None = 
     """Recompute/accept reduced state and write denormalized state/failure_category inside caller's write tx."""
     state = state or reduce_run_conn(conn, agent_run_id)
     conn.execute(
-        "UPDATE agent_runs SET state = ?, failure_category = ? WHERE id = ?",
+        "UPDATE agent_runs SET state = ?, failure_category = ? WHERE id = ? AND is_test = 0",
         (_cache_label(state), state["failure_category"], agent_run_id),
     )
 def _payload(args: Any) -> dict[str, Any]:

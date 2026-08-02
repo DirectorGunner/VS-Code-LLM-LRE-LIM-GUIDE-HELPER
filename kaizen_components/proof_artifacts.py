@@ -22,6 +22,7 @@ _GATED_SUCCESS_CONCLUSIONS = {"VERIFIED_ACCEPTABLE", "ACCEPTABLE_WITH_CONCERNS"}
 
 def add_artifact(args: Any) -> dict[str, Any]:
     """A1: register repo-relative artifact row w/ sha256/size; denies paths outside REPO_ROOT; file need not yet exist."""
+    _reject_legacy_test_mode(args)
     raw_path = getattr(args, "path", None)
     if not raw_path:
         raise KaizenDenied("DENIED_PATH_REQUIRED", {"required_action": "resubmit with --path"}, exit_code=2)
@@ -58,7 +59,7 @@ def add_artifact(args: Any) -> dict[str, Any]:
                 summary,
                 body,
                 content_hash,
-                1 if getattr(args, "test", False) else 0,
+                0,
             ),
         )
 
@@ -87,13 +88,14 @@ def list_artifacts(args: Any) -> dict[str, Any]:
         pattern = like_pattern(query)
         rows = fetch_all(
             "SELECT id, kind, path, sha256, bytes, summary, created_at FROM artifacts "
-            "WHERE path LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' "
+            "WHERE is_test = 0 AND (path LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\') "
             "ORDER BY created_at DESC LIMIT ?",
             (pattern, pattern, pattern, int(getattr(args, "limit", None) or 20)),
         )
     else:
         rows = fetch_all(
-            "SELECT id, kind, path, sha256, bytes, summary, created_at FROM artifacts ORDER BY created_at DESC LIMIT ?",
+            "SELECT id, kind, path, sha256, bytes, summary, created_at FROM artifacts "
+            "WHERE is_test = 0 ORDER BY created_at DESC LIMIT ?",
             (int(getattr(args, "limit", None) or 20),),
         )
     return {
@@ -112,7 +114,7 @@ def inspect_artifact(args: Any) -> dict[str, Any]:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
     row = fetch_one(
         "SELECT id, created_at, task_id, kind, path, sha256, bytes, summary, body, content_hash "
-        "FROM artifacts WHERE id = ?",
+        "FROM artifacts WHERE id = ? AND is_test = 0",
         (record_id,),
     )
     if row is None:
@@ -139,7 +141,7 @@ def verify_artifact_hash(args: Any) -> dict[str, Any]:
     record_id = getattr(args, "id", None)
     if not record_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one("SELECT path, sha256 FROM artifacts WHERE id = ?", (record_id,))
+    row = fetch_one("SELECT path, sha256 FROM artifacts WHERE id = ? AND is_test = 0", (record_id,))
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": "artifacts"}, exit_code=1)
     try:
@@ -154,6 +156,7 @@ def verify_artifact_hash(args: Any) -> dict[str, Any]:
 
 def add_verification(args: Any) -> dict[str, Any]:
     """Q2: record verification event; success conclusions (L19) gated (L196-219) while linked run has live children/approvals; failure/decision conclusions always allowed."""
+    _reject_legacy_test_mode(args)
     summary = _text_arg(args, "summary", "")
     body = _text_arg(args, "body", "")
     validate_text_fields({"summary": summary, "body": body})
@@ -240,7 +243,7 @@ def add_verification(args: Any) -> dict[str, Any]:
                 body,
                 json.dumps(artifact_ids),
                 content_hash,
-                1 if getattr(args, "test", False) else 0,
+                0,
             ),
         )
 
@@ -267,11 +270,11 @@ def query_verifications(args: Any) -> dict[str, Any]:
         pattern = like_pattern(query)
         conditions.append("(summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')")
         params.extend((pattern, pattern))
-    where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+    where = (" AND " + " AND ".join(conditions)) if conditions else ""
     params.append(int(getattr(args, "limit", None) or 20))
     rows = fetch_all(
         "SELECT id, created_at, task_id, proof_id, conclusion, severity, scope_label, actionability, summary "
-        f"FROM verification_events{where} ORDER BY created_at DESC LIMIT ?",
+        f"FROM verification_events WHERE is_test = 0{where} ORDER BY created_at DESC LIMIT ?",
         tuple(params),
     )
     return {
@@ -296,6 +299,7 @@ def query_verifications(args: Any) -> dict[str, Any]:
 
 def add_eval_case(args: Any) -> dict[str, Any]:
     """Q3: record eval case (requires --title)."""
+    _reject_legacy_test_mode(args)
     title = _text_arg(args, "title", "")
     if not title:
         raise KaizenDenied("DENIED_TITLE_REQUIRED", {"required_action": "resubmit with --title"}, exit_code=2)
@@ -333,7 +337,7 @@ def add_eval_case(args: Any) -> dict[str, Any]:
                 getattr(args, "path", None),
                 expected_json or None,
                 content_hash,
-                1 if getattr(args, "test", False) else 0,
+                0,
             ),
         )
 
@@ -343,6 +347,7 @@ def add_eval_case(args: Any) -> dict[str, Any]:
 
 def add_eval_run(args: Any) -> dict[str, Any]:
     """Q4: record eval run."""
+    _reject_legacy_test_mode(args)
     summary = _text_arg(args, "summary", "")
     body = _text_arg(args, "body", "")
     validate_text_fields({"summary": summary, "body": body})
@@ -364,7 +369,7 @@ def add_eval_run(args: Any) -> dict[str, Any]:
                 body,
                 json.dumps(_json_arg(args, "artifact_ids", [])),
                 content_hash,
-                1 if getattr(args, "test", False) else 0,
+                0,
             ),
         )
 
@@ -374,6 +379,7 @@ def add_eval_run(args: Any) -> dict[str, Any]:
 
 def add_anti_pattern(args: Any) -> dict[str, Any]:
     """Record anti-pattern; all 8 fields required."""
+    _reject_legacy_test_mode(args)
     required = ["title", "symptom", "maintainability_harm", "trigger_evidence", "preferred_correction", "valid_exceptions", "verification", "summary"]
     values = {name: _text_arg(args, name, "") for name in required}
     missing = [name for name, value in values.items() if not value]
@@ -408,7 +414,7 @@ def add_anti_pattern(args: Any) -> dict[str, Any]:
                 values["verification"],
                 values["summary"],
                 content_hash,
-                1 if getattr(args, "test", False) else 0,
+                0,
             ),
         )
 
@@ -424,8 +430,8 @@ def query_anti_patterns(args: Any) -> dict[str, Any]:
     pattern = like_pattern(query)
     rows = fetch_all(
         "SELECT id, status, scope, title, summary, created_at FROM anti_patterns "
-        "WHERE title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR symptom LIKE ? ESCAPE '\\' "
-        "OR trigger_evidence LIKE ? ESCAPE '\\' "
+        "WHERE is_test = 0 AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' "
+        "OR symptom LIKE ? ESCAPE '\\' OR trigger_evidence LIKE ? ESCAPE '\\') "
         "ORDER BY created_at DESC LIMIT ?",
         (pattern, pattern, pattern, pattern, int(getattr(args, "limit", None) or 20)),
     )
@@ -442,10 +448,18 @@ def inspect_quality(args: Any) -> dict[str, Any]:
     # Q7 routes by --kind; eval-run/eval-case give Q4/Q3 records a read-back path.
     """Q7: fetch verifier/eval-run/eval-case/artifact row by id+--kind via closed allowlist."""
     kind_queries = {
-        "verifier": ("verification_events", "SELECT * FROM verification_events WHERE id = ?", "PRAGMA table_info(verification_events)"),
-        "eval-run": ("eval_runs", "SELECT * FROM eval_runs WHERE id = ?", "PRAGMA table_info(eval_runs)"),
-        "eval-case": ("eval_cases", "SELECT * FROM eval_cases WHERE id = ?", "PRAGMA table_info(eval_cases)"),
-        "artifact": ("artifacts", "SELECT * FROM artifacts WHERE id = ?", "PRAGMA table_info(artifacts)"),
+        "verifier": (
+            "verification_events",
+            "SELECT * FROM verification_events WHERE id = ? AND is_test = 0",
+            "PRAGMA table_info(verification_events)",
+        ),
+        "eval-run": ("eval_runs", "SELECT * FROM eval_runs WHERE id = ? AND is_test = 0", "PRAGMA table_info(eval_runs)"),
+        "eval-case": (
+            "eval_cases",
+            "SELECT * FROM eval_cases WHERE id = ? AND is_test = 0",
+            "PRAGMA table_info(eval_cases)",
+        ),
+        "artifact": ("artifacts", "SELECT * FROM artifacts WHERE id = ? AND is_test = 0", "PRAGMA table_info(artifacts)"),
     }
     table, select_sql, columns_sql = kind_queries.get(getattr(args, "kind", None) or "", kind_queries["artifact"])
     record_id = getattr(args, "id", None)
@@ -470,3 +484,12 @@ def _json_arg(args: Any, name: str, default: Any) -> Any:
             return default
         raw = read_text_file(file_value)
     return json.loads(raw)
+
+
+def _reject_legacy_test_mode(args: Any) -> None:
+    if getattr(args, "test", False):
+        raise KaizenDenied(
+            "DENIED_LEGACY_TEST_MODE",
+            {"required_action": "write retained test data through the typed internal test-data API"},
+            exit_code=2,
+        )

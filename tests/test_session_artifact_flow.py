@@ -14,7 +14,7 @@ class SessionArtifactSupervisorTest(_DrivenSubprocess):
         out = self.drive(
             "from pathlib import Path\n"
             "from kaizen_components import db\n"
-            "sup=Supervisor(); sup.boot(); sup._driven_test_records=True\n"
+            "sup=Supervisor(); sup.boot(); sup._live_test_authorized=True\n"
             "root=Path(sup.repo_root); source=root/'src'/'context.txt'; source.parent.mkdir(parents=True,exist_ok=True); source.write_text('trusted facts only @nested.txt',encoding='utf-8')\n"
             "provider=scripted_provider([final_reply('one'),final_reply('two')]); install_factory(sup,provider)\n"
             "start=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'review @src/raw.txt','context_refs':[{'id':'file-1','kind':'file','source_path':'src/context.txt'}]}})\n"
@@ -54,7 +54,7 @@ class SessionArtifactSupervisorTest(_DrivenSubprocess):
         out = self.drive(
             "from pathlib import Path\n"
             "from kaizen_components import db\n"
-            "sup=Supervisor(); sup.boot(); sup._driven_test_records=True\n"
+            "sup=Supervisor(); sup.boot(); sup._live_test_authorized=True\n"
             "root=Path(sup.repo_root); source=root/'deny.txt'; source.write_text('safe',encoding='utf-8')\n"
             "image_bytes=b'\\x89PNG\\r\\n\\x1a\\nbody'; staged=sup._artifact_cache.store('images',image_bytes,scope_id='host',media_type='image/png',origin='host')\n"
             "image={'id':'img','kind':'image','artifact_ref':staged.artifact_ref,'sha256':staged.sha256,'bytes':staged.bytes,'media_type':'image/png'}\n"

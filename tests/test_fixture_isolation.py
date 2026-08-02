@@ -16,7 +16,6 @@ import os
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -89,9 +88,9 @@ class LivePlaneRefusalTest(_GuardCase):
 
     def test_live_runtime_roots_are_refused(self) -> None:
         for candidate in (
-            ENGINE_ROOT / "AI" / "work" / "kaizen-runtime" / "tmp" / "probe",
-            ENGINE_ROOT / "AI" / "work" / "orchestration" / "vector" / "evidence" / "funnel.pid",
-            ENGINE_ROOT / "AI" / "work" / "orchestration" / "runtime" / "anything",
+            ENGINE_ROOT / "AI" / "runtime" / "tmp" / "probe",
+            ENGINE_ROOT / "AI" / "runtime" / "orchestration" / "vector" / "evidence" / "funnel.pid",
+            ENGINE_ROOT / "AI" / "runtime" / "orchestration" / "runtime" / "anything",
         ):
             with self.subTest(candidate=candidate), self.assertRaises(LiveArtifactViolation) as caught:
                 guard_path(candidate, test_root=self.root)
@@ -103,8 +102,7 @@ class LivePlaneRefusalTest(_GuardCase):
             anchors = live_anchors()
         self.assertIn(ENGINE_ROOT / "AI" / "db" / "kaizen.db", anchors)
         self.assertIn(ENGINE_ROOT / "AI" / "db" / "vectors", anchors)
-        self.assertIn(ENGINE_ROOT / "AI" / "work" / "kaizen-runtime", anchors)
-        self.assertIn(ENGINE_ROOT / "AI" / "work" / "orchestration", anchors)
+        self.assertIn(ENGINE_ROOT / "AI" / "runtime", anchors)
 
     def test_live_fleet_export_and_manifest_artefacts_are_refused(self) -> None:
         """The live plane is wider than plan task 0.4 named: fleet.db, exports/ and manifests/ are live too.
@@ -138,8 +136,8 @@ class RefusalPrecedesFileCreationTest(_GuardCase):
         super().setUp()
         self.plane = self.root / "synthetic-live-plane"
         (self.plane / "AI" / "db" / "vectors").mkdir(parents=True)
-        (self.plane / "AI" / "work" / "kaizen-runtime").mkdir(parents=True)
-        (self.plane / "AI" / "work" / "orchestration" / "vector").mkdir(parents=True)
+        (self.plane / "AI" / "runtime" / "tmp").mkdir(parents=True)
+        (self.plane / "AI" / "runtime" / "orchestration" / "vector").mkdir(parents=True)
         self.control = self.plane / "AI" / "db" / "kaizen.db"
         self.control.write_bytes(b"live control bytes")
 
@@ -161,8 +159,8 @@ class RefusalPrecedesFileCreationTest(_GuardCase):
 
     def test_creating_a_runtime_artefact_never_reaches_create(self) -> None:
         for target in (
-            self.plane / "AI" / "work" / "kaizen-runtime" / "probe.json",
-            self.plane / "AI" / "work" / "orchestration" / "vector" / "evidence" / "funnel.pid",
+            self.plane / "AI" / "runtime" / "tmp" / "probe.json",
+            self.plane / "AI" / "runtime" / "orchestration" / "vector" / "evidence" / "funnel.pid",
         ):
             with self.subTest(target=target):
                 self._refuse(lambda: guard_open(
@@ -277,24 +275,20 @@ class RefusedTempRootTest(_GuardCase):
     """A refused throwaway root must be removed, not left on disk (R8-2)."""
 
     def test_a_refused_temp_root_is_removed_before_the_refusal_propagates(self) -> None:
-        """``mkdtemp`` runs before the refusal, so the refusal owes the directory it already created.
+        """An allocation rejected after exclusive mkdir still owes strict component cleanup."""
+        created: list[Path] = []
+        real_allocate = fixture_isolation.allocate_test_component
 
-        The refusal is real whenever the platform temp dir sits inside a live anchor -- which is the
-        default outside the canonical runner, because ``paths.ensure_runtime_dirs`` points TEMP at
-        ``AI/work/kaizen-runtime/tmp`` (``paths.py:56-64``). The anchor set is redirected here rather
-        than the temp dir so no directory is ever created inside the real runtime root.
-        """
-        created: list[str] = []
-        real_mkdtemp = tempfile.mkdtemp
-
-        def recording(*args: object, **kwargs: object) -> str:
-            path = real_mkdtemp(*args, **kwargs)  # type: ignore[arg-type]
+        def recording(*args: object, **kwargs: object) -> Path:
+            path = real_allocate(*args, **kwargs)  # type: ignore[arg-type]
             created.append(path)
             return path
 
-        anchor = Path(os.path.realpath(tempfile.gettempdir()))
-        with mock.patch.object(fixture_isolation.tempfile, "mkdtemp", recording), \
-                mock.patch.object(fixture_isolation, "live_anchors", return_value=(anchor,)):
+        def refuse(path: Path) -> None:
+            raise LiveArtifactViolation("live-plane", path)
+
+        with mock.patch.object(fixture_isolation, "allocate_test_component", recording), \
+                mock.patch.object(fixture_isolation, "_refuse_live_root", refuse):
             with self.assertRaises(LiveArtifactViolation) as caught:
                 with temp_test_root(prefix="kaizen-refused-root-"):
                     self.fail("a refused test root must never be yielded")

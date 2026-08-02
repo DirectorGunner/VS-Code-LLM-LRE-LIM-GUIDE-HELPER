@@ -24,6 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests._harness import KAIZEN, REPO_ROOT, kaizen, run
+from tests._fixture_isolation import inherited_test_root
 
 sys.path.insert(0, str(REPO_ROOT))
 
@@ -42,10 +43,26 @@ from kaizen_components.orchestration.workspace_path_authority import (  # noqa: 
     WorkspacePathError,
 )
 from kaizen_components.orchestration.proposal_executor import WorkspaceProposalExecutor  # noqa: E402
+from kaizen_components.workspace_allocation import (  # noqa: E402
+    allocate_test_component,
+    cleanup_test_component,
+    resolve_test_context,
+)
+
+
+def _allocate_supervisor_fixture(test: unittest.TestCase, category: str) -> Path:
+    """Allocate one strictly cleaned component beneath the inherited test run."""
+    inherited_test_root()
+    context = resolve_test_context(REPO_ROOT)
+    if context.outer:
+        raise RuntimeError("supervisor fixtures require an inherited test context")
+    root = allocate_test_component(context, category)
+    test.addCleanup(cleanup_test_component, context, root)
+    return root
 
 def _runtime_dir(root: Path) -> Path:
     """Return and create the orchestration runtime directory beneath the supplied workspace."""
-    d = root / "AI" / "work" / "orchestration" / "runtime"
+    d = root / "AI" / "runtime" / "orchestration" / "runtime"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

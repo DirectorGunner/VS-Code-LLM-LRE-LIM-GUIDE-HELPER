@@ -199,7 +199,7 @@ class SupervisorDiffApprovalsPart:
                         session_id=session.session_id, agent_run_id=session.agent_run_id,
                         correlation_id=correlation, denial_code=error.code,
                         request_type=str(request.get("request_type") or "tool_approval"),
-                        is_test=self._driven_test_records,
+                        is_test=False,
                         session_fence=self._session_write_fence(session.session_id),
                     )
                 except Exception as denied_error:  # noqa: BLE001 -- no pending card may survive
@@ -214,7 +214,7 @@ class SupervisorDiffApprovalsPart:
                 negotiated=negotiated,
                 request_type=request_type,
                 summary=summary,
-                is_test=self._driven_test_records,
+                is_test=False,
                 session_fence=self._session_write_fence(session.session_id),
             )
         except Exception as error:  # noqa: BLE001 -- an uncommitted ask cannot park

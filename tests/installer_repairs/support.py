@@ -20,13 +20,14 @@ import zipfile
 from pathlib import Path
 
 from tests.installer_windows_bundle import assembled_payload, combined_source_text, launcher_text
+from tests._fixture_isolation import inherited_test_root
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INSTALLER_COMMON = REPO_ROOT / "setup" / "installer-common.ps1"
 REQUIREMENTS = REPO_ROOT / "requirements-kaizen.txt"
 README = REPO_ROOT / "README.md"
 POWERSHELL = shutil.which("powershell")
-TEST_TEMP_ROOT = REPO_ROOT / "AI" / "work" / "installer-repair-tests"
+TEST_TEMP_ROOT = inherited_test_root() / "installer-repair-tests"
 
 def _installer_text() -> str:
     return combined_source_text()

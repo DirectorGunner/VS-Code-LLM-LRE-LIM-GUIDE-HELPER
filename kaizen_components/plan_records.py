@@ -55,7 +55,12 @@ def add_plan(args: Any) -> dict[str, Any]:
     created = now()
     raw_status = getattr(args, "status", None)
     status = _plan_status("draft" if raw_status is None else raw_status)
-    is_test = 1 if getattr(args, "test", False) else 0
+    if getattr(args, "test", False):
+        raise KaizenDenied(
+            "DENIED_LEGACY_TEST_SURFACE_RETIRED",
+            {"required_action": "write test data through the retained tests table"},
+            exit_code=2,
+        )
     content_hash = utc_text_hash({"id": record_id, "title": title, "summary": summary, "body": body})
 
     def op(conn: Any, _attempt: int) -> None:
@@ -76,7 +81,7 @@ def add_plan(args: Any) -> dict[str, Any]:
                 getattr(args, "writer_role", None) or "agent",
                 content_hash,
                 revision_id,
-                is_test,
+                0,
             ),
         )
         conn.execute(
@@ -95,7 +100,10 @@ def revise_plan(args: Any) -> dict[str, Any]:
     record_id = getattr(args, "id", None)
     if not record_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one("SELECT summary, body, status, content_hash FROM plans WHERE id = ?", (record_id,))
+    row = fetch_one(
+        "SELECT summary, body, status, content_hash FROM plans WHERE id = ? AND is_test = 0",
+        (record_id,),
+    )
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": "plans"}, exit_code=1)
     summary_supplied = getattr(args, "summary", None) is not None or bool(getattr(args, "summary_file", None))
@@ -109,13 +117,21 @@ def revise_plan(args: Any) -> dict[str, Any]:
     content_hash = utc_text_hash({"id": record_id, "summary": summary, "body": body, "status": status})
 
     def op(conn: Any, _attempt: int) -> None:
-        current = conn.execute("SELECT content_hash FROM plans WHERE id = ?", (record_id,)).fetchone()
+        current = conn.execute(
+            "SELECT content_hash FROM plans WHERE id = ? AND is_test = 0",
+            (record_id,),
+        ).fetchone()
         if current is None:
             raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": "plans"}, exit_code=1)
-        count = conn.execute("SELECT COUNT(*) FROM plan_revision WHERE plan_id = ?", (record_id,)).fetchone()[0]
+        count = conn.execute(
+            "SELECT COUNT(*) FROM plan_revision WHERE plan_id = ? "
+            "AND EXISTS (SELECT 1 FROM plans p "
+            "WHERE p.id = plan_revision.plan_id AND p.is_test = 0)",
+            (record_id,),
+        ).fetchone()[0]
         conn.execute(
             "UPDATE plans SET updated_at = ?, summary = ?, body = ?, status = ?, content_hash = ?, "
-            "current_revision_id = ? WHERE id = ?",
+            "current_revision_id = ? WHERE id = ? AND is_test = 0",
             (created, summary, body, status, content_hash, revision_id, record_id),
         )
         conn.execute(
@@ -143,7 +159,8 @@ def revise_plan(args: Any) -> dict[str, Any]:
 def list_plans(args: Any) -> dict[str, Any]:
     """Most-recent-first, default LIMIT 20; returns {status,records[...]}."""
     rows = fetch_all(
-        "SELECT id, task_id, status, title, summary, created_at FROM plans ORDER BY created_at DESC LIMIT ?",
+        "SELECT id, task_id, status, title, summary, created_at FROM plans "
+        "WHERE is_test = 0 ORDER BY created_at DESC LIMIT ?",
         (_limit(args),),
     )
     records = [
@@ -163,14 +180,15 @@ def inspect_plan(args: Any) -> dict[str, Any]:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
     row = fetch_one(
         "SELECT id, task_id, created_at, updated_at, status, title, summary, body, content_hash, current_revision_id "
-        "FROM plans WHERE id = ?",
+        "FROM plans WHERE id = ? AND is_test = 0",
         (record_id,),
     )
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": "plans"}, exit_code=1)
     revisions = fetch_all(
         "SELECT id, revision_number, created_at, status, content_hash, previous_hash FROM plan_revision "
-        "WHERE plan_id = ? ORDER BY revision_number",
+        "WHERE plan_id = ? AND EXISTS (SELECT 1 FROM plans p "
+        "WHERE p.id = plan_revision.plan_id AND p.is_test = 0) ORDER BY revision_number",
         (record_id,),
     )
     return {

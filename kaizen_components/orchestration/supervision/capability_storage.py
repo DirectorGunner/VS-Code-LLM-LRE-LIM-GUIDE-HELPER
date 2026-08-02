@@ -199,7 +199,7 @@ class SupervisorCapabilityStoragePart:
                 result = capability_snapshots.upsert_snapshot(
                     workspace_root, engine_id, public,
                     endpoint_config_hash=endpoint_config_hash,
-                    test=self._driven_test_records,
+                    test=False,
                 )
                 descriptor["probed_at"] = result["probed_at"]
             except Exception as error:  # noqa: BLE001 -- a record-plane failure keeps the live catalog

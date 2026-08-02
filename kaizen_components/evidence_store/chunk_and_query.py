@@ -25,21 +25,29 @@ from .ingest import (
     _semantic_chunk,
     _split_segments,
 )
+from ..legacy_test_rows import product_row_flag
 def chunk_document(args: Any) -> dict[str, Any]:
     """E3 entry: rebuild full_text from ordered blocks, chunk recursive/semantic, schema-gate each chunk, optional embed with graceful degrade; NOT idempotent (re-run duplicates, F1)."""
+    is_test = product_row_flag(args)
     effective_fetch_one = _public_value("fetch_one", fetch_one)
     effective_fetch_all = _public_value("fetch_all", fetch_all)
     effective_write_tx = _public_value("write_tx", write_tx)
     document_id = getattr(args, "id", None)
     if not document_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id (document id)"}, exit_code=2)
-    doc = effective_fetch_one("SELECT id, source_lock_id, is_test FROM evidence_documents WHERE id = ?", (document_id,))
+    doc = effective_fetch_one(
+        "SELECT id, source_lock_id FROM evidence_documents WHERE id = ? AND is_test = 0",
+        (document_id,),
+    )
     if doc is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": document_id, "table": "evidence_documents"}, exit_code=1)
     source_lock_id = doc[1]
-    doc_is_test = int(doc[2] or 0)  # chunk_embeddings.is_test mirrors the parent document (K7 cascade)
     block_rows = effective_fetch_all(
-        "SELECT text FROM evidence_blocks WHERE document_id = ? ORDER BY block_index", (document_id,)
+        "SELECT text FROM evidence_blocks WHERE document_id = ? "
+        "AND EXISTS (SELECT 1 FROM evidence_documents d "
+        "WHERE d.id = evidence_blocks.document_id AND d.is_test = 0) "
+        "ORDER BY block_index",
+        (document_id,),
     )
     if not block_rows:
         raise KaizenDenied("DENIED_NO_BLOCKS", {"id": document_id, "required_action": "ingest the document first"}, exit_code=1)
@@ -79,7 +87,7 @@ def chunk_document(args: Any) -> dict[str, Any]:
                 [seg for seg, _start in segments],
                 record_trace=True,
                 task_id=getattr(args, "task_id", None),
-                is_test=1 if getattr(args, "test", False) else 0,
+                is_test=is_test,
             )
             pieces = _semantic_chunk(segments, seg_vectors)
         else:
@@ -129,7 +137,7 @@ def chunk_document(args: Any) -> dict[str, Any]:
             # unembedded chunks.
             embeddings = embed_batched(
                 _embed_backend, [payload["text"] for _cid, payload in records], record_trace=True,
-                task_id=getattr(args, "task_id", None), is_test=1 if getattr(args, "test", False) else 0,
+                task_id=getattr(args, "task_id", None), is_test=is_test,
             )
             embedding_model = _embed_backend.model
         except KaizenDenied as denied:
@@ -143,11 +151,20 @@ def chunk_document(args: Any) -> dict[str, Any]:
     # Old embedding rows live in the evidence corpus shard; capture the outgoing chunk ids before the
     # control-DB re-chunk deletes them so the funnel can drop exactly those index rows afterwards.
     outgoing_chunk_ids = [r[0] for r in effective_fetch_all(
-        "SELECT id FROM evidence_chunks WHERE document_id = ?", (document_id,))]
+        "SELECT id FROM evidence_chunks WHERE document_id = ? "
+        "AND EXISTS (SELECT 1 FROM evidence_documents d "
+        "WHERE d.id = evidence_chunks.document_id AND d.is_test = 0)",
+        (document_id,),
+    )]
 
     def op(conn: Any, _attempt: int) -> None:
         # Re-chunk atomically replaces the document's chunk rows (embeddings are shard-side now).
-        conn.execute("DELETE FROM evidence_chunks WHERE document_id = ?", (document_id,))
+        conn.execute(
+            "DELETE FROM evidence_chunks WHERE document_id = ? "
+            "AND EXISTS (SELECT 1 FROM evidence_documents d "
+            "WHERE d.id = evidence_chunks.document_id AND d.is_test = 0)",
+            (document_id,),
+        )
         for chunk_id, payload in records:
             chunk_hash = utc_text_hash({"id": chunk_id, "text": payload["text"], "doc": document_id})
             conn.execute(
@@ -174,7 +191,7 @@ def chunk_document(args: Any) -> dict[str, Any]:
                 ),
             )
         conn.execute(
-            "UPDATE evidence_documents SET chunk_count = ? WHERE id = ?",
+            "UPDATE evidence_documents SET chunk_count = ? WHERE id = ? AND is_test = 0",
             (len(records), document_id),
         )
 
@@ -191,8 +208,7 @@ def chunk_document(args: Any) -> dict[str, Any]:
         if embeddings is not None:
             vector_store.upsert("evidence", [
                 {"chunk_id": chunk_id, "embedding_model": embedding_model, "dim": len(vector),
-                 "embedding_b64": encode_blob(pack_f32(vector)), "created_at": created,
-                 "is_test": doc_is_test}
+                 "embedding_b64": encode_blob(pack_f32(vector)), "created_at": created}
                 for (chunk_id, _payload), vector in zip(records, embeddings)
             ], mode="replace")
     except KaizenDenied as denied:
@@ -232,10 +248,24 @@ def _vector_candidates(query: str, backend: Any, limit: int) -> tuple[list[dict[
     from ..db import get_active_embedding_model
 
     active_model = get_active_embedding_model(default=backend.model)
-    shard_models = {entry["embedding_model"]: entry["rows"] for entry in
-                    (vector_store.status("evidence").get("models") or [])}
+    try:
+        shard_models = {entry["embedding_model"]: entry["rows"] for entry in
+                        (vector_store.status("evidence").get("models") or [])}
+    except KaizenDenied as error:
+        if error.code != "VECTOR_FUNNEL_UNAVAILABLE":
+            raise
+        from ..vector_registry import corpus_row, shard_file
+
+        if shard_file(corpus_row("evidence")).is_file():
+            raise
+        # A missing shard proves that no embedding index exists without starting a funnel or
+        # creating a database. The control-plane chunk count below decides empty versus absent.
+        shard_models = {}
     if not shard_models.get(active_model):
-        any_chunks = fetch_one("SELECT COUNT(*) FROM evidence_chunks")
+        any_chunks = fetch_one(
+            "SELECT COUNT(*) FROM evidence_chunks ec JOIN evidence_documents ed "
+            "ON ed.id = ec.document_id WHERE ed.is_test = 0"
+        )
         if any_chunks and any_chunks[0]:
             raise KaizenDenied(
                 "DENIED_EMBED_INDEX_ABSENT",
@@ -273,7 +303,9 @@ def _vector_candidates(query: str, backend: Any, limit: int) -> tuple[list[dict[
     distance_by_id = {entry["chunk_id"]: entry["distance"] for entry in ranked}
     placeholders = ",".join("?" for _ in ordered_ids)
     rows = fetch_all(
-        f"SELECT {_CHUNK_COLS} FROM evidence_chunks WHERE id IN ({placeholders})",
+        "SELECT ec.id, ec.document_id, ec.source_lock_id, ec.context, ec.neighbor_prev_id, "
+        "ec.neighbor_next_id, ec.text FROM evidence_chunks ec JOIN evidence_documents ed "
+        f"ON ed.id = ec.document_id WHERE ed.is_test = 0 AND ec.id IN ({placeholders})",
         tuple(ordered_ids),
     )
     by_id = {row[0]: row for row in rows}
@@ -286,8 +318,10 @@ def _lexical_candidates(query: str, limit: int) -> tuple[list[dict[str, Any]], s
     """Top-``limit`` escaped-LIKE lexical candidates (ARC-025 baseline) + the mode label."""
     pattern = like_pattern(query)
     rows = fetch_all(
-        f"SELECT {_CHUNK_COLS}, 0 FROM evidence_chunks WHERE text LIKE ? ESCAPE '\\' "
-        "ORDER BY created_at DESC LIMIT ?",
+        "SELECT ec.id, ec.document_id, ec.source_lock_id, ec.context, ec.neighbor_prev_id, "
+        "ec.neighbor_next_id, ec.text, 0 FROM evidence_chunks ec JOIN evidence_documents ed "
+        "ON ed.id = ec.document_id WHERE ed.is_test = 0 AND ec.text LIKE ? ESCAPE '\\' "
+        "ORDER BY ec.created_at DESC LIMIT ?",
         (pattern, limit),
     )
     return [_chunk_record(r) for r in rows], "like"
@@ -307,6 +341,7 @@ def _rrf_fuse(ranked_lists: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     return out
 def query_evidence(args: Any) -> dict[str, Any]:
     """E4 entry: lexical(LIKE/FTS)/semantic/hybrid(RRF)/rerank retrieval; opt-in gating and mode labels; trace side effects; rerank orders only, never acceptance authority."""
+    is_test = product_row_flag(args)
     query = getattr(args, "query", None)
     if not query:
         raise KaizenDenied("DENIED_QUERY_REQUIRED", {"required_action": "resubmit with --query"}, exit_code=2)
@@ -349,7 +384,7 @@ def query_evidence(args: Any) -> dict[str, Any]:
                 record_model_call(
                     lane="embedding", model=active_embed_model, provider=getattr(query_embed_backend, "name", None),
                     latency_ms=int((_t_mod.monotonic() - _t0) * 1000), count=1,
-                    task_id=getattr(args, "task_id", None), is_test=1 if getattr(args, "test", False) else 0,
+                    task_id=getattr(args, "task_id", None), is_test=is_test,
                 )
 
     lexical_records: list[dict[str, Any]] = []
@@ -399,7 +434,7 @@ def query_evidence(args: Any) -> dict[str, Any]:
         record_model_call(
             lane="rerank", model=rerank_backend.model, provider=getattr(rerank_backend, "name", None),
             latency_ms=int((_t_mod.monotonic() - _t0) * 1000), count=len(records),
-            task_id=getattr(args, "task_id", None), is_test=1 if getattr(args, "test", False) else 0,
+            task_id=getattr(args, "task_id", None), is_test=is_test,
         )
         for rec, score in zip(records, scores):
             rec["rerank_score"] = float(score)

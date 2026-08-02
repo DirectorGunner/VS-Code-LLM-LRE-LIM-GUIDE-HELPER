@@ -419,15 +419,14 @@ export function activate(context: vscode.ExtensionContext): void {
         panels.ingestVectorPlane(null);
       }
       try {
-        // W4 engine-first poll reads: loopback when a daemon is live (no per-poll process spawn),
-        // byte-identical R0/C5 CLI reads otherwise — sessionReadClient owns that contract routing.
-        store.digest = await sessionReadClient.digest();
+        // ARC-070 automatic polling is loopback-only; a cold engine produces no child process.
+        store.digest = await sessionReadClient.pollDigest();
       } catch {
         store.digest = null;
       }
       for (const sessionId of store.bindings.sessions) {
         try {
-          const timeline = await sessionReadClient.timeline(sessionId);
+          const timeline = await sessionReadClient.pollTimeline(sessionId);
           store.timelines.set(sessionId, timeline);
           const length =
             ((timeline.instructions as unknown[])?.length ?? 0) +

@@ -23,6 +23,7 @@ from tests._claude_live_support import (
     tempfile,
     validate_workflow_route_probe,
 )
+from tests._fixture_isolation import inherited_test_root
 class ClaudeLiveHarnessContractTestPart1:
 
     def test_embedded_live_scenario_remains_python_syntax_valid(self) -> None:
@@ -178,8 +179,7 @@ class LiveClaudeV6AcceptanceTestPart1:
         full_env["KAIZEN_CLAUDE_PROVIDER_RETRIES"] = "0"
         for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
             full_env.pop(key, None)
-        scratch_parent = REPO_ROOT / "AI" / "work" / "v6-live-claude"
-        scratch_parent.mkdir(parents=True, exist_ok=True)
+        scratch_parent = inherited_test_root()
         root = Path(tempfile.mkdtemp(prefix="v6-live-claude-", dir=str(scratch_parent)))
         try:
             rc, payload = kaizen(root, "K1", timeout=60.0)

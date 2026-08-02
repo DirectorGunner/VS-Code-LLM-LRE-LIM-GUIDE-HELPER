@@ -10,7 +10,9 @@ CLI directly. Pure-reducer convergence lives in test_fleet_reducers.py.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -34,7 +36,7 @@ _PREAMBLE = r"""
 import json
 from kaizen_components.fleet import identity, reducers
 from kaizen_components.fleet import sync as fleet_sync
-from kaizen_components.fleet.store import FleetStore, daemon_is_live, open_store_breakglass
+from kaizen_components.fleet.store import FleetStore, daemon_is_live, open_store_breakglass, open_store_readonly
 from kaizen_components import db
 from kaizen_components.denials import KaizenDenied
 
@@ -56,7 +58,7 @@ class _ScratchSubprocess(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-fleet-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, payload = kaizen(self.root, "K1")
         self.assertEqual(rc, 0, f"K1 init failed: {payload}")
 
@@ -80,9 +82,20 @@ class _ScratchSubprocess(unittest.TestCase):
 
 
 def _base_env() -> dict:
-    import os
-
     return dict(os.environ)
+
+
+def _filesystem_snapshot(root: Path) -> dict[str, tuple[int, int, str]]:
+    """Capture file membership, size, mtime, and content without following directory links."""
+    return {
+        path.relative_to(root).as_posix(): (
+            path.stat().st_size,
+            path.stat().st_mtime_ns,
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
 
 
 class IdentityTest(_ScratchSubprocess):
@@ -349,6 +362,105 @@ class DriverSurfaceTest(_ScratchSubprocess):
         self.assertEqual(out["count"], 48, "4 writers x 12 appends land exactly once each")
 
 
+class FleetReadPurityTest(_ScratchSubprocess):
+    def test_d8_missing_fleet_plane_denies_without_filesystem_or_environment_change(self):
+        before_files = _filesystem_snapshot(self.root)
+        before_environment = dict(os.environ)
+        rc, payload = kaizen(self.root, "D8", env={"KAIZEN_DIST_MODE": "observe"})
+        self.assertEqual(rc, 2, payload)
+        self.assertEqual(payload.get("code"), "DENIED_FLEET_DB_MISSING", payload)
+        self.assertEqual(_filesystem_snapshot(self.root), before_files)
+        self.assertEqual(dict(os.environ), before_environment)
+        self.assertFalse((self.root / "AI" / "db" / "node_identity.json").exists())
+        self.assertFalse((self.root / "AI" / "db" / "fleet.db").exists())
+
+    def test_d8_warm_fleet_plane_is_byte_and_metadata_stable(self):
+        rc, registered = kaizen(
+            self.root,
+            "D1",
+            "--payload-json",
+            '{"role":"worker"}',
+            "--summary",
+            "Register read-purity fixture.",
+            env={"KAIZEN_DIST_MODE": "observe"},
+        )
+        self.assertEqual(rc, 0, registered)
+        before_files = _filesystem_snapshot(self.root)
+        before_environment = dict(os.environ)
+        rc, payload = kaizen(self.root, "D8", env={"KAIZEN_DIST_MODE": "observe"})
+        self.assertEqual(rc, 0, payload)
+        self.assertEqual(payload.get("status"), "OK", payload)
+        self.assertEqual(_filesystem_snapshot(self.root), before_files)
+        self.assertEqual(dict(os.environ), before_environment)
+
+    def test_d9_status_missing_fleet_plane_denies_without_side_effects(self):
+        before_files = _filesystem_snapshot(self.root)
+        before_environment = dict(os.environ)
+        rc, payload = kaizen(
+            self.root,
+            "D9",
+            "--action",
+            "status",
+            "--summary",
+            "Read existing status.",
+            env={"KAIZEN_DIST_MODE": "observe"},
+        )
+        self.assertEqual(rc, 2, payload)
+        self.assertEqual(payload.get("code"), "DENIED_FLEET_DB_MISSING", payload)
+        self.assertEqual(_filesystem_snapshot(self.root), before_files)
+        self.assertEqual(dict(os.environ), before_environment)
+
+    def test_d9_status_warm_fleet_plane_is_byte_and_metadata_stable(self):
+        rc, registered = kaizen(
+            self.root,
+            "D1",
+            "--payload-json",
+            '{"role":"worker"}',
+            "--summary",
+            "Register status fixture.",
+            env={"KAIZEN_DIST_MODE": "observe"},
+        )
+        self.assertEqual(rc, 0, registered)
+        before_files = _filesystem_snapshot(self.root)
+        before_environment = dict(os.environ)
+        rc, payload = kaizen(
+            self.root,
+            "D9",
+            "--action",
+            "status",
+            "--summary",
+            "Read existing status.",
+            env={"KAIZEN_DIST_MODE": "observe"},
+        )
+        self.assertEqual(rc, 0, payload)
+        self.assertEqual(payload.get("status"), "OK", payload)
+        self.assertEqual(payload.get("connectivity"), "local", payload)
+        self.assertEqual(_filesystem_snapshot(self.root), before_files)
+        self.assertEqual(dict(os.environ), before_environment)
+
+    def test_existing_only_store_enforces_query_only_and_rejects_writes(self):
+        out = self.plane(
+            "writer = make_store()\n"
+            "writer.close()\n"
+            "reader = open_store_readonly()\n"
+            "query_only = reader._conn.execute('PRAGMA query_only').fetchone()[0]\n"
+            "temp_store = reader._conn.execute('PRAGMA temp_store').fetchone()[0]\n"
+            "digest = reader.digest_readonly()\n"
+            "denied = None\n"
+            "try:\n"
+            "    reader._write(lambda conn: None)\n"
+            "except KaizenDenied as error:\n"
+            "    denied = error.code\n"
+            "reader.close()\n"
+            "out = {'query_only': query_only, 'temp_store': temp_store, "
+            "       'status': digest['status'], 'denied': denied}"
+        )
+        self.assertEqual(out["query_only"], 1)
+        self.assertEqual(out["temp_store"], 2)
+        self.assertEqual(out["status"], "OK")
+        self.assertEqual(out["denied"], "DENIED_FLEET_READ_ONLY")
+
+
 class WatermarkTest(_ScratchSubprocess):
     def test_watermark_recorded_and_monotonic(self):
         out = self.plane(
@@ -409,7 +521,7 @@ class ManifestZeroDriftTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-fleet-manifest-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
 
     def test_k1_manifest_unchanged_on_fresh_plane(self):
         rc, p = kaizen(self.root, "K1")

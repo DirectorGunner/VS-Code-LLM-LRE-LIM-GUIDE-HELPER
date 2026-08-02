@@ -26,7 +26,7 @@ class CapabilitySnapshotReadTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-c9-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, payload = kaizen(self.root, "K1")
         self.assertEqual(rc, 0, payload)
 

@@ -33,7 +33,9 @@ def load_creation_body(conn: Any, entry: dict[str, Any]) -> dict[str, Any]:
     """Load and strictly validate an occurrence's authoritative creation event body."""
 
     row = conn.execute(
-        "SELECT agent_run_id,correlation_id,event_kind,marker,source_event_id,created_at,body FROM agent_events WHERE id = ?",
+        "SELECT agent_run_id,correlation_id,event_kind,marker,source_event_id,created_at,body "
+        "FROM agent_events WHERE id = ? AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
         (entry["created_event_id"],),
     ).fetchone()
     identity = (entry["agent_run_id"], entry["id"], "model_io", "point")
@@ -89,18 +91,26 @@ def append_event(
     }
     validate_record("agent_event", clean)
     existing = conn.execute(
-        "SELECT id,correlation_id,body FROM agent_events WHERE agent_run_id = ? AND source_event_id = ?",
+        "SELECT id,correlation_id,body FROM agent_events "
+        "WHERE agent_run_id = ? AND source_event_id = ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
         (agent_run_id, source_event_id),
     ).fetchone()
     if existing is not None:
         if existing[1] == model_io_id and validate_model_io_event_body(existing[2]) == body:
             return
         _deny("DENIED_MODEL_IO_REPLAY_MISMATCH", "source_event_id", "agent event retry metadata changed")
-    updated = conn.execute("UPDATE agent_runs SET session_id = session_id WHERE id = ?", (agent_run_id,))
+    updated = conn.execute(
+        "UPDATE agent_runs SET session_id = session_id WHERE id = ? AND is_test = 0",
+        (agent_run_id,),
+    )
     if getattr(updated, "rowcount", 1) != 1:
         _deny("DENIED_MODEL_IO_REFERENCE", "agent_run_id", "run disappeared before event allocation")
     sequence_no = int(conn.execute(
-        "SELECT COALESCE(MAX(sequence_no), 0) FROM agent_events WHERE agent_run_id = ?",
+        "SELECT COALESCE(MAX(sequence_no), 0) FROM agent_events WHERE agent_run_id = ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
         (agent_run_id,),
     ).fetchone()[0]) + 1
     content_hash = utc_text_hash({"id": event_id, "agent_run_id": agent_run_id, **clean})

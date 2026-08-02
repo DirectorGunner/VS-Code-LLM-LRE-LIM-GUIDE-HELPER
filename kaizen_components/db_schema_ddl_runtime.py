@@ -37,7 +37,7 @@ DDL_PART = [
     # (event_kind x marker) with an optional correlation_id span key (child/approval/turn/tool id).
     # sequence_no is a harness-assigned gapless MAX+1 per run (never emitter-supplied). source_event_id
     # is a nullable vendor dedup key; the partial UNIQUE index + INSERT OR IGNORE make replay idempotent.
-    # No is_test column: purged via the parent run's is_test (TEST_PURGE_SQL cascade), like revisions.
+    # No is_test column: product access resolves through a non-test parent run.
     """
     CREATE TABLE IF NOT EXISTS agent_events (
         id TEXT PRIMARY KEY,
@@ -193,7 +193,7 @@ DDL_PART = [
     # Named per-engine mode profiles (v8 M2 exit criterion). profile_json is an EXTENSIBLE per-engine
     # JSON mapping keyed by engine (validated per-engine at consume time): Claude's permission-mode /
     # allow-rules shape drops in additively at M-CLAUDE with ZERO migration -- this shape is the hard
-    # contract. Config-like root table; carries is_test via the ADDITIVE path so live-test profiles purge.
+    # contract. The additive legacy is_test marker rejects new test writes and is read-excluded.
     """
     CREATE TABLE IF NOT EXISTS mode_profiles (
         id TEXT PRIMARY KEY,
@@ -320,7 +320,7 @@ DDL_PART = [
     # endpoint_config_hash the probe observed and the probed_at instant. Written per-engine after each
     # successful probe so one slow engine never blocks persisting the others (ARC-040); read instantly by
     # session/capabilities without refresh (ARC-039). Config-like root: carries is_test via the ADDITIVE
-    # path (TEST_ROOT_TABLES) so live-test rows purge under K7. content_hash covers the row core.
+    # path (TEST_ROOT_TABLES); new test writes are rejected and product reads exclude legacy rows.
     """
     CREATE TABLE IF NOT EXISTS capability_snapshots (
         workspace_root TEXT NOT NULL,
@@ -374,7 +374,7 @@ DDL_PART = [
     # that when one IS sent, SQLite's index is the same serializer the receipt's PRIMARY KEY is.
     #
     # `vendor_runtime_key` is the BOUNDED LEAF NAME of the runtime directory, never its path: the
-    # base is `AI/work/orchestration/runtime/vendor-driving` under the repo root and is reconstructed
+    # base is `AI/runtime/orchestration/runtime/vendor-driving` under the repo root and is reconstructed
     # at reconciliation time with its containment re-proven. ARC-068 bars an absolute path from a
     # request record, and `assert_redacted` would not catch a `D:\dev` one. `child_pid` is evidence
     # for a liveness check, never a kill target: a pid is not an identity across a restart, so a live

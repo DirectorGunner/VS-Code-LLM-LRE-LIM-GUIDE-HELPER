@@ -19,6 +19,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.orchestration import claude_runtime as runtime_module
 from kaizen_components.db_schema import DDL, INDEXES
 from kaizen_components.orchestration.adapters.claude_model_io import ClaudeModelIOJournal
@@ -52,7 +54,7 @@ from kaizen_components.orchestration import tool_gateway
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPO_ROOT / "kaizen_components" / "orchestration" / "vendor_workers" / "claude_agent"
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 SOURCE_MODULES = (
     "worker.ts", "worker-base.ts", "worker-initialization.ts", "worker-results.ts",
     "worker-support.ts", "worker-turn.ts", "protocol.ts", "sdk_session.ts",
@@ -205,8 +207,8 @@ class FakeNpmRunner:
                     f"export const {module.replace('-', '_')}Fixture = true;\n", encoding="utf-8",
                 )
         elif len(args) > 1 and args[1] == "prune":
-            shutil.rmtree(root / "node_modules/typescript", ignore_errors=True)
-            shutil.rmtree(root / "node_modules/@types/node", ignore_errors=True)
+            shutil.rmtree(root / "node_modules/typescript")
+            shutil.rmtree(root / "node_modules/@types/node")
         return subprocess.CompletedProcess(args, 0, "", "")
 
 class RuntimeFixture(unittest.TestCase):

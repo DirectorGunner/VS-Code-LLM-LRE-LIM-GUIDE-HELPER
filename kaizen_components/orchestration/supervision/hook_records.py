@@ -220,7 +220,9 @@ class SupervisorHookRecordsPart:
             "vendor_session_root_id,capture_kind,visibility,payload,payload_sha256,payload_bytes"
         )
         rows = db.fetch_all(
-            f"SELECT {fields} FROM provider_io_entries WHERE id IN (?,?)",
+            f"SELECT {fields} FROM provider_io_entries WHERE id IN (?,?) "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = provider_io_entries.agent_run_id AND r.is_test = 0)",
             (attestation["occurrence_provider_io_id"], attestation["gap_provider_io_id"]),
         )
         columns = fields.split(",")

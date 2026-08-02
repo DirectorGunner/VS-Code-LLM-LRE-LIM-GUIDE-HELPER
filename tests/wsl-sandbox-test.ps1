@@ -1,4 +1,3 @@
-#requires -Version 5.1
 #Requires -Version 5.1
 <#
 .SYNOPSIS
@@ -12,7 +11,7 @@
   end to end.
 
   ISOLATION: with -Source local it stages the CURRENT working tree (including uncommitted changes)
-  into a throwaway git repo under AI/work/wsl/src, and the bootstrap clones THAT into the instance's
+  into a throwaway git repo beneath the inherited or newly allocated test run, and the bootstrap clones THAT into the instance's
   own DEVROOT and hands off to the cloned copy. The installer only ever reads the Windows repo (never
   writes it), and kaizen.py runs against the instance-local clone -- never the real AI/db.
 
@@ -26,7 +25,7 @@
 .PARAMETER Snapshot       Provision the base by exporting the local Ubuntu distro (offline, reliable;
                           may not be perfectly bare). This is the default when no Rootfs/BaseRootfsUrl.
 .PARAMETER SnapshotDistro Distro to export for -Snapshot (default: Ubuntu).
-.PARAMETER KeepInstance   Do not unregister the instance afterward (for post-mortem inspection).
+.PARAMETER KeepInstance   Report NOT_RUN: retained WSL ownership conflicts with strict test cleanup.
 .PARAMETER User           Non-root sudo user to create and run as (default: aktest).
 .PARAMETER InstanceName   Fixed throwaway distro name; existing ak-* names may be replaced, while other existing names are rejected.
 .PARAMETER InstallerArgs  Extra flags passed through to install-agent-kaizen.sh.
@@ -59,13 +58,80 @@ param(
 # explicitly at every step that matters instead.
 $ErrorActionPreference = 'Continue'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$WslRoot = Join-Path $RepoRoot 'AI\work\wsl'
-$Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$Instance = if ($InstanceName) { $InstanceName } else { "ak-test-$Stamp" }
-$InstDir = Join-Path $WslRoot "inst\$Instance"
-$RunDir = Join-Path $WslRoot "runs\$Stamp"
-$StageRepo = Join-Path $WslRoot 'src'
-$RootfsCache = Join-Path $WslRoot 'rootfs'
+$WorkRoot = (Resolve-Path (Join-Path $RepoRoot 'AI\work')).Path
+$RunIdPattern = '^\d{8}T\d{12}Z$'
+$OuterTestRun = $false
+
+function Assert-PhysicalDirectory([string] $Path, [string] $Label) {
+  $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+  if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "$Label must be a physical directory: $Path"
+  }
+  return $item.FullName
+}
+
+function Assert-RunId([string] $Value) {
+  if ($Value -notmatch $RunIdPattern) { throw 'run ID must match yyyyMMddTHHmmssffffffZ exactly' }
+  $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+  try { $parsed = [DateTime]::ParseExact($Value, "yyyyMMdd'T'HHmmssffffff'Z'", [Globalization.CultureInfo]::InvariantCulture, $styles) }
+  catch { throw 'run ID must contain a valid Gregorian UTC timestamp' }
+  if ($parsed.ToString("yyyyMMdd'T'HHmmssffffff'Z'", [Globalization.CultureInfo]::InvariantCulture) -cne $Value) {
+    throw 'run ID did not round-trip exactly'
+  }
+}
+
+function Resolve-TestRun {
+  $work = Assert-PhysicalDirectory $WorkRoot 'AI/work root'
+  $systemDrive = ([IO.Path]::GetPathRoot($env:SystemRoot)).TrimEnd('\')
+  if (([IO.Path]::GetPathRoot($work)).TrimEnd('\') -ieq $systemDrive) {
+    throw "test root must not use the Windows system drive: $work"
+  }
+  $runId = [Environment]::GetEnvironmentVariable('KAIZEN_TEST_RUN_ID', 'Process')
+  $configured = [Environment]::GetEnvironmentVariable('KAIZEN_TEST_TEMP_ROOT', 'Process')
+  if ([string]::IsNullOrWhiteSpace($runId) -xor [string]::IsNullOrWhiteSpace($configured)) {
+    throw 'KAIZEN_TEST_RUN_ID and KAIZEN_TEST_TEMP_ROOT must be supplied together'
+  }
+  if (-not [string]::IsNullOrWhiteSpace($runId)) {
+    Assert-RunId $runId
+    if (-not [IO.Path]::IsPathRooted($configured)) { throw 'KAIZEN_TEST_TEMP_ROOT must be absolute' }
+    $candidate = Assert-PhysicalDirectory ((Resolve-Path -LiteralPath $configured).Path) 'inherited test root'
+    $expected = Join-Path $work $runId
+    if ([IO.Path]::GetFileName($candidate) -cne $runId -or $candidate -ine $expected) {
+      throw 'inherited test root escaped AI/work or its leaf did not exactly equal KAIZEN_TEST_RUN_ID'
+    }
+    return @($runId, $candidate, $false)
+  }
+  $now = [DateTime]::UtcNow
+  $logical = [DateTime]::new($now.Ticks - ($now.Ticks % 10), [DateTimeKind]::Utc)
+  for ($offset = 0; $offset -le 999999; $offset++) {
+    try { $instant = $logical.AddTicks([int64]$offset * 10) }
+    catch { throw 'collision window exceeded the valid Gregorian run-ID range' }
+    $candidateId = $instant.ToString("yyyyMMdd'T'HHmmssffffff'Z'", [Globalization.CultureInfo]::InvariantCulture)
+    $candidate = Join-Path $work $candidateId
+    try {
+      New-Item -ItemType Directory -Path $candidate -ErrorAction Stop | Out-Null
+      Assert-PhysicalDirectory $candidate 'allocated test root' | Out-Null
+      return @($candidateId, $candidate, $true)
+    } catch [IO.IOException] {
+      if (Test-Path -LiteralPath $candidate) { continue }
+      throw
+    }
+  }
+  throw 'no free run ID remained in the bounded one-second logical allocation window'
+}
+
+$allocation = @(Resolve-TestRun)
+$RunId = [string]$allocation[0]
+$TestRunRoot = [string]$allocation[1]
+$OuterTestRun = [bool]$allocation[2]
+$WslRoot = Join-Path $TestRunRoot 'wsl'
+$Stamp = $RunId
+$Instance = if ($InstanceName) { $InstanceName } else { "ak-test-$RunId" }
+$InstDir = Join-Path $WslRoot "instances\$Instance"
+$RunDir = Join-Path $WslRoot 'logs'
+$StageRepo = Join-Path $WslRoot 'staging'
+$RootfsCache = Join-Path $WslRoot 'cache'
+$InstanceImported = $false
 
 function Write-Section($t) { Write-Host ''; Write-Host "=== $t ===" -ForegroundColor Cyan }
 function Fail($msg) { Write-Host "FAIL: $msg" -ForegroundColor Red; exit 1 }
@@ -138,10 +204,20 @@ echo 'vscode-server seeded'
   }
 }
 
+try {
+if ($KeepInstance -or $Interactive) {
+  Write-Host 'STATUS=NOT_RUN DISPOSITION=retained WSL ownership conflicts with outer-only strict test cleanup' -ForegroundColor Yellow
+  exit 3
+}
+
 # --- Preflight ---------------------------------------------------------------
 Write-Section "Preflight"
 if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { Fail 'wsl.exe not found. Install WSL first.' }
-New-Item -ItemType Directory -Force -Path $WslRoot, $InstDir, $RunDir, $RootfsCache | Out-Null
+New-Item -ItemType Directory -Path $WslRoot -ErrorAction Stop | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $WslRoot 'instances') -ErrorAction Stop | Out-Null
+New-Item -ItemType Directory -Path $InstDir -ErrorAction Stop | Out-Null
+New-Item -ItemType Directory -Path $RunDir -ErrorAction Stop | Out-Null
+New-Item -ItemType Directory -Path $RootfsCache -ErrorAction Stop | Out-Null
 Write-Host "Instance : $Instance"
 Write-Host "Source   : $Source"
 Write-Host "Run logs : $RunDir"
@@ -151,7 +227,7 @@ if ($Source -eq 'local') {
   Write-Section "Stage working tree -> throwaway repo"
   # Mirror the working tree (minus .git and the private/scratch AI subdirs) into a throwaway repo,
   # then commit it so the bootstrap's `git clone` picks up the CURRENT (uncommitted) code.
-  New-Item -ItemType Directory -Force -Path $StageRepo | Out-Null
+  New-Item -ItemType Directory -Path $StageRepo -ErrorAction Stop | Out-Null
   $exclude = @("$RepoRoot\.git", "$RepoRoot\AI\db", "$RepoRoot\AI\work", "$RepoRoot\AI\vc")
   if (-not $DryRun) {
     robocopy $RepoRoot $StageRepo /MIR /XD $exclude /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
@@ -224,13 +300,15 @@ if (-not $DryRun) {
       $replaceUnregisterExit = $LASTEXITCODE
       if ($replaceUnregisterExit -ne 0) { Fail "wsl --unregister failed replacing '$Instance' (exit $replaceUnregisterExit)." }
       if ($replaceTerminateExit -ne 0) { Write-Warning "wsl --terminate returned exit $replaceTerminateExit while replacing '$Instance'; unregister succeeded." }
-      Remove-Item -Recurse -Force $InstDir -ErrorAction SilentlyContinue
+      if (Test-Path -LiteralPath $InstDir) { Remove-Item -LiteralPath $InstDir -Recurse -Force -ErrorAction Stop }
+      New-Item -ItemType Directory -Path $InstDir -ErrorAction Stop | Out-Null
     } else {
       Fail "A WSL distro named '$Instance' already exists and is not a throwaway (ak-*). Pick a different -InstanceName."
     }
   }
   & wsl.exe --import $Instance $InstDir $rootfsPath --version 2
   if ($LASTEXITCODE -ne 0) { Fail "wsl --import failed." }
+  $InstanceImported = $true
 }
 $provision = @"
 set -e
@@ -317,8 +395,9 @@ if (-not $keep -and -not $DryRun) {
   & wsl.exe --unregister $Instance 2>&1 | Out-Null
   $unregisterExit = $LASTEXITCODE
   if ($unregisterExit -ne 0) { throw "wsl --unregister failed for '$Instance' (exit $unregisterExit); retained $InstDir" }
+  $InstanceImported = $false
   if ($terminateExit -ne 0) { Write-Warning "wsl --terminate returned exit $terminateExit for '$Instance'; unregister succeeded." }
-  Remove-Item -Recurse -Force $InstDir -ErrorAction SilentlyContinue
+  if (Test-Path -LiteralPath $InstDir) { Remove-Item -LiteralPath $InstDir -Recurse -Force -ErrorAction Stop }
   Write-Host "Unregistered $Instance"
 } elseif ($keep -and -not $DryRun) {
   # Restart so /etc/wsl.conf takes effect and the next session logs in as $User (not root).
@@ -369,3 +448,31 @@ if ($acceptOut -match 'RESULT pyturso=0 kaizen_k1=0 cargo=0') {
 }
 Write-Host "Logs: $RunDir"
 if ($pass) { Write-Host 'PASS' -ForegroundColor Green; exit 0 } else { Write-Host 'FAIL' -ForegroundColor Red; exit 1 }
+} finally {
+  if ($InstanceImported) {
+    & wsl.exe --terminate $Instance 2>&1 | Out-Null
+    $finalTerminateExit = $LASTEXITCODE
+    & wsl.exe --unregister $Instance 2>&1 | Out-Null
+    $finalUnregisterExit = $LASTEXITCODE
+    if ($finalUnregisterExit -ne 0) { throw "final WSL cleanup could not unregister '$Instance' (exit $finalUnregisterExit)" }
+    if ($finalTerminateExit -ne 0) { Write-Warning "final WSL terminate returned exit $finalTerminateExit; unregister succeeded" }
+    $InstanceImported = $false
+  }
+  if (Test-Path -LiteralPath $WslRoot) {
+    $resolvedHarness = (Resolve-Path -LiteralPath $WslRoot).Path
+    if (-not $resolvedHarness.StartsWith($TestRunRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+      throw "WSL cleanup escaped the allocated test run: $resolvedHarness"
+    }
+    Remove-Item -LiteralPath $resolvedHarness -Recurse -Force -ErrorAction Stop
+    if (Test-Path -LiteralPath $resolvedHarness) { throw "WSL cleanup left its owned component: $resolvedHarness" }
+  }
+  if ($OuterTestRun) {
+    $resolvedRun = (Resolve-Path -LiteralPath $TestRunRoot).Path
+    if ([IO.Path]::GetFileName($resolvedRun) -cne $RunId -or (Split-Path -Parent $resolvedRun) -ine $WorkRoot) {
+      throw "outer cleanup target no longer matches its allocated run: $resolvedRun"
+    }
+    Assert-PhysicalDirectory $resolvedRun 'outer cleanup target' | Out-Null
+    Remove-Item -LiteralPath $resolvedRun -Recurse -Force -ErrorAction Stop
+    if (Test-Path -LiteralPath $resolvedRun) { throw "outer cleanup left the run root: $resolvedRun" }
+  }
+}

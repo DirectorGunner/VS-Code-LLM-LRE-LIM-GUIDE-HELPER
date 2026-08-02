@@ -101,6 +101,24 @@ class SessionListCostTestPart1:
         self.assertEqual(out["title"], out["snippet"])
 
 class SessionRatingTestPart1:
+    def test_legacy_test_session_is_not_rateable(self) -> None:
+        out = self.drive(
+            "from kaizen_components import db\n"
+            "from kaizen_components.db_schema_additive import LEGACY_TEST_GUARD_SQL\n"
+            "sid='as_legacy_test_rating'; stamp='2026-07-20T00:00:00+00:00'\n"
+            "def seed(conn,attempt):\n"
+            " conn.execute('DROP TRIGGER agent_sessions_reject_legacy_test_insert')\n"
+            " conn.execute(\"INSERT INTO agent_sessions (id,created_at,controller,mode,auth_mode,state,summary,content_hash,is_test) VALUES (?,?,?,?,?,?,?,?,1)\",(sid,stamp,'kaizen','orchestrate','none','closed','session','h'))\n"
+            " for statement in LEGACY_TEST_GUARD_SQL:\n"
+            "  if 'agent_sessions_reject_legacy_test_insert' in statement: conn.execute(statement)\n"
+            "db.write_tx(seed); sup=Supervisor()\n"
+            "result=sup._handle_control({'op':'session/rating','args':{'session_id':sid,'rating':'poor'}})\n"
+            "row=db.fetch_one('SELECT user_rating,is_test FROM agent_sessions WHERE id=?',(sid,))\n"
+            "sup.shutdown(); out={'result':result,'row':row}\n"
+        )
+        self.assertEqual(out["result"]["code"], "DENIED_SESSION_NOT_FOUND")
+        self.assertEqual(out["row"], [None, 1])
+
     def test_set_overwrite_clear_reload_and_list_projection(self) -> None:
         out = self.drive(
             "from kaizen_components import db\n"

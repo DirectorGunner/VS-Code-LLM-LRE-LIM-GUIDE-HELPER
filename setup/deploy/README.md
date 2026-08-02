@@ -22,7 +22,7 @@ git daemon --reuseaddr --base-path=/path/to/hub-repos --export-all --enable=rece
 
 With no explicit `--port`, git daemon listens on its standard port, 9418.
 
-`hub.db` and the repos directory are the durable state. NEVER restore them from an old snapshot without reading the hub-restore rewind hazard in the hub runbook — node-side watermarks refuse the regression.
+`hub.db` and the repos directory are the durable state. NEVER restore them from an old snapshot without reading the hub-restore rewind hazard in the [Fleet hub runbook](../../extension/runbooks/hub.md) — node-side watermarks refuse the regression.
 
 ## Docker compose (optional convenience)
 

@@ -7,18 +7,17 @@ from ..db_support import (
     ADDITIVE_INDEX_SQL,
     ATTEMPTS,
     DB_PATH,
+    DB_ROOT,
     DDL,
     INDEXES,
+    LEGACY_TEST_GUARD_SQL,
     KaizenDenied,
     MIGRATION_ID,
     SCHEMA_VERSION,
-    TEST_COUNT_SQL,
-    TEST_PURGE_SQL,
     TOOL_VERSION,
     _PROVIDER_IO_COLUMNS,
     _PROVIDER_IO_LEGACY_TABLE,
     datetime,
-    ensure_runtime_dirs,
     is_retryable,
     json,
     migrate_inventory_revision_schema,
@@ -44,7 +43,7 @@ def allocate_agent_event_sequence(conn: Any, agent_run_id: str) -> int:
     """Serialize one run's MAX+1 event allocation without adding a counter column or index."""
 
     updated = conn.execute(
-        "UPDATE agent_runs SET session_id = session_id WHERE id = ?",
+        "UPDATE agent_runs SET session_id = session_id WHERE id = ? AND is_test = 0",
         (agent_run_id,),
     )
     if getattr(updated, "rowcount", 1) != 1:
@@ -54,29 +53,27 @@ def allocate_agent_event_sequence(conn: Any, agent_run_id: str) -> int:
             exit_code=1,
         )
     return int(conn.execute(
-        "SELECT COALESCE(MAX(sequence_no), 0) FROM agent_events WHERE agent_run_id = ?",
+        "SELECT COALESCE(MAX(e.sequence_no), 0) FROM agent_events e "
+        "WHERE e.agent_run_id = ? AND EXISTS ("
+        "SELECT 1 FROM agent_runs r WHERE r.id = e.agent_run_id AND r.is_test = 0)",
         (agent_run_id,),
     ).fetchone()[0]) + 1
-def connect():
-    """Returns a stdlib-sqlite3 conn in WAL mode with a busy timeout and true autocommit
-    (isolation_level=None: with_retry/write_tx issue their own BEGIN IMMEDIATE/COMMIT); retries only
-    retryable faults up to ATTEMPTS w/ backoff else DENIED_DB_CONNECT_RETRY_EXHAUSTED; caller owns close.
-    synchronous=FULL is CONTROL-ONLY (F-20/R-05): kaizen.db is the one store nothing else can rebuild,
-    so it fsyncs the WAL at every commit. fleet.db stays NORMAL -- disposable by design, re-bootstrapped
-    from the hub ledger (fleet/sync.py:8-11, :48) -- and the vector shards stay untouched derived data.
-    This opener is shared with read_retry, so FULL reaches read connections too; synchronous is charged
-    only at COMMIT, so a read pays nothing and splitting the opener would buy nothing."""
-    ensure_runtime_dirs()
+def _connect_write(*, create: bool):
+    """Open the control database for writes without creating any parent directory."""
+
     last_error: Exception | None = None
     attempts_made = 0
     for attempt in range(1, ATTEMPTS + 1):
         attempts_made = attempt
         conn = None
         try:
-            conn = sqlite3.connect(str(DB_PATH), timeout=5.0, isolation_level=None)
+            mode = "rwc" if create else "rw"
+            uri = f"{DB_PATH.resolve(strict=False).as_uri()}?mode={mode}"
+            conn = sqlite3.connect(uri, timeout=5.0, isolation_level=None, uri=True)
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=5000")
             conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("PRAGMA temp_store=MEMORY")
             return conn
         except Exception as error:
             last_error = error
@@ -97,6 +94,54 @@ def connect():
             "required_action": "standby for user or retry later; do not rewrite schema",
         },
     ) from last_error
+
+
+def connect():
+    """Open an existing control database for writes; K1 alone may create the database plane."""
+
+    return _connect_write(create=False)
+
+
+def _connect_initialize():
+    """K1-only opener that may create the control database file in its already-created parent."""
+
+    return _connect_write(create=True)
+
+
+def connect_readonly():
+    """Open the existing control database through SQLite ``mode=ro`` without journal mutation."""
+
+    last_error: Exception | None = None
+    attempts_made = 0
+    for attempt in range(1, ATTEMPTS + 1):
+        attempts_made = attempt
+        conn = None
+        try:
+            uri = f"{DB_PATH.resolve(strict=False).as_uri()}?mode=ro"
+            conn = sqlite3.connect(uri, timeout=5.0, isolation_level=None, uri=True)
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA query_only=ON")
+            return conn
+        except Exception as error:
+            last_error = error
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            if not is_retryable(error) or attempt == ATTEMPTS:
+                break
+            time.sleep(retry_delay(attempt - 1))
+    raise KaizenDenied(
+        "DENIED_DB_READ_CONNECT_RETRY_EXHAUSTED",
+        {
+            "attempts": attempts_made,
+            "reason": str(last_error),
+            "retryable": bool(last_error and is_retryable(last_error)),
+            "required_action": "confirm the existing control database is readable; do not create or rewrite it",
+        },
+    ) from last_error
 def _apply_additive_columns(conn) -> None:
     """Add benign additive columns (is_test) to every root record table. Idempotent: skips a column
     already present via PRAGMA table_info. This is the sole source of is_test for most tables (it is
@@ -115,32 +160,6 @@ def _apply_additive_columns(conn) -> None:
             conn.execute(stmt)
         except Exception:  # noqa: BLE001 -- target table missing -> the CREATE DDL handles it first
             pass
-def purge_test_records() -> dict[str, Any]:
-    """K7: delete every is_test=1 record (roots + their descendants) from the real DB. Safe and
-    deterministic -- only rows explicitly flagged is_test=1 and their children are removed, in one
-    transaction. Counts are captured before the deletes so the report shows what was purged."""
-    ensure_schema()
-
-    def op(conn, _attempt):
-        counts = {table: conn.execute(sql).fetchone()[0] for table, sql in TEST_COUNT_SQL.items()}
-        for stmt in TEST_PURGE_SQL:
-            conn.execute(stmt)
-        return counts
-
-    counts = with_retry(connect, op)
-    # Evidence embeddings live in the evidence corpus shard: purge its is_test rows through the
-    # funnel (ARC-054) when the shard exists; a never-created shard has nothing to purge.
-    from kaizen_components.vector_registry import corpus_row, shard_file
-
-    try:
-        shard_exists = shard_file(corpus_row("evidence")).exists()
-    except Exception:
-        shard_exists = False
-    if shard_exists:
-        from kaizen_components import vector_store
-
-        counts["chunk_embeddings"] = vector_store.purge_test("evidence")
-    return {"status": "OK", "message": "Purged is_test records.", "purged": counts, "total": sum(counts.values())}
 def _stored_schema_version(conn) -> int | None:
     """The schema_version integer stamped in the DB, or None on a brand-new DB (table/row absent)."""
     try:
@@ -149,7 +168,11 @@ def _stored_schema_version(conn) -> int | None:
         return None
     return int(row[0]) if row and row[0] is not None else None
 def _provider_io_projection_text(conn, projected_event_id: str) -> str:
-    row = conn.execute("SELECT body FROM agent_events WHERE id = ?", (projected_event_id,)).fetchone()
+    row = conn.execute(
+        "SELECT e.body FROM agent_events e WHERE e.id = ? AND EXISTS ("
+        "SELECT 1 FROM agent_runs r WHERE r.id = e.agent_run_id AND r.is_test = 0)",
+        (projected_event_id,),
+    ).fetchone()
     if row and isinstance(row[0], str):
         try:
             body = json.loads(row[0])
@@ -290,7 +313,7 @@ def initialize(*, migrate_schema: bool = False) -> dict[str, Any]:
     this same transaction whenever every declared object is present with its declared shape. Both
     happen or neither does -- a database carrying the stamp of a shape it does not have is exactly
     the state the stamp exists to rule out."""
-    ensure_runtime_dirs()
+    DB_ROOT.mkdir(parents=True, exist_ok=True)
     applied_at = now()
 
     def op(conn: Any, _attempt: int) -> None:
@@ -312,6 +335,8 @@ def initialize(*, migrate_schema: bool = False) -> dict[str, Any]:
         for stmt in DDL:
             _execute_idempotent_ddl(conn, stmt)
         _apply_additive_columns(conn)  # ALTER existing tables that CREATE IF NOT EXISTS cannot touch
+        for stmt in LEGACY_TEST_GUARD_SQL:
+            conn.execute(stmt)
         for stmt in INDEXES:
             conn.execute(stmt)
         _migrate(conn)  # idempotent forward migrations (v2: vector tables relocate to corpus shards)
@@ -359,7 +384,7 @@ def initialize(*, migrate_schema: bool = False) -> dict[str, Any]:
                 (manifest_hash, TOOL_VERSION),
             )
 
-    with_retry(connect, op)
+    with_retry(_connect_initialize, op)
     return schema_status()
 def schema_status() -> dict[str, Any]:
     from kaizen_components.database_lifecycle.queries_and_integrity import read_retry
@@ -401,9 +426,8 @@ def schema_status() -> dict[str, Any]:
         "manifest_hash": row[4],
         "expected_schema_version": SCHEMA_VERSION,
         "expected_migration_id": MIGRATION_ID,
-        # Gating on writes: the manifest hashes the DDL text, so this flags engine-vs-DB
-        # drift (e.g. a column added in code) that version/migration ids miss. A benign
-        # additive engine update is reconciled with K1 --restamp-manifest.
+        # Diagnostic identity: write admission classifies live objects on the transaction's
+        # connection. A manifest mismatch alone is identity drift, not evidence of shape drift.
         "expected_manifest_hash": expected_manifest_hash,
         "manifest_match": row[4] == expected_manifest_hash,
         "schema_ok": int(row[0]) == SCHEMA_VERSION and row[1] == MIGRATION_ID,
@@ -466,43 +490,75 @@ def ensure_schema() -> None:
             },
             exit_code=2,
         )
-    status = schema_status()
-    if not status.get("schema_ok"):
+    from kaizen_components.database_lifecycle.queries_and_integrity import read_retry
+
+    read_retry(_admit_write_connection)
+
+
+def _admit_write_connection(conn: Any) -> schema_difference.SchemaDifference:
+    """Classify and admit one live schema on the caller's connection.
+
+    ``write_tx`` calls this after ``BEGIN IMMEDIATE`` and before the caller's operation, so the
+    catalogue verdict and write share one connection and transaction. The manifest identity is
+    diagnostic only: live declared objects are classified on every attempted write.
+    """
+
+    try:
+        difference = schema_difference.classify(conn)
+    except Exception as error:
+        raise KaizenDenied(
+            "DENIED_SCHEMA_CLASSIFICATION",
+            {
+                "reason": str(error),
+                "db_path": str(DB_PATH),
+                "required_action": "inspect with K2; do not write until the live schema can be classified",
+            },
+        ) from error
+    if difference.blocking:
+        raise KaizenDenied(
+            "DENIED_SCHEMA_DRIFT",
+            {
+                "db_path": str(DB_PATH),
+                "divergent": [
+                    row for row in schema_difference.conditions(difference, now())
+                    if row["code"] == schema_difference.SHAPE_DIVERGENT
+                ],
+                "required_action": (
+                    "a declared object has a divergent live shape; inspect with K2, take a K3 backup, "
+                    "then repair or migrate it before writing"
+                ),
+            },
+            exit_code=2,
+        )
+    if difference.missing:
         raise KaizenDenied(
             "DENIED_SCHEMA_STATUS",
             {
-                "reason": status.get("reason", "unknown or unsupported schema version"),
                 "db_path": str(DB_PATH),
-                "required_action": "inspect with K2; do not write until schema is repaired or migrated",
+                "missing_tables": list(difference.missing_tables),
+                "missing_views": list(difference.missing_views),
+                "missing_columns": [f"{table}.{column}" for table, column in difference.missing_columns],
+                "required_action": "run K1 to apply the missing declared schema objects before writing",
             },
+            exit_code=2,
         )
-    # A moved stamp says SOMETHING differs; it does not say what, and under ARC-067 only one class
-    # may stop work. Classify the actual objects and fail closed for DIVERGENT shape alone -- the one
-    # case where a write succeeds and stores a value the engine will later misread. A declared object
-    # the database lacks is applied by K1, an undeclared one is reported to the owner, and an
-    # identity-input change reconciles: none of the three is a reason to refuse a write. Reads were
-    # always open and stay open. The classification runs only on this branch, so the steady state
-    # pays for it never.
-    if status.get("manifest_match") is False:
-        from kaizen_components.database_lifecycle.queries_and_integrity import read_retry
-
-        difference = read_retry(schema_difference.classify)
-        if difference.blocking:
-            raise KaizenDenied(
-                "DENIED_SCHEMA_DRIFT",
-                {
-                    "db_path": str(DB_PATH),
-                    "stored_manifest_hash": status.get("manifest_hash"),
-                    "expected_manifest_hash": status.get("expected_manifest_hash"),
-                    "divergent": [
-                        row for row in schema_difference.conditions(difference, now())
-                        if row["code"] == schema_difference.SHAPE_DIVERGENT
-                    ],
-                    "required_action": (
-                        "a declared object in this database has a shape this engine did not declare, "
-                        "so writes would store values it will misread; inspect with K2, take a K3 "
-                        "backup, then repair or migrate the named objects -- a restamp must not "
-                        "paper over a shape difference"
-                    ),
-                },
-            )
+    try:
+        stamp = conn.execute(
+            "SELECT schema_version, migration_id FROM schema_version WHERE id = 'current'"
+        ).fetchone()
+    except Exception as error:
+        stamp = None
+        status_reason = str(error)
+    else:
+        status_reason = "schema_version row missing or incompatible"
+    if stamp is None or int(stamp[0]) != SCHEMA_VERSION or stamp[1] != MIGRATION_ID:
+        raise KaizenDenied(
+            "DENIED_SCHEMA_STATUS",
+            {
+                "reason": status_reason,
+                "db_path": str(DB_PATH),
+                "required_action": "inspect with K2; run K1 only after reviewing any required migration",
+            },
+            exit_code=2,
+        )
+    return difference

@@ -34,8 +34,16 @@ from tests._harness import REPO_ROOT, IsolatedDBTest, kaizen  # noqa: E402
 from kaizen_components.denials import KaizenDenied  # noqa: E402
 from kaizen_components.fleet import coordination, dispatch_remote, reducers  # noqa: E402
 from kaizen_components.fleet.store import FleetStore  # noqa: E402
+from kaizen_components.workspace_allocation import (  # noqa: E402
+    cleanup_test_component,
+    resolve_test_context,
+)
 
 GIT = shutil.which("git")
+
+
+def _strict_remove(path: str | Path) -> None:
+    cleanup_test_component(resolve_test_context(REPO_ROOT), path)
 
 def _node(node_id: str) -> dict:
     """A minimal injected node identity dict (no node_identity.json is ever minted)."""
@@ -85,7 +93,7 @@ class _StoreCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-rd-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(_strict_remove, self.root)
 
     def store(self, node_id: str, *, db_path: Path | None = None) -> FleetStore:
         """Create an auto-closed scratch FleetStore with a stable node identity."""
@@ -101,8 +109,10 @@ class _StoreCase(unittest.TestCase):
 
 _KZDB_PREAMBLE = r"""
 import json, os, subprocess, sys
+from pathlib import Path
 from kaizen_components import db, session_records
 from kaizen_components.denials import KaizenDenied
+from kaizen_components.workspace_allocation import cleanup_test_component, resolve_test_context
 
 def checked_git(git, *args):
     result = subprocess.run([git, *args], capture_output=True, text=True, timeout=30)
@@ -113,12 +123,15 @@ def checked_git(git, *args):
         )
     return result
 
+def strict_remove(path):
+    cleanup_test_component(resolve_test_context(Path.cwd()), path)
+
 def new_session(**cols):
     sid = db.new_id("as")
     now = db.now()
     keys = ["id", "created_at", "controller", "mode", "auth_mode", "state", "summary", "content_hash", "is_test"]
     vals = {"id": sid, "created_at": now, "controller": "kaizen", "mode": "orchestrate",
-            "auth_mode": "none", "state": "open", "summary": "s", "content_hash": "h", "is_test": 1}
+            "auth_mode": "none", "state": "open", "summary": "s", "content_hash": "h", "is_test": 0}
     extra_keys = [k for k in cols if k not in keys]
     keys = keys + extra_keys
     vals.update(cols)
@@ -133,7 +146,7 @@ def new_approval(session_id, state="open"):
     now = db.now()
     def op(conn, _a):
         conn.execute("INSERT INTO approval_requests (id, created_at, updated_at, session_id, request_type, state, summary, content_hash, is_test) "
-                     "VALUES (?,?,?,?,?,?,?,?,?)", (aid, now, now, session_id, "tool_approval", state, "approve me", "h", 1))
+                     "VALUES (?,?,?,?,?,?,?,?,?)", (aid, now, now, session_id, "tool_approval", state, "approve me", "h", 0))
     db.write_tx(op)
     return aid
 
@@ -148,7 +161,7 @@ except KaizenDenied as e:
 class _KzdbSubprocess(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-rd-kzdb-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(_strict_remove, self.root)
         self.assertEqual(kaizen(self.root, "K1")[0], 0)
 
     def plane(self, body: str, *, env: dict | None = None) -> dict:
@@ -193,7 +206,7 @@ def open_run(summary="run"):
 def new_session(**cols):
     sid = db.new_id("as"); now = db.now()
     base = {"id": sid, "created_at": now, "controller": "kaizen", "mode": "orchestrate",
-            "auth_mode": "none", "state": "open", "summary": "s", "content_hash": "h", "is_test": 1}
+            "auth_mode": "none", "state": "open", "summary": "s", "content_hash": "h", "is_test": 0}
     base.update(cols)
     keys = list(base)
     def op(conn, _a):
@@ -206,7 +219,7 @@ def new_approval(session_id, state="open"):
     aid = db.new_id("apr"); now = db.now()
     def op(conn, _a):
         conn.execute("INSERT INTO approval_requests (id, created_at, updated_at, session_id, request_type, state, summary, content_hash, is_test) "
-                     "VALUES (?,?,?,?,?,?,?,?,?)", (aid, now, now, session_id, "tool_approval", state, "approve", "h", 1))
+                     "VALUES (?,?,?,?,?,?,?,?,?)", (aid, now, now, session_id, "tool_approval", state, "approve", "h", 0))
     db.write_tx(op)
     return aid
 
@@ -224,7 +237,7 @@ class _SupSubprocess(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-rd-sup-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(_strict_remove, self.root)
         self.assertEqual(kaizen(self.root, "K1")[0], 0)
 
     def drive(self, body: str, *, env: dict | None = None) -> dict:

@@ -46,8 +46,9 @@ class _BoundAdapterTest(unittest.TestCase):
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)
         self.addCleanup(self.conn.close)
         self.conn.executescript(
-            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY,controller TEXT NOT NULL);"
-            "CREATE TABLE agent_runs(id TEXT PRIMARY KEY,session_id TEXT,state TEXT,failure_category TEXT);"
+            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY,controller TEXT NOT NULL,is_test INTEGER NOT NULL);"
+            "CREATE TABLE agent_runs("
+            "id TEXT PRIMARY KEY,session_id TEXT,state TEXT,failure_category TEXT,is_test INTEGER NOT NULL);"
             "CREATE TABLE agent_events("
             "id TEXT PRIMARY KEY,created_at TEXT NOT NULL,agent_run_id TEXT NOT NULL,sequence_no INTEGER NOT NULL,"
             "source_event_id TEXT,correlation_id TEXT,event_kind TEXT NOT NULL,marker TEXT NOT NULL,code TEXT,name TEXT,"
@@ -60,10 +61,12 @@ class _BoundAdapterTest(unittest.TestCase):
         for stmt in INDEXES:
             if "idx_model_io_" in stmt or "idx_provider_io_" in stmt:
                 self.conn.execute(stmt)
-        self.conn.execute("INSERT INTO agent_sessions(id,controller) VALUES ('session-1','driven')")
         self.conn.execute(
-            "INSERT INTO agent_runs(id,session_id,state,failure_category) "
-            "VALUES ('run-1','session-1','running',NULL)"
+            "INSERT INTO agent_sessions(id,controller,is_test) VALUES ('session-1','driven',0)"
+        )
+        self.conn.execute(
+            "INSERT INTO agent_runs(id,session_id,state,failure_category,is_test) "
+            "VALUES ('run-1','session-1','running',NULL,0)"
         )
         self.conn.commit()
         self._clock_tick = 0

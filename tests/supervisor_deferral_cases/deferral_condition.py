@@ -37,6 +37,7 @@ import unittest
 from pathlib import Path
 
 from tests._harness import REPO_ROOT
+from tests._fixture_isolation import inherited_test_root
 
 from kaizen_components.code_line_audit import measure_code_file, parse_limits
 
@@ -45,7 +46,7 @@ ORCHESTRATION = REPO_ROOT / "kaizen_components" / "orchestration"
 SUPERVISOR_FACADE = ORCHESTRATION / "supervisor.py"
 SUPERVISOR_CORE = ORCHESTRATION / "supervisor_core.py"
 SUPERVISION = ORCHESTRATION / "supervision"
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 
 # CLAUDE F-27's five named extraction candidates, each mapped to the modules that already hold it.
 # The mapping is the finding: F-27 describes work still to do, and every candidate it names is already

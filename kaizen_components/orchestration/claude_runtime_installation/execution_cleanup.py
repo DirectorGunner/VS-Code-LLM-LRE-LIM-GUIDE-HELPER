@@ -72,6 +72,7 @@ def _npm_environment(runtime_root: Path) -> dict[str, str]:
         "TEMP": str(temporary),
         "TMP": str(temporary),
         "TMPDIR": str(temporary),
+        "SQLITE_TMPDIR": str(temporary),
         "NPM_CONFIG_CACHE": str(cache),
         "NPM_CONFIG_USERCONFIG": str(config / "user.npmrc"),
         "NPM_CONFIG_GLOBALCONFIG": str(config / "global.npmrc"),

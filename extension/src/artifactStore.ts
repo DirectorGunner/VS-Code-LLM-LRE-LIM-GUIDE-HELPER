@@ -62,7 +62,7 @@ export class SecureArtifactStore {
 
   private async ensureRoot(create: boolean): Promise<string> {
     const workspace = path.resolve(this.workspaceRoot);
-    const components = ["AI", "work", "orchestration", "ui-cache", this.kind, "sha256"];
+    const components = ["AI", "runtime", "orchestration", "ui-cache", this.kind, "sha256"];
     let current = workspace;
     await assertDirectory(current, workspace);
     for (const component of components) {
@@ -226,7 +226,7 @@ export function artifactDigest(value: string): string {
 
 /** Return the declared cache root; callers must use SecureArtifactStore for verified IO. */
 export function artifactRoot(workspaceRoot: string, kind: "images" | "context" | "diffs"): string {
-  return path.join(workspaceRoot, "AI", "work", "orchestration", "ui-cache", kind, "sha256");
+  return path.join(workspaceRoot, "AI", "runtime", "orchestration", "ui-cache", kind, "sha256");
 }
 
 async function assertDirectory(candidate: string, workspace: string): Promise<void> {

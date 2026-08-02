@@ -1,20 +1,12 @@
 # user/ — durable, user-facing artifacts (gitignored, local-only)
 
-This folder is the home for durable, user-facing artifacts. It is gitignored (local-only) but **organized**: the
-folder structure and the per-folder `.gitignore` files are tracked so the layout travels with the repo, while the
-contents stay on your machine.
+This folder is the home for durable, user-facing artifacts. It is gitignored (local-only) but **organized**: the folder structure and the per-folder `.gitignore` files are tracked so the layout travels with the repo, while the contents stay on your machine.
 
-Save durable user-facing artifacts here, **never** in `AI/work/` (which is disposable agent scratch — see
-[`AI/work/README.md`](../AI/work/README.md)).
+Save durable user-facing artifacts here, **never** in `AI/work/`, which is reserved for allocated task work, test runs, aggregate audit output, and the ignored build ledger.
 
 ## Layout
 
+- **`user/files/`** — durable user-provided or user-facing files that do not belong in generated output or task scratch.
 - **`user/plans/`** — implementation plans and specs you want to keep (e.g. the plan behind a multi-step build).
-- **`user/prompts-given/`** — prompts the user handed to an agent.
-- **`user/prompt-results-logs/`** — logged outputs / result records from prompt runs.
-- **`user/user-generated-prompts/`** — prompts produced by the retired prompt-builder scripts in
-  `docs/legacy_scripts/` (they wrote here). Prompt building is no longer part of the operating model; see that
-  folder's README.
 
-Each subfolder carries its own `.gitignore` (ignore contents, keep the folder + its `.gitignore`). The full
-operating model is in [`SETUP.md`](../setup/SETUP.md).
+Each present subfolder carries its own `.gitignore` (ignore contents, keep the folder + its `.gitignore`). Retired prompt-builder output directories are not part of the current layout. The full operating model is in [`SETUP.md`](../setup/SETUP.md).

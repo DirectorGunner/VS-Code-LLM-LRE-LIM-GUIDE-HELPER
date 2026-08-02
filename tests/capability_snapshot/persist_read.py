@@ -61,7 +61,7 @@ class CapabilitySnapshotReadTestPart2:
         # A fresh workspace with no persisted snapshot: OK with an empty engines list, no DB minted for a
         # never-initialized plane, and never an invented pending/placeholder engine.
         empty_root = Path(tempfile.mkdtemp(prefix="kaizen-c9-empty-"))
-        self.addCleanup(shutil.rmtree, empty_root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, empty_root)
         rc, payload = kaizen(empty_root, "C9", "--workspace-root", self.LO_ROOT)
         self.assertEqual(rc, 0, payload)
         self.assertEqual(payload["status"], "OK")
@@ -91,7 +91,7 @@ class CapabilitySnapshotReadTestPart2:
         self._build_fixture()
         rc, payload = kaizen(self.root, "C9", "--workspace-root", self.LO_ROOT)
         self.assertEqual(rc, 0, payload)
-        runtime = self.root / "AI" / "work" / "orchestration" / "runtime"
+        runtime = self.root / "AI" / "runtime" / "orchestration" / "runtime"
         names = sorted(path.name for path in runtime.iterdir()) if runtime.exists() else []
         forbidden = {"supervisor.pid", "control.token", "control.addr", "control.sock", "supervisor.lock"}
         self.assertEqual(set(names) & forbidden, set(), names)

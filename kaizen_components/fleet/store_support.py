@@ -16,7 +16,7 @@ from ..db_retry import ATTEMPTS, is_retryable, retry_delay
 from ..db_schema import FLEET_DDL, FLEET_INDEXES, FLEET_SCHEMA_VERSION
 from ..denials import KaizenDenied
 from ..hashing import utc_text_hash
-from ..paths import FLEET_DB_PATH, ensure_runtime_dirs
+from ..paths import FLEET_DB_PATH
 from ..redaction import assert_redacted
 from ..schemas import validate_record
 from ..schemas.registry import COORD_EVENT_KIND_MARKERS

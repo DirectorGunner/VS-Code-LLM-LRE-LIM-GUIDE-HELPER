@@ -14,12 +14,16 @@ from .backends import embed_batched, get_embedding_backend
 from .db import fetch_all, new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import file_sha256, utc_text_hash
+from .legacy_test_rows import product_row_flag
 from .paths import EXPORT_ROOT, repo_relative
 
 _LIFECYCLE_KINDS = {
-    "gotcha": "SELECT id, title, summary FROM gotcha WHERE status = 'active' ORDER BY created_at DESC LIMIT ?",
-    "learned": "SELECT id, title, summary FROM learned ORDER BY created_at DESC LIMIT ?",
-    "learning": "SELECT id, title, summary FROM learning ORDER BY created_at DESC LIMIT ?",
+    "gotcha": "SELECT id, title, summary FROM gotcha WHERE is_test = 0 "
+              "AND status = 'active' ORDER BY created_at DESC LIMIT ?",
+    "learned": "SELECT id, title, summary FROM learned WHERE is_test = 0 "
+               "ORDER BY created_at DESC LIMIT ?",
+    "learning": "SELECT id, title, summary FROM learning WHERE is_test = 0 "
+                "ORDER BY created_at DESC LIMIT ?",
 }
 
 
@@ -74,8 +78,24 @@ def _same_dim(
     return [ids[i] for i in keep], [texts[i] for i in keep], [vectors[i] for i in keep]
 
 
+def _require_owned_funnel_cleanup(lifecycle: dict[str, Any]) -> None:
+    """Refuse success when an O5-owned funnel did not prove its shutdown and cleanup."""
+    if lifecycle.get("shutdown") == "error" or (
+        lifecycle.get("started") is True and lifecycle.get("verified") is not True
+    ):
+        raise KaizenDenied(
+            "DENIED_VECTOR_FUNNEL_CLEANUP",
+            {
+                "funnel_lifecycle": lifecycle,
+                "required_action": "stop and clean the O5-owned evidence funnel before retrying",
+            },
+            exit_code=1,
+        )
+
+
 def cluster_records(args: Any) -> dict[str, Any]:
     """Cluster records for human triage without mutating them; prefer stored evidence vectors."""
+    is_test = product_row_flag(args)
     kind = (getattr(args, "kind", None) or "gotcha").strip().lower()
     if kind not in _LIFECYCLE_KINDS and kind != "evidence":
         raise KaizenDenied(
@@ -111,24 +131,29 @@ def cluster_records(args: Any) -> dict[str, Any]:
         from . import vector_store
 
         active_model = get_active_embedding_model()
-        shard_models = sorted(
-            (vector_store.status("evidence").get("models") or []),
-            key=lambda entry: (-int(entry["rows"]), entry["embedding_model"]),
-        )
-        if not active_model:
-            active_model = shard_models[0]["embedding_model"] if shard_models else None
-        # Paged, and stopped at ``limit`` rather than asking for ``limit`` in one frame: an embedding
-        # row is ~22 KB of base64 on the wire, so a caller's cluster size is not a page size the
-        # transport can carry. The funnel caps the page; this loop caps the work.
         shard_rows: list[dict[str, Any]] = []
-        if active_model:
-            for page in vector_store.iter_evidence_chunk_pages(
-                "evidence", embedding_model=active_model, include_embedding=True
-            ):
-                shard_rows.extend(page)
-                if len(shard_rows) >= limit:
-                    shard_rows = shard_rows[:limit]
-                    break
+        lifecycle: dict[str, Any] = {}
+        # O5 is an explicit report operation, not automatic status polling. It may therefore open the
+        # evidence funnel to inspect stored vectors, but it owns and verifies any funnel it starts.
+        with vector_store.funnel_lifecycle("evidence") as lifecycle:
+            shard_models = sorted(
+                (vector_store.status("evidence").get("models") or []),
+                key=lambda entry: (-int(entry["rows"]), entry["embedding_model"]),
+            )
+            if not active_model:
+                active_model = shard_models[0]["embedding_model"] if shard_models else None
+            # Paged, and stopped at ``limit`` rather than asking for ``limit`` in one frame: an
+            # embedding row is ~22 KB of base64 on the wire, so the funnel caps each page while this
+            # loop caps the total work.
+            if active_model:
+                for page in vector_store.iter_evidence_chunk_pages(
+                    "evidence", embedding_model=active_model, include_embedding=True
+                ):
+                    shard_rows.extend(page)
+                    if len(shard_rows) >= limit:
+                        shard_rows = shard_rows[:limit]
+                        break
+        _require_owned_funnel_cleanup(lifecycle)
         if shard_rows:
             embedding_by_id = {}
             for row in shard_rows:
@@ -136,8 +161,10 @@ def cluster_records(args: Any) -> dict[str, Any]:
                 embedding_by_id[row["chunk_id"]] = list(struct.unpack(f"<{len(blob) // 4}f", blob)) if isinstance(blob, bytes) else None
             placeholders = ",".join("?" for _ in embedding_by_id)
             rows = fetch_all(
-                f"SELECT id, substr(text, 1, 240) FROM evidence_chunks WHERE id IN ({placeholders}) "
-                "ORDER BY created_at DESC",
+                "SELECT ec.id, substr(ec.text, 1, 240) FROM evidence_chunks ec "
+                "JOIN evidence_documents ed ON ed.id = ec.document_id "
+                f"WHERE ed.is_test = 0 AND ec.id IN ({placeholders}) "
+                "ORDER BY ec.created_at DESC",
                 tuple(embedding_by_id),
             )
             ids = [r[0] for r in rows]
@@ -161,7 +188,12 @@ def cluster_records(args: Any) -> dict[str, Any]:
                                         "KAIZEN_EMBED_MODEL / KAIZEN_EMBED_BACKEND=sentence-transformers"},
                     exit_code=2,
                 )
-            rows = fetch_all("SELECT id, substr(text, 1, 240) FROM evidence_chunks ORDER BY created_at DESC LIMIT ?", (limit,))
+            rows = fetch_all(
+                "SELECT ec.id, substr(ec.text, 1, 240) FROM evidence_chunks ec "
+                "JOIN evidence_documents ed ON ed.id = ec.document_id WHERE ed.is_test = 0 "
+                "ORDER BY ec.created_at DESC LIMIT ?",
+                (limit,),
+            )
             ids = [r[0] for r in rows]
             texts = [r[1] or "" for r in rows]
     else:
@@ -190,7 +222,7 @@ def cluster_records(args: Any) -> dict[str, Any]:
         # freshly embed (the stored-evidence path skips this, so no model call to trace there)
         vectors = embed_batched(
             backend, texts, record_trace=True,
-            task_id=getattr(args, "task_id", None), is_test=1 if getattr(args, "test", False) else 0,
+            task_id=getattr(args, "task_id", None), is_test=is_test,
         )  # raises DENIED if the backend is unreachable
     clusters = [c for c in _single_link_clusters(vectors, threshold) if len(c) > 1]
 
@@ -217,12 +249,10 @@ def cluster_records(args: Any) -> dict[str, Any]:
     summary = f"Near-duplicate {kind}: {len(clusters)} cluster(s) over {len(ids)} records (human triage)."
     content_hash = utc_text_hash({"id": record_id, "kind": kind, "clusters": len(clusters), "records": len(ids)})
 
-    is_test = 1 if getattr(args, "test", False) else 0
-
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
             "INSERT INTO reports (id, created_at, report_type, scope, path, summary, content_hash, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (record_id, created, "dedup", kind, repo_relative(path), summary, content_hash, is_test),
+            (record_id, created, "dedup", kind, repo_relative(path), summary, content_hash, 0),
         )
 
     write_tx(op)

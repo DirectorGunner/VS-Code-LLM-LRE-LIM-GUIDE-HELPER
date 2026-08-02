@@ -130,7 +130,8 @@ class SupervisorBootControlPart:
 
         try:
             row = db.fetch_one(
-                "SELECT 1 FROM agent_sessions WHERE id = ? AND controller = 'kaizen'", (session_id,),
+                "SELECT 1 FROM agent_sessions WHERE id = ? AND controller = 'kaizen' AND is_test = 0",
+                (session_id,),
             )
         except Exception:  # noqa: BLE001 -- cleanup treats an uncertain reference as resumable
             return True
@@ -608,6 +609,8 @@ class SupervisorBootControlPart:
                 for row in db.fetch_all(
                     "SELECT DISTINCT agent_run_id FROM model_io_entries "
                     "WHERE direction = 'outbound' AND delivery_state IN ('prepared','accepted') "
+                    "AND EXISTS (SELECT 1 FROM agent_runs r "
+                    "WHERE r.id = model_io_entries.agent_run_id AND r.is_test = 0) "
                     "ORDER BY agent_run_id"
                 )
             ]

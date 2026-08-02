@@ -7,7 +7,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
   <a href="https://github.com/LevyBytes/agent-kaizen/actions/workflows/tests.yml"><img src="https://github.com/LevyBytes/agent-kaizen/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
-  <a href="#setup"><img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-informational.svg" alt="Platform"></a>
+  <a href="#setup"><img src="https://img.shields.io/badge/supported%20release-Windows-informational.svg" alt="Supported release platform: Windows"></a>
   <a href="https://github.com/LevyBytes/agent-kaizen"><img src="https://img.shields.io/badge/GitHub-LevyBytes%2Fagent--kaizen-181717?logo=github" alt="GitHub"></a>
 </p>
 
@@ -95,11 +95,11 @@ Here-in is Kaizen. Continual self-improvement. Just as the ADAPT layer demands f
 - A deep multioperational CLI (`kaizen.py`) over a local control plane on stdlib `sqlite3` in WAL mode: tasks, plans, proofs, evaluations, evidence ingestion, traces, reports, private policy — shared by every agent host you point at it.
 - A read-back layer for session continuity: session digest, policy context, lesson lineage, verification queries, score trends. This is what an agent reads at the start of a session instead of being told to remember.
 - Optional Turso-backed vector shards for semantic search.
-- Test lanes that gate on every push (core and platform on Windows and Linux) plus heavier lanes run on demand. The core lane alone is over a thousand small tests; platform is near 500, the VS Code extension suite around 700, and the slow lane around 1,500 tests.
+- The current supported release scope runs core, platform, and slow on genuine Windows; core and platform run automatically in owner-triggered remote CI after a push, while slow remains manual. Genuine Linux and the VS Code extension are in development and run only when explicitly selected.
 - Optional backends, all off by default: llama.cpp, Ollama, ComfyUI, vLLM, sentence-transformers.
 - Local and private by design. But can be adapted to server hosting across the whole SAVMI framework.
 
-<p align="center"><strong>Windows, macOS and Linux.</strong></p>
+<p align="center"><strong>Current supported release platform: Windows.</strong></p>
 
 ---
 
@@ -399,7 +399,7 @@ It omits process *lifetime*. A box is a component, not a process. Only four boxe
 
 ## Harness Daemon And VS Code Controller
 
-The controller development foundation is in [`extension/`](extension/README.md). It remains under active development, is not release-ready for public use, and is intentionally excluded from the public GitHub Actions gate. Each editor-tab conversation has its own controller while the daemon remains authoritative for transcript and policy state. Closing a renderer does not stop its daemon run, and reopening receives a complete snapshot rebuilt from durable events. The sidebar remains the approvals, sessions/timeline, and fleet/engines navigator rather than a second chat surface.
+The controller development foundation is in [`extension/`](extension/README.md). It remains under active development, is not release-ready for public use, and runs in GitHub Actions only through an explicit manual development selection. Each editor-tab conversation has its own controller while the daemon remains authoritative for transcript and policy state. Closing a renderer does not stop its daemon run, and reopening receives a complete snapshot rebuilt from durable events. The sidebar remains the approvals, sessions/timeline, and fleet/engines navigator rather than a second chat surface.
 
 Exact SDK-boundary model input, output, callback, control, and user-revision payloads are stored unencrypted in plaintext BLOBs in the local Kaizen database before the next Kaizen-controlled boundary. Those rows may contain prompts, responses, tool requests, and tool results, so keep `AI/db/kaizen.db` private and protect it like source-bearing session data. The model-I/O store does not hold vendor credentials, does not parse vendor authentication files, and does not substitute redacted bytes for bytes sent to a provider.
 
@@ -498,7 +498,7 @@ This is a plain-language summary, not legal advice — see [`LICENSE`](LICENSE) 
 
 ## Requirements
 
-- Windows 10+ with PowerShell 5.1+, or macOS / Linux with a POSIX shell.
+- Windows 10+ with PowerShell 5.1+ is the current supported release environment. The POSIX setup path remains available for in-development Linux/macOS evaluation, not as a supported-platform claim.
 - Python 3.12 or newer with `venv` support (the installers can install it for you). 3.12 is the CI-tested baseline; the installers require at least 3.12.
 - git 2.20+.
 - ~2 GB free RAM for the core harness; a single GPU with **12 GB VRAM** for the existing optional PyTorch/Ollama backends, or **16 GB VRAM** for the quality-first unquantized Q12 Qwen3 code-vector profile.
@@ -507,7 +507,7 @@ This is a plain-language summary, not legal advice — see [`LICENSE`](LICENSE) 
 
 ### Quickstart
 
-Download the setup bundle for Windows or the launcher script for Linux/macOS and run it. On a bare Windows machine it installs DEVROOT-managed Git, GitHub CLI (`gh`), and Python by default, clones this repo, builds the shared venv, generates the VS Code workspace and launcher, scaffolds an empty sibling skills store, and initializes the local DB. Everything lives under a parent folder you choose, called `DEVROOT`:
+For the supported release path, download the setup bundle for Windows and run it. The Linux/macOS launcher remains available for explicit development evaluation. On a bare Windows machine the installer provisions DEVROOT-managed Git, GitHub CLI (`gh`), and Python by default, clones this repo, builds the shared venv, generates the VS Code workspace and launcher, scaffolds an empty sibling skills store, and initializes the local DB. Everything lives under a parent folder you choose, called `DEVROOT`:
 
 ```text
 DEVROOT/
@@ -532,7 +532,7 @@ A downloaded archive carries the "mark of the web", so SmartScreen may warn the 
 
 The vector-shard engine ships as the `pyturso` distribution, which Agent Kaizen imports as `turso`; it is a required core dependency. A compatible prebuilt Windows wheel is the no-local-Rust route (drop it in `DEVROOT\wheels` or pass `-PyTursoWheelUrl` together with its required `-PyTursoWheelSha256`). Without one, pip compiles `pyturso` from source and needs **Rust + Visual Studio Build Tools** (a multi-GB download); .NET / CMake / Node.js / VS Code remain separate optional tools. See [`setup/SETUP.md`](setup/SETUP.md) for details.
 
-**Linux / macOS** — download [`install-agent-kaizen.sh`](setup/install-agent-kaizen.sh) and run it (it installs git + Python 3 via your system package manager — apt/dnf/yum/pacman/zypper, or Homebrew on macOS; `sudo` where needed):
+**Linux / macOS development path (in development, not a supported release claim)** — download [`install-agent-kaizen.sh`](setup/install-agent-kaizen.sh) and run it (it installs git + Python 3 via your system package manager — apt/dnf/yum/pacman/zypper, or Homebrew on macOS; `sudo` where needed):
 
 ```sh
 curl -L -o install-agent-kaizen.sh https://raw.githubusercontent.com/LevyBytes/agent-kaizen/main/setup/install-agent-kaizen.sh
@@ -547,13 +547,13 @@ Installer planning and diagnostics:
 
 ```powershell
 .\Install-Agent-Kaizen.cmd X:\dev -ListSteps -NoPause
-.\Install-Agent-Kaizen.cmd X:\dev -PlanOnly -NoNetwork -NoExternalActions -NoUserEnvWrites -EmitPlanJson X:\dev\agent-kaizen\AI\work\installer-plan.json -NoPause
+.\Install-Agent-Kaizen.cmd X:\dev -PlanOnly -NoNetwork -NoExternalActions -NoUserEnvWrites -EmitPlanJson X:\dev\agent-kaizen\AI\work\<run-id>\installer\installer-plan.json -NoPause
 .\Install-Agent-Kaizen.cmd X:\dev -SelfTest -NoNetwork -NoExternalActions -NoUserEnvWrites -NoPause
 ```
 
 ```sh
 bash install-agent-kaizen.sh "$HOME/dev" --list-steps
-bash install-agent-kaizen.sh "$HOME/dev" --plan-only --no-network --no-external-actions --no-user-env-writes --emit-plan-json "$HOME/dev/agent-kaizen/AI/work/installer-plan.json"
+bash install-agent-kaizen.sh "$HOME/dev" --plan-only --no-network --no-external-actions --no-user-env-writes --emit-plan-json "$HOME/dev/agent-kaizen/AI/work/<run-id>/installer/installer-plan.json"
 bash install-agent-kaizen.sh "$HOME/dev" --self-test --no-network --no-external-actions --no-user-env-writes --no-input
 ```
 
@@ -616,6 +616,8 @@ AI/db/
 
 For public repositories, keep `AI/db/` contents private/local unless a report or export has been deliberately sanitized.
 
+`AI/work/` contains deterministic allocated work and test runs. `AI/runtime/` contains process-owned locks, sockets, pidfiles, provider state, caches, vector-funnel state, and ComfyUI state; it is never an agent-designated work root. Both roots retain only their tracked structural `.gitignore` files.
+
 ### Optional: Markdown formatting
 
 Markdown in this repo is formatted with [Prettier](https://prettier.io/) settings `proseWrap: never` and `printWidth: 100` (the config is kept local, not shipped). Prettier is **optional but recommended**: it is not a required gate (no CI enforcement, and you do not need it to use the harness), but if it is available it keeps docs consistently formatted.
@@ -627,7 +629,7 @@ npx prettier --write  path/to/file.md   # apply formatting
 
 ## Testing
 
-The harness ships with a standard-library `unittest` suite under [`tests/`](tests/). Each test runs against isolated scratch beneath `AI/work`, so it never reads or writes your real `AI/db/`. The no-argument runner is the fast deterministic `core` lane; expensive subprocess, concurrency, timeout, benchmark, integration, provider/live, and unreleased-extension coverage requires an explicit lane or targeted module. Run the canonical scratch-pinning wrapper with the shared Kaizen venv:
+The harness ships with a standard-library `unittest` suite under [`tests/`](tests/). The outer runner exclusively allocates `AI/work/<run-id>/`, exports the validated run id and absolute root to every nested runner, routes caches and scratch beneath it, and fails if strict cleanup fails. Tests use retained rows in regular quoted `"tests"` tables for protocol and data assertions; production-schema behavior uses throwaway tables in a run-owned scratch database. The no-argument runner is the fast deterministic `core` lane; expensive subprocess, concurrency, timeout, benchmark, integration, provider/live, and extension coverage requires an explicit lane or targeted module. Run the canonical wrapper with the shared Kaizen venv:
 
 ```powershell
 & "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/run_tests.py
@@ -637,7 +639,7 @@ The harness ships with a standard-library `unittest` suite under [`tests/`](test
 "$DEVROOT/Python/venvs/kaizen/bin/python" tests/run_tests.py
 ```
 
-Use `tests/run_tests.py --list-lanes` to inspect ownership. Run `--lane platform` after filesystem/process/installer/transport changes, the affected slow module after subprocess/concurrency/timeout/integration changes, and `--lane slow` only for an explicitly requested broad slow pass. See [`tests/README.md`](tests/README.md) for commands and module coverage.
+Use `tests/run_tests.py --list-lanes` to inspect ownership. Run `--lane platform` after filesystem/process/installer/transport changes, the affected slow module after subprocess/concurrency/timeout/integration changes, and `--lane slow` only for an explicitly requested broad slow pass. The deterministic release driver exposes `--list`, `--preflight`, `--all-local`, `--check`, explicit live-provider selection, and explicit `--include-extension` / `--include-linux` development selections; its default all-local run is the current Windows scope. It records exact gate states beneath its allocated work directory without using Kaizen as its result ledger. See [`tests/README.md`](tests/README.md) for commands and module coverage.
 
 ## Benchmarks
 
@@ -749,7 +751,7 @@ The control database `AI/db/kaizen.db` is a direct local stdlib-`sqlite3` file i
 
 The implementation uses local DB files, WAL journal mode (many readers, one serialized writer), bounded retry behavior, app-generated IDs, and SHA-256 hashes for entries and artifacts where practical. The concept is backend-agnostic: another project can use a different database or remote service as long as records stay structured, queryable, and written through deterministic paths.
 
-**Authored-code audit.** `Q11 code-audit` deterministically enforces ARC-043, ARC-059, and ARC-060 without loading a model, stores normalized directory, file, line, and last-complete finding identities without copying source text into the database, and exits nonzero for a MUST violation. Its optional independently operated llama.cpp reviewer is advisory and checks only whether changed file and directory names match their purpose.
+**Authored-code audit.** `Q11 code-audit` deterministically enforces ARC-043, ARC-059, and ARC-060 without loading a model, stores normalized directory, file, line, and last-complete finding identities without copying source text into the database, and exits nonzero for a MUST violation. Its optional independently operated llama.cpp reviewer is advisory and checks only whether changed code filenames match their purpose.
 
 **Semantic code search.** `Q12 code-vectors` owns code-vector profiles, capacity, generation, promotion, reranking, search, shard/funnel state, and vector warnings over Q11's content-hashed inventory. Its quality-first profile casts the full 4,096-dimensional embedding to Float32 before normalization and stores one 16 KiB vector for every embedded nonblank source line and eligible whole file. One million embedded lines require 15.259 GiB of raw vector payload before database overhead; Q12 reports the exact current repository count and a calibrated growth projection before owner-gated generation. Token count affects generation cost and whole-file context eligibility, not the fixed vector size.
 
@@ -870,7 +872,7 @@ Two rules hold no matter what you enable: skip every backend and the determinist
 
 **Where does my data live?** Project records default to `AI/db/` inside the repo. Explicitly configured backends, vendor agents, fleet sync/control, and Git remotes can transmit operation-specific data to services or endpoints you select; that data then follows the selected service's policy.
 
-**Is it Windows-only?** No. The project is developed on Windows 11 Pro with VS Code, and the portable core runs on macOS and Linux. Required CI runs the portable core once on Ubuntu and bounded platform contracts on Windows and Ubuntu, and a non-required `node-extension` job compiles and tests the VS Code extension on both; the slow, live/provider, and Python `extension` lanes are explicit rather than default CI work.
+**Is it Windows-only?** The current supported release is Windows-only. Genuine Linux and the VS Code extension are in development and require explicit selection; WSL use is not evidence of genuine Linux support, and macOS is not a current supported release target. Automatic remote tests cover Windows core and platform after the owner pushes, while Windows slow remains manual. Unselected development scopes are `INAPPLICABLE`; a selected scope that cannot run is `NOT_RUN` with a disposition. Remote CI is an owner-only post-push boundary, not a local release failure.
 
 ## Public Repository Safety
 

@@ -12,7 +12,10 @@ from __future__ import annotations
 import base64
 from typing import Any
 
+from ..db_schema_test_data import VECTOR_TEST_DATA_DDL
+
 CORPUS_TYPES = ("evidence", "code")
+VECTOR_LEGACY_TEST_MARKED_TABLES = ("chunk_embeddings",)
 
 # The never-swept marker stamped on a freshly seeded code_vector_maintenance_state row, matching the
 # epoch the build-control singleton uses for "never transitioned". Named because the seed and the
@@ -32,6 +35,16 @@ EVIDENCE_DDL: list[str] = [
         is_test         INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (chunk_id, embedding_model)
     )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS chunk_embeddings_reject_legacy_test_insert
+    BEFORE INSERT ON chunk_embeddings WHEN NEW.is_test <> 0
+    BEGIN SELECT RAISE(ABORT, 'legacy is_test writes are retired'); END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS chunk_embeddings_reject_legacy_test_update
+    BEFORE UPDATE OF is_test ON chunk_embeddings WHEN NEW.is_test <> 0
+    BEGIN SELECT RAISE(ABORT, 'legacy is_test writes are retired'); END
     """,
 ]
 
@@ -356,9 +369,9 @@ def _view_name(statement: str) -> str | None:
 def shard_ddl(corpus_type: str) -> list[str]:
     """All CREATE statements (tables then indexes) for one corpus type; unknown types raise."""
     if corpus_type == "evidence":
-        return [*EVIDENCE_DDL, *EVIDENCE_INDEXES]
+        return [*EVIDENCE_DDL, *EVIDENCE_INDEXES, *VECTOR_TEST_DATA_DDL]
     if corpus_type == "code":
-        return [*CODE_DDL, *CODE_INDEXES]
+        return [*CODE_DDL, *CODE_INDEXES, *VECTOR_TEST_DATA_DDL]
     raise ValueError(f"unknown corpus type: {corpus_type!r}")
 
 

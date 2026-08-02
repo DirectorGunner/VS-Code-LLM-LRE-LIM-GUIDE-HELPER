@@ -1,5 +1,4 @@
-"""Agent-run orchestration ledger (T5-T8): pure reducer, CLI round-trips, atomic completion gates,
-the T8 escape hatch, redaction, idempotent replay, the K1 child-leak invariant, and K7 purge."""
+"""Agent-run orchestration ledger: reducer, CLI, completion gates, redaction, and integrity."""
 
 from __future__ import annotations
 
@@ -399,13 +398,13 @@ class ChatMessageMetadataTest(IsolatedDBTest):
         image_data = self._image()
         image_data["data_url"] = "data:image/png;base64,AAAA"
         image_cache = self._image()
-        image_cache["cache_path"] = "AI/work/orchestration/ui-cache/images/object"
+        image_cache["cache_path"] = "AI/runtime/orchestration/ui-cache/images/object"
         file_content = self._file_ref()
         file_content["content"] = "raw source"
         selection_diff = self._selection_ref()
         selection_diff["unified_diff"] = "--- a\n+++ b"
         cache_ref = self._file_ref()
-        cache_ref["source_path"] = "AI/work/orchestration/ui-cache/context/object"
+        cache_ref["source_path"] = "AI/runtime/orchestration/ui-cache/context/object"
         cases = [
             {**base, "content": "raw body"},
             {**base, "attachments": [image_data]},
@@ -525,7 +524,7 @@ class CompletionGateTest(IsolatedDBTest):
         self.assertEqual(rc, 0, p)
 
 
-class IntegrityPurgeReportTest(IsolatedDBTest):
+class IntegrityReportTest(IsolatedDBTest):
     def test_k1_integrity_detects_child_leak(self):
         # Reachable via CLI: finalize success (allowed, no children), then a late/replayed child-open
         # arrives -> terminal-success run with a live child == the invariant violation.
@@ -540,16 +539,19 @@ class IntegrityPurgeReportTest(IsolatedDBTest):
         self.assertFalse(scan["ok"], scan)
         self.assertEqual(scan["total_invariant_violations"], 1, scan)
 
-    def test_k7_purge_removes_test_runs_and_events(self):
-        rc, p = self.kz("T5", "--agent-type", "claude", "--surface", "cli", "--summary", "Run.", "--test")
-        run_id = p["id"]
-        self.kz("T6", "--agent-run-id", run_id, "--test", "--payload-json",
-                json.dumps({"event_kind": "context", "marker": "point", "summary": "note"}))
-        rc, p = self.kz("K7")
+    def test_retired_test_interfaces_cannot_remove_normal_runs(self):
+        rc, p = self.kz("T5", "--agent-type", "claude", "--surface", "cli", "--summary", "Run.")
         self.assertEqual(rc, 0, p)
-        self.assertGreaterEqual(p["purged"].get("agent_runs", 0), 1, p)
+        run_id = p["id"]
+        rc, event = self.kz(
+            "T6", "--agent-run-id", run_id, "--payload-json",
+            json.dumps({"event_kind": "context", "marker": "point", "summary": "note"}),
+        )
+        self.assertEqual(rc, 0, event)
+        rc, retired = self.kz("K7")
+        self.assertEqual(rc, 2, retired)
         rc, p = self.kz("T7", "--agent-run-id", run_id)
-        self.assertEqual(rc, 1, p)  # purged -> not found
+        self.assertEqual(rc, 0, p)
 
     def test_r0_surfaces_active_runs_and_waiting_approvals(self):
         rc, p = self.kz("T5", "--agent-type", "claude", "--surface", "cli", "--summary", "Run.")

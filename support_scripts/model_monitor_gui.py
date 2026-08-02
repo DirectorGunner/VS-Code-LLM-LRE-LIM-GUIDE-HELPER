@@ -110,7 +110,7 @@ def _build_gui(source: Source, interval_ms: int):
             self._interval_s = interval_ms / 1000
             self.writes = 0
             self._last_fail = None
-            self._recent_log = []       # accumulated activity, newest-first -- survives is_test/K7 purges
+            self._recent_log = []       # accumulated activity, newest-first
             self._recent_seen = set()   # trace keys already logged (dedup)
             self._font_pt = None            # last-applied point size (None => force first apply)
             self._applying_font = False     # reentrancy guard
@@ -311,10 +311,8 @@ def _build_gui(source: Source, interval_ms: int):
                 self.running.setPlainText(running_text)
 
             # "Recent Kaizen model calls" is an ACCUMULATING session log, not a live DB mirror.
-            # recent_activity() reads trace_events, but a backend-test run writes is_test traces that
-            # K7 purges (per-class teardown + end-of-run cleanup) -- so mirroring the query would blank
-            # the panel ("reset") on every purge. Instead we retain every trace we ever observe, keyed
-            # by id, so the feed is a stable record of what actually ran this session.
+            # Product reads exclude retained legacy test traces. Retain each visible normal trace by id
+            # so the feed is a stable record of what actually ran this session.
             new_rows = False
             for r in snap.get("recent", []):
                 key = self._recent_key(r)

@@ -62,7 +62,7 @@ export function pipeName(repoRoot: string): string {
 
 /** Return the fixed workspace-local orchestration runtime directory. */
 export function runtimeDir(repoRoot: string): string {
-  return path.join(repoRoot, "AI", "work", "orchestration", "runtime");
+  return path.join(repoRoot, "AI", "runtime", "orchestration", "runtime");
 }
 
 /** Read the trimmed control token, or null when the daemon is unavailable. */

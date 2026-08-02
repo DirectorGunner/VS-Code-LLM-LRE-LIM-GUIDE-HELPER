@@ -35,6 +35,13 @@ def keep_window() -> int:
         return 2
 
 
+def _evidence_shard_exists() -> bool:
+    """Whether B7 has a derived evidence database whose contents require a live funnel to inspect."""
+    from .vector_registry import corpus_row, shard_file
+
+    return shard_file(corpus_row("evidence")).is_file()
+
+
 def list_models() -> list[dict[str, Any]]:
     """Per-model index coverage, most-recently-built first. approx_bytes = SUM(dim) * 4 (float32).
     Coverage reads the evidence corpus shard through its funnel (ARC-054)."""
@@ -44,7 +51,12 @@ def list_models() -> list[dict[str, Any]]:
     # SILENT truncation: past the cap the later models simply vanished from the coverage table an
     # operator consults before B7 --activate, and nothing said so. The cursor is
     # ``(embedding_model, chunk_id)``, so the walk crosses each model exactly once.
-    rows = [row for page in vector_store.iter_evidence_chunk_pages("evidence") for row in page]
+    try:
+        rows = [row for page in vector_store.iter_evidence_chunk_pages("evidence") for row in page]
+    except KaizenDenied as error:
+        if error.code != "VECTOR_FUNNEL_UNAVAILABLE" or _evidence_shard_exists():
+            raise
+        rows = []
     active = get_active_embedding_model()
     by_model: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -96,11 +108,26 @@ def activate_model(model: str, *, keep_all: bool = False) -> dict[str, Any]:
     retrieval."""
     from . import vector_store
 
-    shard_models = {entry["embedding_model"]: entry["rows"] for entry in
-                    (vector_store.status("evidence").get("models") or [])}
+    total_before = int(fetch_all(
+        "SELECT COUNT(*) FROM evidence_chunks c "
+        "JOIN evidence_documents d ON d.id = c.document_id WHERE d.is_test = 0"
+    )[0][0])
+    if total_before:
+        # Activation is a write boundary, so it may start the stopped funnel needed to validate the
+        # selected index. The scoped lifecycle retires only a funnel this invocation actually starts.
+        with vector_store.funnel_lifecycle("evidence"):
+            shard_models = {entry["embedding_model"]: entry["rows"] for entry in
+                            (vector_store.status("evidence").get("models") or [])}
+    else:
+        # No source chunks means no index can exist or be required. Record the preference without
+        # creating the vector plane; a later B7 list can prove the same empty state from its absence.
+        shard_models = {}
 
     def activate(conn: Any, _attempt: int) -> tuple[int, int]:
-        total = int(conn.execute("SELECT COUNT(*) FROM evidence_chunks").fetchone()[0])
+        total = int(conn.execute(
+            "SELECT COUNT(*) FROM evidence_chunks c "
+            "JOIN evidence_documents d ON d.id = c.document_id WHERE d.is_test = 0"
+        ).fetchone()[0])
         indexed = int(shard_models.get(model) or 0)
         if total and indexed == 0:
             raise KaizenDenied(

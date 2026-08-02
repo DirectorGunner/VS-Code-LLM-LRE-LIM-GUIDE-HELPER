@@ -2,23 +2,23 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
+
 from tests._supervisor_support import (
     OwnershipRegistry,
     OwnershipStateError,
     Path,
     WRITER_MARKER_KEY,
     WorkspaceWriterLease,
+    _allocate_supervisor_fixture,
     _runtime_dir,
     hashlib,
     json,
-    shutil,
-    tempfile,
     threading,
 )
 class OwnershipRegistryAtomicityTestPart1:
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-p0-owner-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.root = _allocate_supervisor_fixture(self, "supervisor_ownership")
         self.path = _runtime_dir(self.root) / "owned_runs.json"
         self.registry = OwnershipRegistry(self.path, workspace_root=self.root)
         self.addCleanup(self.registry.close)
@@ -187,26 +187,29 @@ class OwnershipRegistryAtomicityTestPart1:
             with self.subTest(name=name):
                 root = self.root / name
                 root.mkdir()
-                registry = OwnershipRegistry(
-                    _runtime_dir(root) / "owned_runs.json", workspace_root=root,
-                )
-                lease = WorkspaceWriterLease(
-                    registry, pid=111, nonce="first", clock=lambda: "t1", workspace_root=root,
-                )
-                claim, _ = lease.acquire("plan")
-                staging = self._apply_state(111)
-                self.assertTrue(lease.set_apply_recovery(claim.claim_id, staging))
-                state = staging
-                if phase == "mutating":
-                    state = {**staging, "phase": "mutating"}
-                    self.assertTrue(lease.set_apply_recovery(claim.claim_id, state))
-                if create_stage:
-                    (root / state["staged"][0]["path"]).write_bytes(b"final")
-                if create_target:
-                    (root / "target.txt").write_bytes(b"final")
-                self.assertFalse(lease.set_apply_recovery(claim.claim_id, None))
-                self.assertEqual(registry.writer_marker()["apply_recovery"], state)
-                self.assertTrue(registry.writer_marker()["recovery_required"])
+                with ExitStack() as resources:
+                    registry = OwnershipRegistry(
+                        _runtime_dir(root) / "owned_runs.json", workspace_root=root,
+                    )
+                    resources.callback(registry.close)
+                    lease = WorkspaceWriterLease(
+                        registry, pid=111, nonce="first", clock=lambda: "t1", workspace_root=root,
+                    )
+                    resources.callback(lease.close)
+                    claim, _ = lease.acquire("plan")
+                    staging = self._apply_state(111)
+                    self.assertTrue(lease.set_apply_recovery(claim.claim_id, staging))
+                    state = staging
+                    if phase == "mutating":
+                        state = {**staging, "phase": "mutating"}
+                        self.assertTrue(lease.set_apply_recovery(claim.claim_id, state))
+                    if create_stage:
+                        (root / state["staged"][0]["path"]).write_bytes(b"final")
+                    if create_target:
+                        (root / "target.txt").write_bytes(b"final")
+                    self.assertFalse(lease.set_apply_recovery(claim.claim_id, None))
+                    self.assertEqual(registry.writer_marker()["apply_recovery"], state)
+                    self.assertTrue(registry.writer_marker()["recovery_required"])
 
     def test_direct_mutating_and_wrong_temp_pid_are_rejected_before_filesystem_action(self) -> None:
         for name, state in (
@@ -216,15 +219,18 @@ class OwnershipRegistryAtomicityTestPart1:
             with self.subTest(name=name):
                 root = self.root / name
                 root.mkdir()
-                registry = OwnershipRegistry(
-                    _runtime_dir(root) / "owned_runs.json", workspace_root=root,
-                )
-                lease = WorkspaceWriterLease(
-                    registry, pid=111, nonce="first", clock=lambda: "t1", workspace_root=root,
-                )
-                claim, _ = lease.acquire("plan")
-                self.assertFalse(lease.set_apply_recovery(claim.claim_id, state))
-                self.assertTrue(lease.recovery_required)
+                with ExitStack() as resources:
+                    registry = OwnershipRegistry(
+                        _runtime_dir(root) / "owned_runs.json", workspace_root=root,
+                    )
+                    resources.callback(registry.close)
+                    lease = WorkspaceWriterLease(
+                        registry, pid=111, nonce="first", clock=lambda: "t1", workspace_root=root,
+                    )
+                    resources.callback(lease.close)
+                    claim, _ = lease.acquire("plan")
+                    self.assertFalse(lease.set_apply_recovery(claim.claim_id, state))
+                    self.assertTrue(lease.recovery_required)
 
     def test_stale_apply_callback_does_not_poison_a_later_claim(self) -> None:
         lease = WorkspaceWriterLease(

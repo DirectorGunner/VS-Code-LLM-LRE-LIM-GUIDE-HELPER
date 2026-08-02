@@ -217,13 +217,13 @@ class ModelCallTraceTest(unittest.TestCase):
 
     def test_record_model_call_writes_lane_trace(self):
         tid = tr.record_model_call(lane="embedding", model="m", provider="p", latency_ms=12,
-                                   count=3, dimension=768, is_test=1)
+                                   count=3, dimension=768)
         self.assertIsNotNone(tid)
         row = self.cap.trace_row()
         self.assertEqual(row["kind"], "model_call")
         self.assertEqual(row["name"], "embedding")
         self.assertEqual(row["model"], "m")
-        self.assertEqual(row["is_test"], 1)
+        self.assertEqual(row["is_test"], 0)
 
     def test_record_model_call_rejects_unknown_lane(self):
         self.assertIsNone(tr.record_model_call(lane="bogus", model="m", provider="p", latency_ms=1))
@@ -237,12 +237,12 @@ class ModelCallTraceTest(unittest.TestCase):
         self.assertIsNone(tr.record_model_call(lane="pii", model="m", provider="p", latency_ms=1))
 
     def test_embed_batched_records_trace_when_asked(self):
-        vecs = bk.embed_batched(_FakeEmbed(), ["a", "b"], record_trace=True, is_test=1)
+        vecs = bk.embed_batched(_FakeEmbed(), ["a", "b"], record_trace=True)
         self.assertEqual(len(vecs), 2)
         row = self.cap.trace_row()
         self.assertEqual(row["name"], "embedding")
         self.assertEqual(row["model"], "fake-embed-model")
-        self.assertEqual(row["is_test"], 1)
+        self.assertEqual(row["is_test"], 0)
 
     def test_embed_batched_no_trace_by_default(self):
         bk.embed_batched(_FakeEmbed(), ["a"])  # record_trace defaults False
@@ -252,7 +252,7 @@ class ModelCallTraceTest(unittest.TestCase):
         orig = bk.get_pii_backend
         bk.get_pii_backend = lambda: _FakePii()
         try:
-            hits = ps.advisory_pii_scan("Jane lives here", record_trace=True, is_test=1)
+            hits = ps.advisory_pii_scan("Jane lives here", record_trace=True)
         finally:
             bk.get_pii_backend = orig
         self.assertTrue(hits)

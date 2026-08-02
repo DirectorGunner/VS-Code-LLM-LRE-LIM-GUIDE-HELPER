@@ -77,7 +77,13 @@ def _require_dist_mode() -> str:
     return mode
 
 
-def _route(op: str, op_args: dict[str, Any], *, send_request: Callable[..., dict] | None = None) -> dict[str, Any]:
+def _route(
+    op: str,
+    op_args: dict[str, Any],
+    *,
+    send_request: Callable[..., dict] | None = None,
+    readonly: bool = False,
+) -> dict[str, Any]:
     """Route a fleet op to the daemon loopback when a daemon is live, else break-glass direct-open.
 
     ``send_request`` is injectable (tests pass a fake to assert the loopback decision without a running
@@ -89,8 +95,8 @@ def _route(op: str, op_args: dict[str, Any], *, send_request: Callable[..., dict
         result = client(op, op_args.get("wire", {}))
         result.setdefault("via", "loopback")
         return result
-    # Break-glass: no live daemon owns the handle, so it is safe to open one directly.
-    store = fleet_store.open_store_breakglass()
+    # Existing-only reads never initialize or repair fleet state. Writers retain break-glass rules.
+    store = fleet_store.open_store_readonly() if readonly else fleet_store.open_store_breakglass()
     try:
         result = run(store)
     finally:
@@ -102,10 +108,10 @@ def _route(op: str, op_args: dict[str, Any], *, send_request: Callable[..., dict
 def _loopback_send(op: str, wire_args: dict[str, Any]) -> dict[str, Any]:
     """Real loopback client: resolve the daemon control token + transport and send ``{op, args}``."""
     from ..orchestration import loopback
-    from ..orchestration.supervisor import TOKENFILE, ensure_runtime_dir
+    from ..orchestration.supervisor import TOKENFILE
     from ..paths import REPO_ROOT
 
-    runtime = ensure_runtime_dir()
+    runtime = TOKENFILE.parent
     if not TOKENFILE.is_file():
         raise KaizenDenied(
             "DENIED_FLEET_DAEMON_NO_TOKEN",
@@ -183,9 +189,9 @@ def fleet_digest(args: Any) -> dict[str, Any]:
     limit = getattr(args, "limit", None)
 
     def run(store: fleet_store.FleetStore) -> dict[str, Any]:
-        return store.digest(limit=limit)
+        return store.digest_readonly(limit=limit)
 
-    return _route("fleet/digest", {"run": run, "wire": {"limit": limit}})
+    return _route("fleet/digest", {"run": run, "wire": {"limit": limit}}, readonly=True)
 
 
 # --- D4 coordinator action -----------------------------------------------------------------------
@@ -335,9 +341,9 @@ def lease_action(args: Any) -> dict[str, Any]:
         if action == "release":
             return coordination.release_lease(store, scope_key, summary=summary)
         # handoff: pure-shadow HandoffEngine (allow flags False => patch-artifact, no commit/push).
-        from ..paths import WORK_ROOT
+        from ..paths import RUNTIME_ROOT
 
-        artifact_dir = WORK_ROOT / "orchestration" / "runtime" / "handoff-artifacts"
+        artifact_dir = RUNTIME_ROOT / "orchestration" / "runtime" / "handoff-artifacts"
         engine = coordination.HandoffEngine(
             store,
             str(REPO_ROOT),
@@ -470,6 +476,7 @@ def remote_dispatch(args: Any) -> dict[str, Any]:
                 "summary": summary,
             },
         },
+        readonly=action == "list",
     )
 
 
@@ -481,7 +488,9 @@ def _local_approval_lookup(approval_id: str) -> dict[str, Any] | None:
     from .. import db
 
     row = db.fetch_one(
-        "SELECT id, session_id, state, decided_by FROM approval_requests WHERE id = ?", (approval_id,)
+        "SELECT id, session_id, state, decided_by FROM approval_requests "
+        "WHERE id = ? AND is_test = 0",
+        (approval_id,),
     )
     if row is None:
         return None
@@ -499,7 +508,7 @@ def reconcile(args: Any) -> dict[str, Any]:
     - ``reconcile`` -- pull the coord ledger, (optionally) git-fetch, then auto-adopt this node's iso
       scopes or refuse ``DENIED_ISO_CONFLICT`` on overlap (surface-and-confirm);
     - ``sweep`` -- reclaim heartbeat-stale nodes' leases + cancel their non-terminal dispatches;
-    - ``status`` -- this replica's isolation posture (NOTE: status PULLS as its probe).
+    - ``status`` -- this replica's existing isolation posture without a pull or other mutation.
 
     Payload {hub_remote?, stale_after_s?, skew_margin_s?, allow_publish?}. The git_runner is passed ONLY
     when a hub_remote is EXPLICITLY provided (payload or the ``KAIZEN_GIT_HUB_REMOTE`` env) -- the public
@@ -568,6 +577,7 @@ def reconcile(args: Any) -> dict[str, Any]:
                 "stale_after_s": stale_after_s, "skew_margin_s": skew_margin_s, "summary": summary,
             },
         },
+        readonly=action == "status",
     )
 
 

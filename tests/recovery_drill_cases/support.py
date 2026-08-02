@@ -129,11 +129,11 @@ class Plane:
         return self.backup_dir / SHARD_NAME
 
     def runtime_dir(self, corpus_id: str = CORPUS) -> Path:
-        return self.root / "AI" / "work" / "orchestration" / "vector" / corpus_id
+        return self.root / "AI" / "runtime" / "orchestration" / "vector" / corpus_id
 
     @property
     def pidfile(self) -> Path:
-        return self.root / "AI" / "work" / "orchestration" / "runtime" / "supervisor.pid"
+        return self.root / "AI" / "runtime" / "orchestration" / "runtime" / "supervisor.pid"
 
     def shard_files(self) -> list[str]:
         return sorted(path.name for path in self.vectors.glob("*.db")) if self.vectors.is_dir() else []

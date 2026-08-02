@@ -242,7 +242,14 @@ stage_extension_copy() {
   if ! cp -r "$src" "$stage"; then cleanup_extension_stage "$stage" "$target"; die 'extension copy staging failed before the current extension was touched' 74; fi
   if ! find "$stage" -type d \( -name .git -o -name __pycache__ -o -name node_modules -o -name out \) -prune -exec rm -rf -- {} +; then cleanup_extension_stage "$stage" "$target"; die 'extension staging cleanup failed before the current extension was touched' 74; fi
   if ! find "$stage" -type f -name '*.vsix' -delete; then cleanup_extension_stage "$stage" "$target"; die 'extension VSIX cleanup failed before the current extension was touched' 74; fi
-  if ! AK_EXTENSION_ID="$AK_EXTENSION_ID" AK_EXTENSION_DISPLAY_NAME="$AK_EXTENSION_DISPLAY_NAME" "$python" -c 'import json,os,sys; f=sys.argv[1]; p=json.load(open(f,encoding="utf-8")); pub,name=os.environ["AK_EXTENSION_ID"].split(".",1); p["publisher"]=pub; p["name"]=name; p["displayName"]=os.environ["AK_EXTENSION_DISPLAY_NAME"]; json.dump(p,open(f,"w",encoding="utf-8"),indent=2,ensure_ascii=False)' "$stage/package.json"; then cleanup_extension_stage "$stage" "$target"; die 'extension identity rewrite failed before the current extension was touched' 74; fi
+  if ! AK_EXTENSION_ID="$AK_EXTENSION_ID" \
+    AK_EXTENSION_DISPLAY_NAME="$AK_EXTENSION_DISPLAY_NAME" \
+    "$python" -c 'import json,os,sys; f=sys.argv[1]; p=json.load(open(f,encoding="utf-8")); pub,name=os.environ["AK_EXTENSION_ID"].split(".",1); p["publisher"]=pub; p["name"]=name; p["displayName"]=os.environ["AK_EXTENSION_DISPLAY_NAME"]; json.dump(p,open(f,"w",encoding="utf-8"),indent=2,ensure_ascii=False)' \
+    "$stage/package.json"
+  then
+    cleanup_extension_stage "$stage" "$target"
+    die 'extension identity rewrite failed before the current extension was touched' 74
+  fi
   if ! verified="$(read_extension_identity "$stage/package.json")" || [ "$verified" != "$AK_EXTENSION_ID" ]; then cleanup_extension_stage "$stage" "$target"; die 'staged extension identity verification failed before the current extension was touched' 74; fi
   if ! verified="$(read_extension_display_name "$stage/package.json")" || [ "$verified" != "$AK_EXTENSION_DISPLAY_NAME" ]; then cleanup_extension_stage "$stage" "$target"; die 'staged extension display-name verification failed before the current extension was touched' 74; fi
   printf '%s' "$stage"
@@ -301,4 +308,3 @@ restore_extension_link_quarantine() {
   if [ -e "$link" ] || [ -L "$link" ]; then AK_EXTENSION_QUARANTINE_ERROR="RECOVERY REQUIRED: extension destination is occupied; preserve the current object and exact master-link quarantine at $quarantine"; return 1; fi
   if ! commit_extension_stage "$python" "$quarantine" "$link" || ! link_matches "$link" "$expected"; then AK_EXTENSION_QUARANTINE_ERROR="RECOVERY REQUIRED: exact master-link quarantine could not be restored at $link"; return 1; fi
 }
-

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 
 from .denials import KaizenDenied
+from .test_data_store import allocate_tracked_work_directory
 
 
 # REPO_ROOT anchors the whole data plane (db, work, exports, manifests). By default it is THIS package's
@@ -26,42 +26,12 @@ DB_PATH = DB_ROOT / "kaizen.db"
 FLEET_DB_PATH = DB_ROOT / "fleet.db"
 NODE_IDENTITY_PATH = DB_ROOT / "node_identity.json"
 WORK_ROOT = AI_ROOT / "work"
-RUNTIME_ROOT = WORK_ROOT / "kaizen-runtime"
-RUNTIME_TMP = RUNTIME_ROOT / "tmp"
+RUNTIME_ROOT = AI_ROOT / "runtime"
 EXPORT_ROOT = DB_ROOT / "exports"
 MANIFEST_ROOT = DB_ROOT / "manifests"
 # Generated assets (e.g. ComfyUI outputs). `AI/generation/` is whitelisted in AI/.gitignore and has its
 # own .gitignore, so the folder stays in the repo tree while its binary contents are ignored.
 GENERATED_ROOT = AI_ROOT / "generation"
-
-
-def _temporary_root() -> Path:
-    """Returns sanctioned temp root (RUNTIME_TMP default, else validated absolute KAIZEN_TEST_TEMP_ROOT under engine AI/work); raises RuntimeError on relative/escaping config. Note: strict resolves at 42-43 assume caller (ensure_runtime_dirs) has created dirs or the env dir pre-exists."""
-    configured = os.environ.get("KAIZEN_TEST_TEMP_ROOT", "").strip()
-    if not configured:
-        return RUNTIME_TMP
-    candidate = Path(configured)
-    if not candidate.is_absolute():
-        raise RuntimeError("KAIZEN_TEST_TEMP_ROOT must be absolute")
-    resolved = candidate.resolve(strict=False)
-    engine_work = (Path(__file__).resolve().parents[1] / "AI" / "work").resolve(strict=False)
-    try:
-        if os.path.commonpath((str(engine_work), str(resolved))) != str(engine_work):
-            raise RuntimeError("KAIZEN_TEST_TEMP_ROOT must stay under the engine AI/work root")
-    except ValueError as error:
-        raise RuntimeError("KAIZEN_TEST_TEMP_ROOT must stay under the engine AI/work root") from error
-    return resolved
-
-
-def ensure_runtime_dirs() -> None:
-    """Idempotently creates runtime dirs AND redirects TEMP/TMP/TMPDIR/SQLITE_TMPDIR process-global env — flag the side effect (relied on by loopback.py)."""
-    temporary = _temporary_root()
-    for path in (DB_ROOT, WORK_ROOT, RUNTIME_ROOT, temporary, EXPORT_ROOT, MANIFEST_ROOT, GENERATED_ROOT):
-        path.mkdir(parents=True, exist_ok=True)
-    os.environ["TEMP"] = str(temporary)
-    os.environ["TMP"] = str(temporary)
-    os.environ["TMPDIR"] = str(temporary)
-    os.environ["SQLITE_TMPDIR"] = str(temporary)
 
 
 def repo_relative(path: Path) -> str:
@@ -130,11 +100,9 @@ def resolve_user_path(
 
 
 def operation_task_dir(name: str) -> Path:
-    """Slugifies name to an fs-safe segment under WORK_ROOT (fallback kaizen-task), creates and returns it; traversal chars neutralized."""
-    safe = re.sub(r"-+", "-", "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in name.strip().lower()))
-    path = WORK_ROOT / (safe or "kaizen-task")
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    """Allocate and persist one ordinary-work directory through the admitted control plane."""
+    result = allocate_tracked_work_directory(work_root=WORK_ROOT, subject=name)
+    return Path(result["path"])
 
 
 def read_text_file(raw_path: str, *, encoding: str = "utf-8-sig") -> str:

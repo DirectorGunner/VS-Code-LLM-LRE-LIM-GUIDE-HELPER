@@ -132,7 +132,7 @@ def probe_capability(
         spawner=spawner, env=env, logger=logger,
     )
     setattr(adapter, "_kaizen_vendor_runtime", str(
-        runtime / "AI" / "work" / "orchestration" / "runtime" / "capability-cache" / "claude-sdk-probe"
+        runtime / "AI" / "runtime" / "orchestration" / "runtime" / "capability-cache" / "claude-sdk-probe"
     ))
     try:
         if model_io_store is None or session_id is None or agent_run_id is None or context_manifest is None:

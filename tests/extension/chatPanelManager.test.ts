@@ -73,6 +73,17 @@ test("one shared poll fans out to all panels and panel creation adds no list req
   assert.deepEqual(h.controllers.map((controller, index) => controller.refreshed - before[index]), [1, 1, 1]);
 });
 
+test("opening history performs one explicit read while initialization remains an automatic poll", async () => {
+  const h = harness();
+  await h.manager.newConversation();
+  await settleUntil(() => h.index.snapshot().revision === 1);
+  assert.equal(h.list.pollCalls, 1);
+  assert.equal(h.list.historyCalls, 0);
+  await h.manager.showHistory();
+  assert.equal(h.list.pollCalls, 1);
+  assert.equal(h.list.historyCalls, 1);
+});
+
 test("persisted accepted identity binds immediately and refreshes past a raced stale index", async () => {
   const h = harness();
   const conversationId = await h.manager.newConversation();

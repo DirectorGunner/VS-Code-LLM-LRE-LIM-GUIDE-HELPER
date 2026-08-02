@@ -5,8 +5,7 @@ A SECONDARY code-invariant net that runs INSIDE Claude Code's own hook chokepoin
 :func:`policy.decide` seam every lane shares. It is the hooked-extension analogue of the
 M5a `claude -p` permission-prompt-tool adapter: same policy engine, different surface.
 
-Ground truth (probe `AI/work/orchestration-v8/probes/P-A-claude/verdict.md`, folded into
-`M-CLAUDE-declaration.md`):
+Measured Claude hook contract:
 
 - PreToolUse ``exit 2`` blocks a tool BEFORE Claude's permission-prompt-tool even runs,
   so this net genuinely precedes the primary gate. The missing-executable probe FAILS OPEN -- the

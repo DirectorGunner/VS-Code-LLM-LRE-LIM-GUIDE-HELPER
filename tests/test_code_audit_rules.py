@@ -7,13 +7,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.code_audit.checks import evaluate_record
 from kaizen_components.code_audit.classification import classify_file
 from kaizen_components.code_audit.tokens import AuditTokenizer, TokenizerUnavailable
 from kaizen_components.code_line_audit_scan import AuditLimits, audit_file
 
 
-WORK_ROOT = Path(__file__).resolve().parents[1] / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 LIMITS = AuditLimits(500, 800, 500, 800, "test", "test", "0" * 64)
 
 
@@ -110,9 +112,9 @@ class AuditRuleBoundariesTest(unittest.TestCase):
         types = {item.finding_type: item.severity for item in findings}
         self.assertEqual(types["directory-name-length"], "SHOULD")
         self.assertEqual(types["repository-path-depth"], "SHOULD")
-        self.assertIn("positional-name", types)
+        self.assertEqual(types["positional-name"], "MUST")
 
-    def test_parts_suffix_is_a_deterministic_positional_name(self) -> None:
+    def test_part_is_positional_only_when_it_is_a_complete_token(self) -> None:
         findings = self._findings("Runtime Part/WorkerPart.py", "value = 1\n")
         positional = {
             (item.path, item.observed)
@@ -123,9 +125,11 @@ class AuditRuleBoundariesTest(unittest.TestCase):
             positional,
             {
                 ("Runtime Part", "Runtime Part"),
-                ("Runtime Part/WorkerPart.py", "WorkerPart.py"),
             },
         )
+        for name in ("counterpart.py", "spareparts.py", "workerPart.py"):
+            with self.subTest(name=name):
+                self.assertEqual(self._severities(self._findings(name, "value = 1\n"), "positional-name"), [])
 
     def test_python_independence_is_static_and_deterministic(self) -> None:
         valid = self._findings(

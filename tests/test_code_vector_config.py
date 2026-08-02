@@ -7,11 +7,12 @@ import unittest
 from pathlib import Path
 
 from tests._harness import REPO_ROOT
+from tests._fixture_isolation import inherited_test_root
 from kaizen_components.code_vectors.configuration import load_code_vector_configuration
 from kaizen_components.denials import KaizenDenied
 
 
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 VALID_CONFIGURATION = """schema_version = 1
 
 [code_vectors]

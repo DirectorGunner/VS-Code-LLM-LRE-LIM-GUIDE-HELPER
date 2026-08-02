@@ -246,17 +246,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="tiny iteration counts; artifacts go to a temp dir, never the repo")
     parser.add_argument("--out", metavar="DIR",
                         help="write benchmarks.json, BENCHMARKS.md, and readme-section.md here "
-                             "instead of updating docs/ and README.md")
+                             "(must remain beneath the inherited test run)")
     parser.add_argument("--allow-semantic", action="store_true",
                         help="keep embedding-backend env vars and time E4 --semantic if available")
     parser.add_argument("--keep-root", action="store_true",
-                        help="keep the scratch KAIZEN_REPO_ROOT for inspection")
+                        help="report NOT_RUN because strict cleanup forbids retained scratch roots")
     parser.add_argument("--from-json", metavar="PATH",
                         help="skip measuring; re-render all artifacts from an existing results JSON")
     return parser.parse_args(argv)
 def main(argv: list[str] | None = None) -> int:
     """Orchestrates 4 phases → results → artifacts; note --out/--quick/--from-json branches and the TEMP-repoint-into-deleted-bench-root ordering caveat (718-719)."""
     args = parse_args(argv)
+    if args.keep_root:
+        print(json.dumps({
+            "status": "NOT_RUN",
+            "disposition": "retained benchmark roots conflict with outer-only strict cleanup",
+        }, sort_keys=True))
+        return 3
     BENCH_WORK_ROOT.mkdir(parents=True, exist_ok=True)
     if args.quick:
         config = {"write_iterations": 5, "warmup": 1, "scales": [50, 150], "digest_iterations": 5,
@@ -270,11 +276,19 @@ def main(argv: list[str] | None = None) -> int:
     # process TEMP dirs into the bench root, which is deleted at exit.
     if args.out:
         out_dir = Path(args.out).resolve()
+        try:
+            out_dir.relative_to(BENCH_WORK_ROOT.parent)
+        except ValueError as error:
+            raise ValueError("benchmark output must remain beneath KAIZEN_TEST_TEMP_ROOT") from error
+        if out_dir.exists() and (
+            out_dir.is_symlink()
+            or getattr(out_dir, "is_junction", lambda: False)()
+            or Path(os.path.realpath(out_dir)) != out_dir
+        ):
+            raise ValueError("benchmark output must be a physical run-owned directory")
         out_dir.mkdir(parents=True, exist_ok=True)
-    elif args.quick:
-        out_dir = Path(tempfile.mkdtemp(prefix="kaizen-bench-out-", dir=BENCH_WORK_ROOT))
     else:
-        out_dir = None  # full run: docs/ + README in the repo
+        out_dir = Path(tempfile.mkdtemp(prefix="kaizen-bench-out-", dir=BENCH_WORK_ROOT))
 
     if args.from_json:
         results = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
@@ -284,11 +298,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(f"benchmark results JSON is missing required keys: {', '.join(missing)}")
         log(f"re-rendering from {args.from_json} (no measurement)")
     else:
-        bench_root = Path(tempfile.mkdtemp(prefix="kaizen-bench-", dir=BENCH_WORK_ROOT))
-        os.environ["KAIZEN_REPO_ROOT"] = str(bench_root)
-        if not args.allow_semantic:
-            for var in BACKEND_ENV_VARS:
-                os.environ.pop(var, None)
+        bench_root = Path(os.environ["KAIZEN_REPO_ROOT"])
+        if not bench_root.is_dir() or not bench_root.is_relative_to(BENCH_WORK_ROOT.parent):
+            raise ValueError("benchmark repository must be a run-owned child environment overlay")
         _bind_engine()
 
         started = time.perf_counter()
@@ -309,10 +321,7 @@ def main(argv: list[str] | None = None) -> int:
             log("phase 4/4: context recovery")
             context_recovery = phase_context_recovery(digest_at_scale)
         finally:
-            if args.keep_root:
-                log(f"keeping scratch root: {bench_root}")
-            else:
-                shutil.rmtree(bench_root, ignore_errors=True)
+            log("benchmark repository cleanup remains owned by the entrypoint wrapper")
 
         results = {
             "schema": "kaizen-bench/v1",
@@ -332,29 +341,18 @@ def main(argv: list[str] | None = None) -> int:
     section = render_readme_section(results)
     teaser = render_teaser(results)
     svg_charts = render_svg_charts(results)
-    if out_dir is not None:
-        (out_dir / "benchmarks.json").write_text(json_text, encoding="utf-8", newline="\n")
-        (out_dir / "BENCHMARKS.md").write_text(md_text, encoding="utf-8", newline="\n")
-        (out_dir / "readme-section.md").write_text(section + "\n", encoding="utf-8", newline="\n")
-        (out_dir / "teaser-section.md").write_text(teaser + "\n", encoding="utf-8", newline="\n")
-        for name, svg in svg_charts.items():
-            (out_dir / name).write_text(svg, encoding="utf-8", newline="\n")
-        for name in ("benchmarks.json", "BENCHMARKS.md", "readme-section.md", "teaser-section.md",
-                     *svg_charts):
-            print(out_dir / name)
-    else:
-        docs_dir = REPO_ROOT / "docs"
-        images_dir = docs_dir / "images"
-        images_dir.mkdir(parents=True, exist_ok=True)
-        (docs_dir / "benchmarks.json").write_text(json_text, encoding="utf-8", newline="\n")
-        (docs_dir / "BENCHMARKS.md").write_text(md_text, encoding="utf-8", newline="\n")
-        for name, svg in svg_charts.items():
-            (images_dir / name).write_text(svg, encoding="utf-8", newline="\n")
-        replace_heading_section(REPO_ROOT / "README.md", BENCHMARKS_HEADING, section)
-        replace_heading_section(REPO_ROOT / "README.md", TEASER_HEADING, teaser)
-        print(docs_dir / "benchmarks.json")
-        print(docs_dir / "BENCHMARKS.md")
-        for name in svg_charts:
-            print(images_dir / name)
-        print(REPO_ROOT / "README.md")
+    (out_dir / "benchmarks.json").write_text(json_text, encoding="utf-8", newline="\n")
+    (out_dir / "BENCHMARKS.md").write_text(md_text, encoding="utf-8", newline="\n")
+    (out_dir / "readme-section.md").write_text(section + "\n", encoding="utf-8", newline="\n")
+    (out_dir / "teaser-section.md").write_text(teaser + "\n", encoding="utf-8", newline="\n")
+    for name, svg in svg_charts.items():
+        (out_dir / name).write_text(svg, encoding="utf-8", newline="\n")
+    for name in (
+        "benchmarks.json",
+        "BENCHMARKS.md",
+        "readme-section.md",
+        "teaser-section.md",
+        *svg_charts,
+    ):
+        print(out_dir / name)
     return 0

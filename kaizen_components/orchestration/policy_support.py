@@ -669,7 +669,7 @@ class PolicyEngine:
         """Return open approval rows for a session so a reloaded daemon can re-surface them."""
         rows = fetch_all(
             "SELECT id, correlation_id, summary FROM approval_requests "
-            "WHERE session_id = ? AND state = 'open' ORDER BY created_at",
+            "WHERE session_id = ? AND state = 'open' AND is_test = 0 ORDER BY created_at",
             (session_id,),
         )
         return [{"id": row[0], "correlation_id": row[1], "summary": row[2]} for row in rows]

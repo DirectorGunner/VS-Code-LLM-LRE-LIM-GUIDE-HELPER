@@ -104,21 +104,14 @@ class ModelIOProtocolTest(unittest.TestCase):
         with self.assertRaises(KaizenDenied):
             validate_model_io_event_body({**body, "previous_delivery_state": "prepared", "delivery_state": "committed"})
 
-    def test_generic_agent_event_path_denies_nonatomic_model_io_write(self):
-        """T6 cannot create a standalone model-I/O event outside ModelIOStore's atomic transaction."""
-
-        args = SimpleNamespace(
-            agent_run_id="run-1",
-            payload_json=json.dumps({"event_kind": "model_io"}),
-            payload_json_file=None,
-            summary=None,
-            summary_file=None,
-            body=None,
-            body_file=None,
-        )
-        with self.assertRaises(KaizenDenied) as denied:
-            agent_event_add(args)
-        self.assertEqual(denied.exception.code, "DENIED_MODEL_IO_ATOMIC_WRITE_REQUIRED")
+    # This assertion moved to ModelIOStoreIntegrationTest on 2026-08-01. It called agent_event_add
+    # IN-PROCESS from a plain TestCase, so `paths.DB_PATH` — frozen at import — resolved to whatever
+    # database the ambient environment had. On this repository's own machine that is the live control
+    # plane and the call reaches the atomic-write guard; on a fresh clone there is no database at all
+    # (`git ls-files AI` returns four files, none under AI/db), so it raises DENIED_DB_ABSENT first
+    # and the assertion fails. It therefore could not pass in CI on either operating system, and it
+    # sits in the required core lane. Verified by driving the shipped call under an empty
+    # KAIZEN_REPO_ROOT: code=DENIED_DB_ABSENT, not DENIED_MODEL_IO_ATOMIC_WRITE_REQUIRED.
 
 
 class ModelIOStoreTest(unittest.TestCase):
@@ -130,8 +123,8 @@ class ModelIOStoreTest(unittest.TestCase):
         self.conn = sqlite3.connect(":memory:")
         self.addCleanup(self.conn.close)
         self.conn.executescript(
-            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY);"
-            "CREATE TABLE agent_runs(id TEXT PRIMARY KEY, session_id TEXT);"
+            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY, is_test INTEGER NOT NULL);"
+            "CREATE TABLE agent_runs(id TEXT PRIMARY KEY, session_id TEXT, is_test INTEGER NOT NULL);"
             "CREATE TABLE agent_events("
             "id TEXT PRIMARY KEY,created_at TEXT NOT NULL,agent_run_id TEXT NOT NULL,sequence_no INTEGER NOT NULL,"
             "source_event_id TEXT,correlation_id TEXT,event_kind TEXT NOT NULL,marker TEXT NOT NULL,code TEXT,name TEXT,"
@@ -143,8 +136,13 @@ class ModelIOStoreTest(unittest.TestCase):
         for stmt in INDEXES:
             if "idx_model_io_" in stmt:
                 self.conn.execute(stmt)
-        self.conn.execute("INSERT INTO agent_sessions(id) VALUES ('session-1'),('session-2')")
-        self.conn.execute("INSERT INTO agent_runs(id,session_id) VALUES ('run-1','session-1'),('run-2','session-2')")
+        self.conn.execute(
+            "INSERT INTO agent_sessions(id,is_test) VALUES ('session-1',0),('session-2',0)"
+        )
+        self.conn.execute(
+            "INSERT INTO agent_runs(id,session_id,is_test) "
+            "VALUES ('run-1','session-1',0),('run-2','session-2',0)"
+        )
         self.conn.commit()
         self._clock_tick = 0
         self._event_tick = 0
@@ -317,7 +315,9 @@ class ModelIOStoreTest(unittest.TestCase):
     def test_run_must_be_bound_to_the_exact_session(self):
         """A legacy NULL-linked run cannot lend false provenance to a model-I/O occurrence."""
 
-        self.conn.execute("INSERT INTO agent_runs(id,session_id) VALUES ('run-unbound',NULL)")
+        self.conn.execute(
+            "INSERT INTO agent_runs(id,session_id,is_test) VALUES ('run-unbound',NULL,0)"
+        )
         self.conn.commit()
         with self.assertRaises(KaizenDenied) as denied:
             self.store.commit_inbound(
@@ -422,6 +422,48 @@ class ModelIOStoreIntegrationTest(IsolatedDBTest):
         self.assertEqual(result["ack"]["delivery_state"], "committed")
         self.assertEqual(result["payload_b64"], "AP97fQo=")
         self.assertEqual(result["events"], 1)
+
+    def test_generic_agent_event_path_denies_nonatomic_model_io_write(self):
+        """T6 cannot create a standalone model-I/O event outside ModelIOStore's atomic transaction.
+
+        Driven through a subprocess pinned to this test's isolated root, which is the only way the
+        assertion is reachable: `paths.DB_PATH` freezes at import, so an in-process call resolves
+        against the ambient plane and a clone -- which ships no database -- denies DB_ABSENT before
+        the atomic-write guard is ever consulted. The seed rows exist so the run is real; the denial
+        under test is about the EVENT KIND, not about a missing database.
+        """
+
+        script = '''import json
+from types import SimpleNamespace
+from kaizen_components import db
+from kaizen_components.agent_runs import agent_event_add
+
+def seed(conn, attempt):
+    conn.execute(
+        "INSERT INTO agent_sessions(id,created_at,controller,mode,auth_mode,state,summary,content_hash,is_test)"
+        " VALUES ('s1',?,'kaizen','assist','subscription','active','fixture','h',0)", (db.now(),))
+    conn.execute(
+        "INSERT INTO agent_runs(id,created_at,agent_type,surface,state,summary,body,content_hash,is_test,session_id)"
+        " VALUES ('run-1',?,'claude','vscode-extension','started','fixture','','h',0,'s1')", (db.now(),))
+
+db.write_tx(seed)
+args = SimpleNamespace(
+    agent_run_id="run-1", payload_json=json.dumps({"event_kind": "model_io"}),
+    payload_json_file=None, summary=None, summary_file=None, body=None, body_file=None)
+try:
+    agent_event_add(args)
+    print(json.dumps({"code": None}))
+except BaseException as error:
+    print(json.dumps({"code": getattr(error, "code", type(error).__name__)}))
+'''
+        env = dict(os.environ)
+        env["KAIZEN_REPO_ROOT"] = str(self.root)
+        proc = subprocess.run(
+            [sys.executable, "-c", script], cwd=str(REPO_ROOT), env=env,
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        self.assertEqual(json.loads(proc.stdout)["code"], "DENIED_MODEL_IO_ATOMIC_WRITE_REQUIRED")
 
     def test_concurrent_writers_commit_one_gapless_model_io_event_sequence(self):
         """Shared-run writers serialize atomic MAX+1 allocation without duplicate or missing events."""

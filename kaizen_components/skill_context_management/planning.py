@@ -43,7 +43,7 @@ def _plan(args: Any) -> tuple[dict[str, Any], Path]:
         "operation": "skill-context-sync",
         "store_root": str(root),
         "hosts": list(hosts),
-        "is_test": bool(getattr(args, "test", False)),
+        "is_test": False,
         "inventory_hash": inventory_hash,
         "skill_count": len(records),
         "surface_count": sum(len(record["surfaces"]) for record in records),
@@ -156,7 +156,8 @@ def _read_current_rows(
             "SELECT id, skill_name, description, covers_json, skill_md_relpath, skill_sha256, "
             "package_sha256, validation_status, validation_errors_json, publication_status, "
             "publication_reason, content_hash FROM skill_contexts "
-            "WHERE sync_id = ? ORDER BY skill_name",
+            "WHERE sync_id = ? AND EXISTS (SELECT 1 FROM skill_context_syncs root "
+            "WHERE root.id = skill_contexts.sync_id AND root.is_test = 0) ORDER BY skill_name",
             (sync[0],),
         ).fetchall()
     )
@@ -165,7 +166,8 @@ def _read_current_rows(
             "SELECT s.context_id, s.host, s.surface_relpath, s.path_kind, s.validation_status, "
             "s.policy_state, s.content_hash "
             "FROM skill_context_surfaces s JOIN skill_contexts c ON c.id = s.context_id "
-            "WHERE c.sync_id = ? ORDER BY c.skill_name, s.host",
+            "JOIN skill_context_syncs root ON root.id = c.sync_id "
+            "WHERE c.sync_id = ? AND root.is_test = 0 ORDER BY c.skill_name, s.host",
             (sync[0],),
         ).fetchall()
     )

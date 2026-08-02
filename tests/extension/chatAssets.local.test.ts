@@ -92,7 +92,18 @@ const uiText = {
     tokens: (count) => "~" + count + " tokens", tokensUnknown: "size pending",
     tooltip: (path, size, modified) => path + " · " + size + (modified ? " · modified " + modified : ""),
   },
-  modelPlaceholder: { noProvider: "Select a provider first", discovering: "Discovering available models…", discoveryPending: "Model discovery pending", runtimeNotRunning: "Runtime not running", runtimeNotRunningTitle: "Runtime not running. Start it from this model list or Fleet & Engines.", unavailable: "Provider unavailable", noInstalledModels: "No installed models found - Refresh", noAvailableModels: "No available models found - Refresh", providerDefaultPreflight: "Provider default (resolved before prompt)", ready: "Select a model to enable Send" },
+  modelPlaceholder: {
+    noProvider: "Select a provider first",
+    discovering: "Discovering available models…",
+    discoveryPending: "Model discovery pending",
+    runtimeNotRunning: "Runtime not running",
+    runtimeNotRunningTitle: "Runtime not running. Start it from this model list or Fleet & Engines.",
+    unavailable: "Provider unavailable",
+    noInstalledModels: "No installed models found - Refresh",
+    noAvailableModels: "No available models found - Refresh",
+    providerDefaultPreflight: "Provider default (resolved before prompt)",
+    ready: "Select a model to enable Send",
+  },
 };
 const resolveTextPack = () => uiText;
 `;

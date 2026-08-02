@@ -16,10 +16,11 @@ from tests.codex_hooks.support import (
     tempfile,
     threading,
 )
+from tests._fixture_isolation import inherited_test_root
 class CodexHookConfigTestPart1:
     def setUp(self) -> None:
-        work = Path(REPO_ROOT) / "AI" / "work"
-        work.mkdir(parents=True, exist_ok=True)
+        work = inherited_test_root()
+        self._test_root = work.resolve()
         self.root = Path(tempfile.mkdtemp(prefix="codex-hook-config-", dir=str(work))).resolve()
         self.addCleanup(self._cleanup)
         self.sup = Supervisor.__new__(Supervisor)
@@ -30,7 +31,7 @@ class CodexHookConfigTestPart1:
         self.sup._provider_target_capabilities_lock = threading.RLock()
 
     def _cleanup(self) -> None:
-        if self.root.is_dir() and self.root.parent == (Path(REPO_ROOT) / "AI" / "work").resolve():
+        if self.root.is_dir() and self.root.parent == self._test_root:
             shutil.rmtree(self.root)
 
     def test_install_verify_remove_preserves_user_hooks_without_extension_keys(self) -> None:
@@ -242,15 +243,15 @@ class CodexHookRecordTestPart1:
 
 class CodexHookChunkIntegrationTestPart1:
     def setUp(self) -> None:
-        work = Path(REPO_ROOT) / "AI" / "work"
-        work.mkdir(parents=True, exist_ok=True)
+        work = inherited_test_root()
+        self._test_root = work.resolve()
         self.root = Path(tempfile.mkdtemp(prefix="codex-hook-capture-", dir=str(work))).resolve()
         self.addCleanup(self._cleanup)
         rc, result = kaizen(self.root, "K1")
         self.assertEqual(rc, 0, result)
 
     def _cleanup(self) -> None:
-        if self.root.is_dir() and self.root.parent == (Path(REPO_ROOT) / "AI" / "work").resolve():
+        if self.root.is_dir() and self.root.parent == self._test_root:
             shutil.rmtree(self.root)
 
     def test_multichunk_capture_commits_exact_turso_rows_before_small_attestation(self) -> None:
@@ -337,7 +338,7 @@ out.update({
     "events_after_replay": events_after_replay,
     "sessions": sessions,
     "outbox_exists": (
-        Path(ROOT) / "AI" / "work" / "orchestration" / "runtime" / "provider-capture-outbox"
+        Path(ROOT) / "AI" / "runtime" / "orchestration" / "runtime" / "provider-capture-outbox"
     ).exists(),
 })
 '''

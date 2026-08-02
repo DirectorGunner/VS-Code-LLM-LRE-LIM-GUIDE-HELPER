@@ -26,6 +26,7 @@ from .workflow_run import (
     _slug,
     run_workflow,
 )
+from ..legacy_test_rows import product_row_flag
 def _record_run(*, args: Any, url: str, workflow_hash: str, template: str, status: str,
                 prompt_id: str | None, output_paths: list[Path], latency_ms: int | None,
                 seed: str | None, models: list[str], dest_dir: Path, workflow_path: Path,
@@ -38,7 +39,7 @@ def _record_run(*, args: Any, url: str, workflow_hash: str, template: str, statu
     so both lanes produce shape-identical records; only the route row differs."""
     task_id = getattr(args, "task_id", None)
     ab_pair_id = getattr(args, "ab_pair_id", None)
-    is_test = 1 if getattr(args, "test", False) else 0
+    is_test = product_row_flag(args)
     output_artifacts = [(new_id("a"), path) for path in output_paths]
     output_artifact_ids = [aid for aid, _ in output_artifacts]
 
@@ -139,13 +140,14 @@ def comfy_inspect(args: Any) -> dict[str, Any]:
     run_id = getattr(args, "id", None)
     if not run_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id (run id)"}, exit_code=2)
-    row = fetch_one("SELECT * FROM generative_runs WHERE id = ?", (run_id,))
+    row = fetch_one("SELECT * FROM generative_runs WHERE id = ? AND is_test = 0", (run_id,))
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": run_id, "table": "generative_runs"}, exit_code=1)
     columns = [r[1] for r in fetch_all("PRAGMA table_info(generative_runs)")]
     record = dict(zip(columns, row))
     route_row = fetch_one(
-        "SELECT route, runtime_profile, mcp_candidate, mcp_version, ab_pair_id FROM generative_run_routes WHERE run_id = ?",
+        "SELECT route, runtime_profile, mcp_candidate, mcp_version, ab_pair_id "
+        "FROM generative_run_routes WHERE run_id = ? AND is_test = 0",
         (run_id,),
     )
     if route_row is not None:
@@ -164,11 +166,11 @@ def comfy_list(args: Any) -> dict[str, Any]:
     cols = "id, created_at, template, status, workflow_hash, output_dir, summary"
     if task_id:
         rows = fetch_all(
-            f"SELECT {cols} FROM generative_runs WHERE task_id = ? ORDER BY created_at DESC LIMIT ?",
+            f"SELECT {cols} FROM generative_runs WHERE task_id = ? AND is_test = 0 ORDER BY created_at DESC LIMIT ?",
             (task_id, limit),
         )
     else:
-        rows = fetch_all(f"SELECT {cols} FROM generative_runs ORDER BY created_at DESC LIMIT ?", (limit,))
+        rows = fetch_all(f"SELECT {cols} FROM generative_runs WHERE is_test = 0 ORDER BY created_at DESC LIMIT ?", (limit,))
     return {
         "status": "OK",
         "records": [
@@ -181,10 +183,13 @@ def comfy_replay(args: Any) -> dict[str, Any]:
     run_id = getattr(args, "id", None)
     if not run_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id (run to replay)"}, exit_code=2)
-    row = fetch_one("SELECT workflow_artifact_id, template FROM generative_runs WHERE id = ?", (run_id,))
+    row = fetch_one(
+        "SELECT workflow_artifact_id, template FROM generative_runs WHERE id = ? AND is_test = 0",
+        (run_id,),
+    )
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": run_id, "table": "generative_runs"}, exit_code=1)
-    artifact = fetch_one("SELECT path FROM artifacts WHERE id = ?", (row[0],))
+    artifact = fetch_one("SELECT path FROM artifacts WHERE id = ? AND is_test = 0", (row[0],))
     if artifact is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": row[0], "table": "artifacts", "required_action": "the stored workflow artifact is missing"}, exit_code=1)
     workflow_path = REPO_ROOT / artifact[0]
@@ -223,6 +228,7 @@ def comfy_generate(args: Any) -> dict[str, Any]:
 
     Resolves the workflow (placeholder + seed), stores the RESOLVED graph so replay/hash see it,
     then dispatches: api -> run_workflow; mcp -> comfy_mcp.mcp_generate (same recording path)."""
+    product_row_flag(args)
     workflow = _load_workflow(args)
     prompt = getattr(args, "prompt", None)
     if prompt:
@@ -269,6 +275,7 @@ def _parity(api_result: dict[str, Any], mcp_result: dict[str, Any]) -> dict[str,
         "latency_ms": {"api": api_latency, "mcp": mcp_latency, "delta": delta},
     }
 def _write_parity_report(args: Any, ab_pair_id: str, api_result: dict[str, Any], mcp_result: dict[str, Any], parity: dict[str, Any]) -> Path:
+    is_test = product_row_flag(args)
     report_dir = GENERATED_ROOT / "reports"
     report_dir.mkdir(parents=True, exist_ok=True)
     path = report_dir / f"parity-{ab_pair_id}.md"
@@ -287,7 +294,6 @@ def _write_parity_report(args: Any, ab_pair_id: str, api_result: dict[str, Any],
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     artifact_id = new_id("a")
     created = now()
-    is_test = 1 if getattr(args, "test", False) else 0
 
     def op(conn: Any, _attempt: int) -> None:
         _insert_artifact(conn, artifact_id=artifact_id, created=created, task_id=getattr(args, "task_id", None),
@@ -297,6 +303,7 @@ def _write_parity_report(args: Any, ab_pair_id: str, api_result: dict[str, Any],
     return path
 def comfy_ab_run(args: Any) -> dict[str, Any]:
     """Y9: identical workflow + seed through the api then mcp route; write an operational parity report."""
+    product_row_flag(args)
     import copy
 
     workflow = _load_workflow(args)  # DENIED_PATH_REQUIRED first -> bare Y9 stays structured

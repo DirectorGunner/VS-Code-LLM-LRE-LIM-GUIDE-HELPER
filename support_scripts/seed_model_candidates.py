@@ -2,9 +2,8 @@
 """Seed the model-candidate registry (evals/model-candidates.json) into source_locks via S1.
 
 Idempotent: skips candidates whose exact source_id already exists (checked with S2). Use --dry-run
-to print planned actions without writing; it still performs read-only S2 existence probes. Use
---test to mark seeded rows is_test=1 (K7-purgeable). Respects KAIZEN_REPO_ROOT (inherited by the
-kaizen.py subprocesses)."""
+to print planned actions without writing; it still performs read-only S2 existence probes. Respects
+KAIZEN_REPO_ROOT (inherited by the kaizen.py subprocesses)."""
 
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ import argparse
 import json
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -44,10 +42,9 @@ def _exists(source_id: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Seed missing candidates via S1, honoring dry-run/test; return 1 on failure or 2 on bad input."""
+    """Seed missing candidates via S1, honoring dry-run; return 1 on failure or 2 on bad input."""
     parser = argparse.ArgumentParser(description="Seed the model-candidate registry into source_locks.")
     parser.add_argument("--dry-run", action="store_true", help="print planned actions without writing")
-    parser.add_argument("--test", action="store_true", help="mark seeded records is_test=1 (K7-purgeable)")
     args = parser.parse_args(argv)
 
     try:
@@ -75,18 +72,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print(f"would add: {sid} [{cand['authority_tier']}] {cand['license']} -> {cand['url']}")
             continue
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as handle:
-            handle.write(cand["notes"])
-            body_file = handle.name
-        try:
-            call = ["S1", "--source-id", sid, "--authority-tier", cand["authority_tier"],
-                    "--url-or-repository", cand["url"], "--version-or-commit", cand["version_or_commit"],
-                    "--license", cand["license"], "--summary", summary, "--body-file", body_file]
-            if args.test:
-                call.append("--test")
-            rc, payload = _kaizen(*call)
-        finally:
-            Path(body_file).unlink(missing_ok=True)
+        call = ["S1", "--source-id", sid, "--authority-tier", cand["authority_tier"],
+                "--url-or-repository", cand["url"], "--version-or-commit", cand["version_or_commit"],
+                "--license", cand["license"], "--summary", summary, "--body", cand["notes"]]
+        rc, payload = _kaizen(*call)
         if rc == 0 and payload.get("status") == "OK":
             print(f"added: {sid} ({payload.get('id')})")
             created += 1

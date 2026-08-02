@@ -14,8 +14,8 @@ public exact-target envelope without adding another table:
 - ``probed_at``              -- the UTC instant the probe completed (surfaces staleness in the wire shape).
 
 Writes are per-engine (``upsert_snapshot``) so one slow engine never blocks persisting the others. This
-is a rebuildable derived cache, not history: an upsert REPLACES the row. is_test flows through the
-ADDITIVE path so live-test rows purge under K7.
+is a rebuildable derived cache, not history: an upsert REPLACES the row. The retained legacy
+``is_test`` marker is read-excluded and rejects new test writes.
 """
 
 from __future__ import annotations
@@ -379,6 +379,8 @@ def _upsert_snapshot(
     probed_at: str | None = None,
     test: bool = False,
 ) -> dict[str, Any]:
+    if test:
+        raise ValueError("legacy is_test writes are retired; use the retained tests table")
     stamped = probed_at or now()
     # Casing normalization (ARC-039): the stored key is casefolded on a win32 drive-letter root so a later
     # read under the other drive-letter casing still hits this row. The composite PK collapses to one row per
@@ -394,15 +396,20 @@ def _upsert_snapshot(
             "probed_at": stamped,
         }
     )
-    is_test = 1 if test else 0
-
     def op(conn: Any, _attempt: int) -> None:
-        conn.execute(
-            "INSERT OR REPLACE INTO capability_snapshots "
+        cursor = conn.execute(
+            "INSERT INTO capability_snapshots "
             "(workspace_root, engine_id, snapshot_json, endpoint_config_hash, probed_at, content_hash, is_test) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (stored_root, engine_id, snapshot_json, endpoint_config_hash, stamped, content_hash, is_test),
+            "VALUES (?, ?, ?, ?, ?, ?, 0) "
+            "ON CONFLICT(workspace_root, engine_id) DO UPDATE SET "
+            "snapshot_json=excluded.snapshot_json, "
+            "endpoint_config_hash=excluded.endpoint_config_hash, "
+            "probed_at=excluded.probed_at, content_hash=excluded.content_hash "
+            "WHERE capability_snapshots.is_test = 0",
+            (stored_root, engine_id, snapshot_json, endpoint_config_hash, stamped, content_hash),
         )
+        if getattr(cursor, "rowcount", 1) != 1:
+            raise ValueError("a retained legacy test snapshot occupies this identity")
 
     write_tx(op)
     return {"probed_at": stamped, "content_hash": content_hash}
@@ -472,10 +479,10 @@ def read_snapshots(workspace_root: str) -> dict[str, dict[str, Any]]:
             raise RuntimeError("capability snapshot schema identity mismatch")
         sql = (
             "SELECT engine_id, snapshot_json, endpoint_config_hash, probed_at "
-            "FROM capability_snapshots WHERE workspace_root = ? COLLATE NOCASE"
+            "FROM capability_snapshots WHERE workspace_root = ? COLLATE NOCASE AND is_test = 0"
             if nocase else
             "SELECT engine_id, snapshot_json, endpoint_config_hash, probed_at "
-            "FROM capability_snapshots WHERE workspace_root = ?"
+            "FROM capability_snapshots WHERE workspace_root = ? AND is_test = 0"
         )
         return list(conn.execute(sql, (normalized,)).fetchall())
 

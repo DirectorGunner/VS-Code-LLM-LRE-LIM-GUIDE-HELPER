@@ -182,14 +182,19 @@ def _add(args: Any, *, tailnet_probe=None) -> dict[str, Any]:
     created = now()
     lanes_json = json.dumps(lanes)
     content_hash = utc_text_hash({"id": record_id, "base_url": base_url, "lanes": lanes, "model": model, "priority": priority})
-    is_test = 1 if getattr(args, "test", False) else 0
+    if getattr(args, "test", False):
+        raise KaizenDenied(
+            "DENIED_LEGACY_TEST_SURFACE_RETIRED",
+            {"required_action": "write test data through the retained tests table"},
+            exit_code=2,
+        )
 
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
             "INSERT INTO backend_endpoints "
             "(id, created_at, node_id, base_url, lanes, model, priority, health, last_probe, enabled, content_hash, is_test) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, ?, ?)",
-            (record_id, created, node_id, base_url, lanes_json, model, priority, content_hash, is_test),
+            (record_id, created, node_id, base_url, lanes_json, model, priority, content_hash, 0),
         )
 
     write_tx(op)
@@ -235,8 +240,11 @@ _SELECT_COLS = (
 
 def list_endpoints(*, limit: int | None = None, enabled_only: bool = False) -> list[dict[str, Any]]:
     """Endpoint rows ordered (priority ASC, created_at ASC) -- lowest priority int is tried first."""
-    where = "WHERE enabled = 1 " if enabled_only else ""
-    sql = f"SELECT {_SELECT_COLS} FROM backend_endpoints {where}ORDER BY priority ASC, created_at ASC"
+    enabled_filter = " AND enabled = 1" if enabled_only else ""
+    sql = (
+        f"SELECT {_SELECT_COLS} FROM backend_endpoints WHERE is_test = 0{enabled_filter} "
+        "ORDER BY priority ASC, created_at ASC"
+    )
     if limit is not None:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
             raise KaizenDenied(
@@ -271,7 +279,10 @@ def _remove(args: Any) -> dict[str, Any]:
             {"required_action": "pass --id <endpoint_id> (list them with B8 --action list)"},
             exit_code=2,
         )
-    existing = fetch_one("SELECT id FROM backend_endpoints WHERE id = ?", (endpoint_id,))
+    existing = fetch_one(
+        "SELECT id FROM backend_endpoints WHERE id = ? AND is_test = 0",
+        (endpoint_id,),
+    )
     if existing is None:
         raise KaizenDenied(
             "DENIED_BACKEND_NOT_FOUND",
@@ -280,7 +291,7 @@ def _remove(args: Any) -> dict[str, Any]:
         )
 
     def op(conn: Any, _attempt: int) -> None:
-        conn.execute("DELETE FROM backend_endpoints WHERE id = ?", (endpoint_id,))
+        conn.execute("DELETE FROM backend_endpoints WHERE id = ? AND is_test = 0", (endpoint_id,))
 
     write_tx(op)
     _BREAKER.pop(endpoint_id, None)
@@ -332,7 +343,10 @@ def _probe(args: Any) -> dict[str, Any]:
     """Probes --id one (incl. disabled) or all enabled endpoints; UPDATEs health+last_probe; never raises per-endpoint."""
     endpoint_id = getattr(args, "id", None)
     if endpoint_id:
-        row = fetch_one(f"SELECT {_SELECT_COLS} FROM backend_endpoints WHERE id = ?", (endpoint_id,))
+        row = fetch_one(
+            f"SELECT {_SELECT_COLS} FROM backend_endpoints WHERE id = ? AND is_test = 0",
+            (endpoint_id,),
+        )
         if row is None:
             raise KaizenDenied(
                 "DENIED_BACKEND_NOT_FOUND",
@@ -351,7 +365,8 @@ def _probe(args: Any) -> dict[str, Any]:
 
         def op(conn: Any, _attempt: int, _rid=row["id"], _h=health, _at=probed_at) -> None:
             conn.execute(
-                "UPDATE backend_endpoints SET health = ?, last_probe = ? WHERE id = ?",
+                "UPDATE backend_endpoints SET health = ?, last_probe = ? "
+                "WHERE id = ? AND is_test = 0",
                 (_h, _at, _rid),
             )
 

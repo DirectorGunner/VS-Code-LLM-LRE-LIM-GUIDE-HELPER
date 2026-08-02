@@ -95,7 +95,8 @@ def _linked_event_violations(conn: Any, entry: Mapping[str, Any], payload: bytes
 
     run = conn.execute(
         "SELECT r.session_id,s.controller FROM agent_runs r "
-        "JOIN agent_sessions s ON s.id = r.session_id WHERE r.id = ?",
+        "JOIN agent_sessions s ON s.id = r.session_id "
+        "WHERE r.id = ? AND r.is_test = 0 AND s.is_test = 0",
         (entry["agent_run_id"],),
     ).fetchone()
     if run is None or run[0] != entry["session_id"] or run[1] not in ("driven", "observed"):
@@ -148,7 +149,8 @@ def _linked_event_violations(conn: Any, entry: Mapping[str, Any], payload: bytes
         },
     }
     rows = conn.execute(
-        f"SELECT {_AGENT_EVENT_SELECT} FROM agent_events WHERE id IN (?,?)",
+        f"SELECT {_AGENT_EVENT_SELECT} FROM agent_events WHERE id IN (?,?) AND EXISTS ("
+        "SELECT 1 FROM agent_runs r WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
         (entry["created_event_id"], entry["projected_event_id"]),
     ).fetchall()
     fields = _AGENT_EVENT_SELECT.split(",")
@@ -208,7 +210,9 @@ def _pair_ack(
 def _existing_rows(conn: Any, event: Mapping[str, Any]) -> list[dict[str, Any]]:
     rows: list[tuple[Any, ...]] = []
     ingress = conn.execute(
-        f"SELECT {_SELECT} FROM provider_io_entries WHERE ingress_event_id = ?",
+        f"SELECT {_SELECT} FROM provider_io_entries WHERE ingress_event_id = ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = provider_io_entries.agent_run_id AND r.is_test = 0)",
         (event["ingress_event_id"],),
     ).fetchone()
     if ingress is not None:
@@ -216,7 +220,9 @@ def _existing_rows(conn: Any, event: Mapping[str, Any]) -> list[dict[str, Any]]:
     if event.get("source_event_id"):
         source = conn.execute(
             f"SELECT {_SELECT} FROM provider_io_entries WHERE transport_id = ? "
-            "AND vendor_session_root_id = ? AND source_event_id = ?",
+            "AND vendor_session_root_id = ? AND source_event_id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = provider_io_entries.agent_run_id AND r.is_test = 0)",
             (event["transport_id"], event["vendor_session_root_id"], event["source_event_id"]),
         ).fetchone()
         if source is not None and (not rows or source[0] != rows[0][0]):
@@ -268,7 +274,8 @@ def _record_in_tx(
     projection_event = {**dict(event), "display_text": display_text}
     run = conn.execute(
         "SELECT r.session_id,s.controller FROM agent_runs r "
-        "JOIN agent_sessions s ON s.id = r.session_id WHERE r.id = ?",
+        "JOIN agent_sessions s ON s.id = r.session_id "
+        "WHERE r.id = ? AND r.is_test = 0 AND s.is_test = 0",
         (agent_run_id,),
     ).fetchone()
     if run is None or run[0] != session_id:
@@ -300,7 +307,10 @@ def _record_in_tx(
     supersedes = event.get("supersedes_provider_io_id")
     if supersedes:
         prior = conn.execute(
-            "SELECT session_id FROM provider_io_entries WHERE id = ?", (supersedes,),
+            "SELECT session_id FROM provider_io_entries WHERE id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = provider_io_entries.agent_run_id AND r.is_test = 0)",
+            (supersedes,),
         ).fetchone()
         if prior is None or prior[0] != session_id:
             _deny(

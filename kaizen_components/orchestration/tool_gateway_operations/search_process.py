@@ -301,7 +301,7 @@ class ToolGatewaySearchProcessPart:
 
     def _prepare_process_env(self) -> dict[str, str]:
         """Create the private runtime directory and return the scrubbed child environment."""
-        runtime = self.workspace_root / "AI" / "work" / "orchestration" / "tool-runtime"
+        runtime = self.workspace_root / "AI" / "runtime" / "orchestration" / "tool-runtime"
         runtime.mkdir(parents=True, exist_ok=True)
         keep = ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SystemDrive")
         base = {key: os.environ[key] for key in keep if key in os.environ}
@@ -314,6 +314,11 @@ class ToolGatewaySearchProcessPart:
             "TEMP": runtime_text,
             "TMP": runtime_text,
             "TMPDIR": runtime_text,
+            "SQLITE_TMPDIR": runtime_text,
+            "XDG_CACHE_HOME": runtime_text,
+            "PYTHONPYCACHEPREFIX": str(runtime / "pycache"),
+            "NPM_CONFIG_CACHE": str(runtime / "npm-cache"),
+            "NODE_REPL_HISTORY": str(runtime / "node_repl_history"),
         })
         return children.compose_child_env(base)
 

@@ -269,7 +269,8 @@ class ToolGatewayTestPart1:
         allowed = {
             "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SystemDrive",
             "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR",
-            "PYTHONUTF8", "PYTHONIOENCODING",
+            "PYTHONUTF8", "PYTHONIOENCODING", "SQLITE_TMPDIR", "XDG_CACHE_HOME",
+            "PYTHONPYCACHEPREFIX", "NPM_CONFIG_CACHE", "NODE_REPL_HISTORY",
         }
         interpreter_added = {"LC_CTYPE"} if os.name == "posix" else set()
         self.assertLessEqual(
@@ -283,9 +284,15 @@ class ToolGatewayTestPart1:
             self.assertNotEqual(observed["LC_CTYPE"], secrets["LC_CTYPE"])
         else:
             self.assertNotIn("LC_CTYPE", observed)
-        runtime = (self.root / "AI" / "work" / "orchestration" / "tool-runtime").resolve()
-        for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR"):
+        runtime = (self.root / "AI" / "runtime" / "orchestration" / "tool-runtime").resolve()
+        for key in (
+            "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR",
+            "SQLITE_TMPDIR", "XDG_CACHE_HOME",
+        ):
             self.assertEqual(Path(observed[key]).resolve(), runtime)
+        self.assertEqual(Path(observed["PYTHONPYCACHEPREFIX"]).resolve(), runtime / "pycache")
+        self.assertEqual(Path(observed["NPM_CONFIG_CACHE"]).resolve(), runtime / "npm-cache")
+        self.assertEqual(Path(observed["NODE_REPL_HISTORY"]).resolve(), runtime / "node_repl_history")
         self.assertEqual(observed["PYTHONUTF8"], "1")
         self.assertEqual(observed["PYTHONIOENCODING"], "utf-8")
 

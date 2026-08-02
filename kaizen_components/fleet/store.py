@@ -11,7 +11,8 @@ pidfile (failure register #21). Ordering invariants encoded here:
 - the per-node ``max_seen_epoch`` watermark is persisted in **kaizen.db** (never exchanged), never in
   fleet.db -- so a hub restored from an old snapshot is detectable. M10b ENFORCES the regression
   check (``_check_epoch_regression``): on a hub-attached store, a reduced epoch below the stored
-  watermark ⇒ ``DENIED_EPOCH_REGRESSION`` (hub-restore suspected; re-bootstrap per runbooks/hub.md),
+  watermark ⇒ ``DENIED_EPOCH_REGRESSION`` (hub-restore suspected; re-bootstrap per
+  extension/runbooks/hub.md),
   with a one-shot ``KAIZEN_FLEET_ACCEPT_EPOCH_REGRESSION=1`` operator override. A local store
   (labs/tests) never refuses.
 
@@ -23,9 +24,11 @@ NOT import ``db.connect`` (that is bound to kaizen.db). ``db.set_setting`` IS im
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from ..denials import KaizenDenied
+from ..paths import FLEET_DB_PATH
 from .coordination_store.events_and_nodes import FleetStoreEventsAndNodes
 from .coordination_store.sync_and_digest import FleetStoreSyncAndDigest
 from .store_support import _now, identity
@@ -67,5 +70,34 @@ def open_store_breakglass(**kwargs: Any) -> FleetStore:
         )
     return FleetStore(**kwargs)
 
-__all__ = ["FleetStore", "daemon_is_live", "open_store_breakglass"]
+
+def open_store_readonly(**kwargs: Any) -> FleetStore:
+    """Open an existing fleet plane read-only; never initialize or repair missing state."""
+    db_path = Path(kwargs.get("db_path", FLEET_DB_PATH))
+    if not db_path.is_file():
+        raise KaizenDenied(
+            "DENIED_FLEET_DB_MISSING",
+            {"required_action": "run an explicit fleet write/start operation to initialize the fleet plane"},
+            exit_code=2,
+        )
+    sidecars = [
+        str(path)
+        for suffix in ("-wal", "-shm", "-journal")
+        if (path := Path(str(db_path) + suffix)).exists()
+    ]
+    if sidecars:
+        raise KaizenDenied(
+            "DENIED_FLEET_RECOVERY_REQUIRED",
+            {
+                "sidecars": sidecars,
+                "required_action": "run an explicit fleet recovery/start operation before existing-only reads",
+            },
+            exit_code=2,
+        )
+    options = dict(kwargs)
+    options["readonly"] = True
+    return FleetStore(**options)
+
+
+__all__ = ["FleetStore", "daemon_is_live", "open_store_breakglass", "open_store_readonly"]
 

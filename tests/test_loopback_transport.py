@@ -12,10 +12,8 @@ import hashlib
 import io
 import json
 import os
-import shutil
 import socket
 import stat
-import tempfile
 import threading
 import time
 import unittest
@@ -99,7 +97,7 @@ class PipeExistsTest(unittest.TestCase):
 class LoopbackFairnessTest(unittest.TestCase):
     @unittest.skipIf(loopback.IS_WINDOWS or not hasattr(socket, "AF_UNIX"), "POSIX UDS path limit")
     def test_overlong_uds_path_falls_back_to_advertised_tcp(self) -> None:
-        scratch_root = Path(tempfile.mkdtemp(prefix="loopback-fallback-", dir=Path("AI/work")))
+        scratch_root = self.enterContext(temp_test_root(prefix="loopback-fallback-"))
         runtime = scratch_root / ("u" * 160)
         runtime.mkdir()
         self.assertGreater(len(os.fsencode(runtime / "control.sock")), 108)
@@ -125,10 +123,9 @@ class LoopbackFairnessTest(unittest.TestCase):
             )
         finally:
             server.stop()
-            shutil.rmtree(scratch_root, ignore_errors=True)
 
     def test_failed_uds_bind_preserves_foreign_endpoint_and_refuses_tcp_fallback(self) -> None:
-        scratch_root = Path(tempfile.mkdtemp(prefix="loopback-foreign-", dir=Path("AI/work")))
+        scratch_root = self.enterContext(temp_test_root(prefix="loopback-foreign-"))
         runtime = scratch_root / "runtime"
         runtime.mkdir()
         socket_path = runtime / "control.sock"
@@ -152,26 +149,22 @@ class LoopbackFairnessTest(unittest.TestCase):
             start_tcp.assert_not_called()
         finally:
             server.stop()
-            shutil.rmtree(scratch_root, ignore_errors=True)
 
     def test_control_address_rejects_non_loopback_hosts_and_invalid_ports(self) -> None:
-        scratch_root = Path(tempfile.mkdtemp(prefix="loopback-address-", dir=Path("AI/work")))
+        scratch_root = self.enterContext(temp_test_root(prefix="loopback-address-"))
         runtime = scratch_root / "runtime"
         runtime.mkdir()
-        try:
-            with mock.patch.object(loopback, "IS_WINDOWS", False), \
-                 mock.patch.object(loopback, "_client_tcp") as client:
-                for address in ("localhost:1234", "192.0.2.1:1234", "127.0.0.1:0", "127.0.0.1:65536"):
-                    with self.subTest(address=address):
-                        (runtime / "control.addr").write_text(address, encoding="utf-8")
-                        with self.assertRaisesRegex(ConnectionError, "invalid loopback address file"):
-                            loopback.send_request(scratch_root, runtime, {"op": "ping", "token": "token"})
-                client.assert_not_called()
-        finally:
-            shutil.rmtree(scratch_root, ignore_errors=True)
+        with mock.patch.object(loopback, "IS_WINDOWS", False), \
+             mock.patch.object(loopback, "_client_tcp") as client:
+            for address in ("localhost:1234", "192.0.2.1:1234", "127.0.0.1:0", "127.0.0.1:65536"):
+                with self.subTest(address=address):
+                    (runtime / "control.addr").write_text(address, encoding="utf-8")
+                    with self.assertRaisesRegex(ConnectionError, "invalid loopback address file"):
+                        loopback.send_request(scratch_root, runtime, {"op": "ping", "token": "token"})
+            client.assert_not_called()
 
     def test_tcp_hardening_failure_closes_listener_removes_address_and_resets_state(self) -> None:
-        scratch_root = Path(tempfile.mkdtemp(prefix="loopback-tcp-hardening-", dir=Path("AI/work")))
+        scratch_root = self.enterContext(temp_test_root(prefix="loopback-tcp-hardening-"))
         runtime = scratch_root / "runtime"
         runtime.mkdir()
         server = loopback.LoopbackServer(scratch_root, runtime, "token", lambda request: request)
@@ -189,10 +182,9 @@ class LoopbackFairnessTest(unittest.TestCase):
             self.assertIsNone(server.address)
         finally:
             server.stop()
-            shutil.rmtree(scratch_root, ignore_errors=True)
 
     def test_tcp_thread_start_failure_closes_listener_removes_address_and_resets_state(self) -> None:
-        scratch_root = Path(tempfile.mkdtemp(prefix="loopback-tcp-thread-", dir=Path("AI/work")))
+        scratch_root = self.enterContext(temp_test_root(prefix="loopback-tcp-thread-"))
         runtime = scratch_root / "runtime"
         runtime.mkdir()
         server = loopback.LoopbackServer(scratch_root, runtime, "token", lambda request: request)
@@ -210,11 +202,10 @@ class LoopbackFairnessTest(unittest.TestCase):
             self.assertIsNone(server.address)
         finally:
             server.stop()
-            shutil.rmtree(scratch_root, ignore_errors=True)
 
     def test_two_parked_long_polls_do_not_starve_control_request(self) -> None:
-        scratch_root = Path(tempfile.mkdtemp(prefix="loopback-p0-", dir=Path("AI/work")))
-        runtime = scratch_root / "AI" / "work" / "orchestration" / "runtime"
+        scratch_root = self.enterContext(temp_test_root(prefix="loopback-p0-"))
+        runtime = scratch_root / "AI" / "runtime" / "orchestration" / "runtime"
         runtime.mkdir(parents=True)
         release = threading.Event()
         two_parked = threading.Event()
@@ -265,7 +256,6 @@ class LoopbackFairnessTest(unittest.TestCase):
             for thread in poll_threads:
                 thread.join(timeout=5.0)
             server.stop()
-            shutil.rmtree(scratch_root, ignore_errors=True)
         self.assertEqual(len(poll_results), 2)
 
 
@@ -283,6 +273,16 @@ class FunnelTokenPermissionTest(unittest.TestCase):
 
         ``Path.write_text`` opens through the C-level ``io`` layer and never calls ``os.open``, so
         an empty recording is itself the pre-fix signature rather than a silent pass.
+
+        ``vector_funnel.os`` *is* the ``os`` module, so the patch is process-wide for its duration,
+        and POSIX notices. ``os.supports_dir_fd`` is a frozenset of the exact function OBJECTS the
+        platform accepts a ``dir_fd`` argument for, so a wrapper drops out of it by identity --
+        whereupon ``workspace_path_io/binding_reads.py:110-113`` refuses the workspace binding with
+        "required POSIX dir-fd path authority is unavailable" and ``run_funnel`` returns 2. Windows
+        binds its roots through the Win32 branch and never consults that set, which is why the
+        omission stayed invisible until the suite met a real kernel. The wrapper forwards
+        ``**kwargs`` to the real ``os.open`` and therefore genuinely does support ``dir_fd``, so
+        declaring it is restoring a capability the recording removed, not granting one it lacks.
         """
         recorded: list = []
         real_open = os.open
@@ -291,7 +291,15 @@ class FunnelTokenPermissionTest(unittest.TestCase):
             recorded.append((path, flags, mode))
             return real_open(path, flags, mode, **kwargs)
 
-        return recorded, mock.patch.object(vector_funnel.os, "open", recording_open)
+        dir_fd_capable = frozenset(os.supports_dir_fd | {recording_open})
+
+        @contextlib.contextmanager
+        def patcher():
+            with mock.patch.object(vector_funnel.os, "open", recording_open), \
+                 mock.patch.object(os, "supports_dir_fd", dir_fd_capable):
+                yield
+
+        return recorded, patcher()
 
     def _only_open_of(self, recorded: list, path: Path) -> tuple[int, int]:
         matches = [
@@ -487,26 +495,31 @@ class FunnelLifetimeLockTest(_FunnelRunHarness):
             runtime = guard_path(root / "runtime", test_root=root)
             runtime.mkdir()
             shard = guard_path(root / "evidence.db", test_root=root)
-            holder = WorkspacePathAuthority(runtime)
-            self.addCleanup(holder.close)
-            held = holder.acquire_process_lock(vector_funnel.LOCKFILE_NAME)
-            self.addCleanup(held.close)
-            # The incumbent's published identity is what the loser reports; it is evidence, not authority.
-            (runtime / vector_funnel.PIDFILE_NAME).write_text(
-                json.dumps({"format": vector_funnel.FUNNEL_PROTOCOL, "corpus_id": "evidence",
-                            "pid": os.getpid(), "nonce": "incumbent-nonce"}),
-                encoding="utf-8",
-            )
-            seen: dict = {}
-            buffer = io.StringIO()
-            with contextlib.redirect_stderr(buffer):
-                code = self._run(runtime, shard, seen)
-            self.assertEqual(code, 2, "a second opener must be refused")
-            denial = json.loads(buffer.getvalue().strip().splitlines()[-1])
-            self.assertEqual(denial["code"], "DENIED_VECTOR_FUNNEL_LIVE", denial)
-            self.assertEqual(denial["nonce"], "incumbent-nonce", "the denial names the incumbent it lost to")
-            self.assertNotIn("constructed", seen,
-                             "the loser must not open the shard: the lock is claimed before the corpus row")
+            with WorkspacePathAuthority(runtime) as holder:
+                held = holder.acquire_process_lock(vector_funnel.LOCKFILE_NAME)
+                try:
+                    # The incumbent's published identity is what the loser reports; it is evidence, not authority.
+                    (runtime / vector_funnel.PIDFILE_NAME).write_text(
+                        json.dumps({"format": vector_funnel.FUNNEL_PROTOCOL, "corpus_id": "evidence",
+                                    "pid": os.getpid(), "nonce": "incumbent-nonce"}),
+                        encoding="utf-8",
+                    )
+                    seen: dict = {}
+                    buffer = io.StringIO()
+                    with contextlib.redirect_stderr(buffer):
+                        code = self._run(runtime, shard, seen)
+                    self.assertEqual(code, 2, "a second opener must be refused")
+                    denial = json.loads(buffer.getvalue().strip().splitlines()[-1])
+                    self.assertEqual(denial["code"], "DENIED_VECTOR_FUNNEL_LIVE", denial)
+                    self.assertEqual(
+                        denial["nonce"], "incumbent-nonce", "the denial names the incumbent it lost to",
+                    )
+                    self.assertNotIn(
+                        "constructed", seen,
+                        "the loser must not open the shard: the lock is claimed before the corpus row",
+                    )
+                finally:
+                    held.close()
 
     def test_a_stale_identity_naming_a_live_pid_no_longer_blocks_a_successor(self) -> None:
         """PID reuse: the recorded pid is alive but belongs to some unrelated process.

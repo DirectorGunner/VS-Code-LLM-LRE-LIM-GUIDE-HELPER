@@ -33,7 +33,7 @@ class BenchSmokeTest(unittest.TestCase):
         readme_before = _sha(REPO_ROOT / "README.md")
         docs_before = _sha(REPO_ROOT / "docs" / "BENCHMARKS.md")
         out_dir = Path(tempfile.mkdtemp(prefix="kaizen-bench-test-"))
-        self.addCleanup(shutil.rmtree, out_dir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, out_dir)
 
         proc = subprocess.run(
             [sys.executable, str(BENCH), "--quick", "--out", str(out_dir)],
@@ -85,13 +85,46 @@ class BenchSmokeTest(unittest.TestCase):
         self.assertIsNone(re.search(r"[A-Za-z]:\\+Users", raw), "Windows home path leaked")
         self.assertNotIn("/home/", raw)
 
+    def test_benchmark_rejects_retention_and_external_output(self):
+        retained = subprocess.run(
+            [sys.executable, str(BENCH), "--keep-root"],
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+            timeout=60,
+        )
+        self.assertEqual(retained.returncode, 3, retained.stdout + retained.stderr)
+        self.assertIn('\"status\": \"NOT_RUN\"', retained.stdout)
+        outside = REPO_ROOT / "benchmark-output-must-not-exist"
+        self.assertFalse(outside.exists())
+        refused = subprocess.run(
+            [sys.executable, str(BENCH), "--quick", "--out", str(outside)],
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+            timeout=60,
+        )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("benchmark output must remain beneath", refused.stderr)
+        self.assertFalse(outside.exists())
+
+    def test_benchmark_source_uses_child_environment_without_repo_doc_writes(self):
+        source = BENCH.read_text(encoding="utf-8")
+        reporting = (REPO_ROOT / "tests" / "benchmark_runtime" / "reporting.py").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn("env=_environment", source)
+        self.assertNotIn('os.environ["KAIZEN_REPO_ROOT"] =', reporting)
+        self.assertNotIn("os.environ.pop", reporting)
+        self.assertNotIn('REPO_ROOT / "docs"', reporting)
+
 
 class ReplaceHeadingSectionTest(unittest.TestCase):
     """The heading-delimited README injector (replaces marker-comment regions)."""
 
     def _write(self, text: str) -> Path:
         d = Path(tempfile.mkdtemp(prefix="kaizen-heading-"))
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, d)
         p = d / "README.md"
         p.write_text(text, encoding="utf-8", newline="\n")
         return p

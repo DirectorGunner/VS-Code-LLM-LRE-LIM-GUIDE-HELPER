@@ -73,18 +73,16 @@ class SkillContextTestPart1:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"skillOverrides": states}), encoding="utf-8")
 
-    def plan(self, *, test: bool = False, hosts: tuple[str, ...] = ()) -> dict:
+    def plan(self, *, hosts: tuple[str, ...] = ()) -> dict:
         args = ["SK6", "--action", "plan", "--store-root", str(self.store)]
         for host in hosts:
             args.extend(("--host", host))
-        if test:
-            args.append("--test")
         rc, payload = self.kz(*args)
         self.assertEqual(rc, 0, payload)
         return payload
 
-    def apply(self, *, test: bool = False, hosts: tuple[str, ...] = ()) -> dict:
-        plan = self.plan(test=test, hosts=hosts)
+    def apply(self, *, hosts: tuple[str, ...] = ()) -> dict:
+        plan = self.plan(hosts=hosts)
         args = [
             "skill-context-sync",
             "--action",
@@ -96,8 +94,6 @@ class SkillContextTestPart1:
         ]
         for host in hosts:
             args.extend(("--host", host))
-        if test:
-            args.append("--test")
         rc, payload = self.kz(*args)
         self.assertEqual(rc, 0, payload)
         return payload

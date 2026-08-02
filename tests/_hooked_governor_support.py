@@ -26,17 +26,22 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from tests._harness import REPO_ROOT
+from tests._fixture_isolation import inherited_test_root
 
 sys.path.insert(0, str(REPO_ROOT))
 
 from kaizen_components.denials import KaizenDenied  # noqa: E402
 from kaizen_components.orchestration import claude_hook_shim, hooked, policy  # noqa: E402
+from kaizen_components.workspace_allocation import (  # noqa: E402
+    allocate_test_component,
+    cleanup_test_component,
+    resolve_test_context,
+)
 
 SHIM = str(REPO_ROOT / "kaizen_components" / "orchestration" / "claude_hook_shim.py")
 
@@ -141,7 +146,10 @@ _RECORDER_PREAMBLE = (
     "    return policy.PolicyEngine(list(protected), list(rules), [])\n"
     "sup = Supervisor(repo_root=Path(ROOT))\n"
     "out = {}\n"
-    "exec(BODY)\n"
+    "try:\n"
+    "    exec(BODY)\n"
+    "finally:\n"
+    "    sup.shutdown()\n"
     "runs = db.fetch_all(\"SELECT id, agent_type, surface FROM agent_runs\")\n"
     "hook_pts = db.fetch_all(\n"
     "    \"SELECT agent_run_id, code, correlation_id FROM agent_events \"\n"
@@ -164,9 +172,14 @@ def _run_recorder(root: Path, body: str) -> dict:
     assert line is not None, f"no RESULT; stdout={proc.stdout!r} stderr={proc.stderr[-800:]!r}"
     return json.loads(line[len("RESULT "):])
 
-def _rmtree(path: Path) -> None:
-    import shutil
-
-    shutil.rmtree(path, ignore_errors=True)
+def _allocate_fixture(test: unittest.TestCase, category: str) -> Path:
+    """Allocate one deterministic component beneath the inherited outer test run."""
+    inherited_test_root()
+    context = resolve_test_context(REPO_ROOT)
+    if context.outer:
+        raise RuntimeError("hook fixtures require an inherited test context")
+    root = allocate_test_component(context, category)
+    test.addCleanup(cleanup_test_component, context, root)
+    return root
 
 __all__ = tuple(name for name in globals() if not name.startswith('__'))

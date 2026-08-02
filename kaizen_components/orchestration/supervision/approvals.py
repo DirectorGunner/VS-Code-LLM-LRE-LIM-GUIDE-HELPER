@@ -251,7 +251,10 @@ class SupervisorApprovalsPart:
         """DB lookup of an approval row's correlation_id; None when absent/empty."""
         from ... import db
 
-        row = db.fetch_one("SELECT correlation_id FROM approval_requests WHERE id = ?", (approval_id,))
+        row = db.fetch_one(
+            "SELECT correlation_id FROM approval_requests WHERE id = ? AND is_test = 0",
+            (approval_id,),
+        )
         return row[0] if row and row[0] else None
 
     def _release_driven_waiter(self, session_id: str | None, correlation_hash: str | None,
@@ -281,7 +284,7 @@ class SupervisorApprovalsPart:
         try:
             row = db.fetch_one(
                 "SELECT state FROM approval_requests WHERE session_id = ? AND correlation_id = ? "
-                "ORDER BY created_at DESC LIMIT 1",
+                "AND is_test = 0 ORDER BY created_at DESC LIMIT 1",
                 (session_id, correlation_id),
             )
         except Exception:  # noqa: BLE001 -- a recheck DB error must never crash the ask path
@@ -306,7 +309,8 @@ class SupervisorApprovalsPart:
 
         row = db.fetch_one(
             "SELECT s.owning_node, s.node_epoch FROM approval_requests a "
-            "JOIN agent_sessions s ON s.id = a.session_id WHERE a.id = ?",
+            "JOIN agent_sessions s ON s.id = a.session_id "
+            "WHERE a.id = ? AND a.is_test = 0 AND s.is_test = 0",
             (approval_id,),
         )
         if row is None or row[0] is None:
@@ -319,6 +323,9 @@ class SupervisorApprovalsPart:
         """DB lookup of an approval's session_id; FALLS BACK to returning `approval_id` when the row is missing."""
         from ... import db
 
-        row = db.fetch_one("SELECT session_id FROM approval_requests WHERE id = ?", (approval_id,))
+        row = db.fetch_one(
+            "SELECT session_id FROM approval_requests WHERE id = ? AND is_test = 0",
+            (approval_id,),
+        )
         return row[0] if row else approval_id
 

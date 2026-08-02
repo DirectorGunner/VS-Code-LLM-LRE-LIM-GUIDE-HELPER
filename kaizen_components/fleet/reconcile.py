@@ -89,30 +89,25 @@ def _my_iso_scopes(store: Any) -> list[str]:
 # --- offline status ------------------------------------------------------------------------------
 
 def offline_status(store: Any) -> dict[str, Any]:
-    """The isolation posture of THIS replica (§B.6). NOTE: this PULLS as its isolation probe.
+    """Read the existing isolation posture without pulling, writing, or starting anything.
 
     - ``synced`` -- the store has a hub session attached (``store.hub_attached``; CP-4 star exchange).
       A local/lab store is pure-local: it CANNOT be isolated (there is no hub to lose), so
       ``isolated`` is False and ``authoritative_blocked`` is False regardless of connectivity.
-    - ``isolated`` -- a hub-attached store whose probe ``pull_and_reduce()`` raises (any exception ⇒
-      the hub is unreachable ⇒ isolated True). A clean probe ⇒ isolated False.
+    - ``isolated`` -- None while a hub session is attached because status performs no connectivity
+      probe. Use the explicit reconcile action when a fresh pull and isolation decision are required.
     - ``can_work_local`` -- ALWAYS True (§B.6 availability paramount: local work never stops; only NEW
       cross-host-authoritative mutations pause under partition).
-    - ``authoritative_blocked`` -- mirrors ``isolated`` (an isolated node cannot acquire authoritative
-      leases -- ``DENIED_LEASE_HUB_UNREACHABLE`` -- but keeps advisory/local coordination).
+    - ``authoritative_blocked`` -- None with unprobed hub connectivity; False for a pure-local store.
     - ``iso_scopes`` -- the scopes this node holds under the iso: epoch (:func:`_my_iso_scopes`)."""
     synced = bool(getattr(store, "hub_attached", False))
-    isolated = False
-    if synced:
-        try:
-            store.pull_and_reduce()
-        except Exception:  # noqa: BLE001 -- ANY pull failure means the hub is unreachable => isolated
-            isolated = True
+    isolated = None if synced else False
     return {
         "synced": synced,
         "isolated": isolated,
         "can_work_local": True,
         "authoritative_blocked": isolated,
+        "connectivity": "not_evaluated" if synced else "local",
         "iso_scopes": _my_iso_scopes(store),
     }
 

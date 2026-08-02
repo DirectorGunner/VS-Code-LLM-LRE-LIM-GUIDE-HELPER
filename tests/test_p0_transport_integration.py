@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests._harness import REPO_ROOT
+from tests._fixture_isolation import inherited_test_root
 
 from kaizen_components import db
 from kaizen_components.orchestration import loopback
@@ -54,12 +55,11 @@ def _tcp_exchange(
 
 class P0TransportIntegrationTest(unittest.TestCase):
     def setUp(self) -> None:
-        work = Path(REPO_ROOT) / "AI" / "work"
-        work.mkdir(parents=True, exist_ok=True)
+        work = inherited_test_root()
         self.root = Path(tempfile.mkdtemp(prefix="p0-transport-", dir=work))
         self.runtime = self.root / "runtime"
         self.runtime.mkdir()
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
 
     def start_tcp(self, handler) -> loopback.LoopbackServer:
         server = loopback.LoopbackServer(self.root, self.runtime, TOKEN, handler)

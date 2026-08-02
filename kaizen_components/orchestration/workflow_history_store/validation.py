@@ -28,7 +28,7 @@ class WorkflowJournalValidationPart:
         """Require the run to exist and be bound to the requested session."""
 
         row = self._read_retry(lambda conn: conn.execute(
-            "SELECT session_id FROM agent_runs WHERE id = ?", (agent_run_id,),
+            "SELECT session_id FROM agent_runs WHERE id = ? AND is_test = 0", (agent_run_id,),
         ).fetchone())
         if row is None:
             _deny("DENIED_WORKFLOW_SCOPE_MISMATCH", "agent_run_id", "run does not exist")
@@ -42,7 +42,8 @@ class WorkflowJournalValidationPart:
         row = self._read_retry(lambda conn: conn.execute(
             f"SELECT {metadata_select},e.agent_run_id,e.sequence_no,e.source_event_id,e.correlation_id,"
             "e.event_kind,e.marker,e.body FROM model_io_entries m JOIN agent_events e ON e.id = m.created_event_id "
-            "WHERE m.id = ?",
+            "WHERE m.id = ? AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = m.agent_run_id AND r.is_test = 0)",
             (body["source_model_io_id"],),
         ).fetchone())
         if row is None:
@@ -96,7 +97,8 @@ class WorkflowJournalValidationPart:
             f"SELECT {metadata_select},m.payload,e.agent_run_id,e.sequence_no,e.source_event_id,e.correlation_id,"
             "e.event_kind,e.marker,e.summary,e.body,e.content_hash "
             "FROM model_io_entries m JOIN agent_events e ON e.id = m.created_event_id "
-            "WHERE m.id = ?",
+            "WHERE m.id = ? AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = m.agent_run_id AND r.is_test = 0)",
             (body["source_revision_id"],),
         ).fetchone())
         if row is None:
@@ -190,7 +192,9 @@ class WorkflowJournalValidationPart:
 
         row = self._read_retry(lambda conn: conn.execute(
             "SELECT id,sequence_no,source_event_id,correlation_id,event_kind,marker,summary,body,content_hash "
-            "FROM agent_events WHERE agent_run_id = ? AND id = ?",
+            "FROM agent_events WHERE agent_run_id = ? AND id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
             (agent_run_id, event_id),
         ).fetchone())
         if row is None:
@@ -216,7 +220,9 @@ class WorkflowJournalValidationPart:
         """Return one exact committed canUseTool Workflow input after byte-integrity checks."""
 
         row = self._read_retry(lambda conn: conn.execute(
-            "SELECT payload,payload_bytes,payload_sha256 FROM model_io_entries WHERE id = ?",
+            "SELECT payload,payload_bytes,payload_sha256 FROM model_io_entries WHERE id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = model_io_entries.agent_run_id AND r.is_test = 0)",
             (model_io_id,),
         ).fetchone())
         if row is None or not isinstance(row[0], (bytes, bytearray, memoryview)):
@@ -257,7 +263,9 @@ class WorkflowJournalValidationPart:
 
         metadata_select = ",".join(MODEL_IO_ENTRY_METADATA_COLUMNS)
         row = self._read_retry(lambda conn: conn.execute(
-            f"SELECT {metadata_select},payload FROM model_io_entries WHERE id = ?",
+            f"SELECT {metadata_select},payload FROM model_io_entries WHERE id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = model_io_entries.agent_run_id AND r.is_test = 0)",
             (body["relaunch_intent_model_io_id"],),
         ).fetchone())
         if row is None:
@@ -284,7 +292,10 @@ class WorkflowJournalValidationPart:
             _deny("DENIED_WORKFLOW_HISTORY_LINEAGE", "relaunch_intent_sha256", "durable intent bytes changed")
         events = self._read_retry(lambda conn: list(conn.execute(
             "SELECT id,agent_run_id,sequence_no,source_event_id,correlation_id,event_kind,marker,body FROM agent_events "
-            "WHERE agent_run_id = ? AND correlation_id = ? AND event_kind = 'model_io' ORDER BY sequence_no,id",
+            "WHERE agent_run_id = ? AND correlation_id = ? AND event_kind = 'model_io' "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
+            "ORDER BY sequence_no,id",
             (body["agent_run_id"], body["relaunch_intent_model_io_id"]),
         ).fetchall()))
         accepted_sequence: int | None = None
@@ -395,7 +406,9 @@ class WorkflowJournalValidationPart:
 
         return self._read_retry(lambda conn: conn.execute(
             "SELECT id,sequence_no,source_event_id,correlation_id,event_kind,marker,summary,body "
-            "FROM agent_events WHERE agent_run_id = ? AND source_event_id = ?",
+            "FROM agent_events WHERE agent_run_id = ? AND source_event_id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
             (agent_run_id, source_event_id),
         ).fetchone())
 

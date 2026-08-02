@@ -55,7 +55,7 @@ class InstallerRepairBehaviorTestPart1:
                 return
             except (PermissionError, OSError):
                 time.sleep(0.2)
-        shutil.rmtree(self.root, ignore_errors=True)
+        shutil.rmtree(self.root)
 
     def _run_script(
         self,

@@ -43,6 +43,9 @@ EVIDENCE_READ_OPS: dict[str, dict[str, Any]] = {
     "vector/evidence-chunk-page": {},
     "vector/evidence-chunk-read": {"chunk_ids": ["chunk-0"]},
 }
+COMMON_READ_OPS: dict[str, dict[str, Any]] = {
+    "vector/test-run-read": {"run_id": "20260801T000000000000Z"},
+}
 # ``vector/snapshot`` enforces the same read parameter schema without being a typed read: it is a
 # file operation, so it has no corpus lane and its own denials are proved by
 # ``tests/swap_hardening_cases/cutover_faults.py``'s ``FileOperationParameterSchemaTest``. It is
@@ -101,7 +104,8 @@ class _FunnelCase(unittest.TestCase):
         return self.service.handle({"op": op, "args": args, "protocol": FUNNEL_PROTOCOL})
 
     def ops(self) -> dict[str, dict[str, Any]]:
-        return EVIDENCE_READ_OPS if self.corpus_type == "evidence" else TYPED_READ_OPS
+        lane = EVIDENCE_READ_OPS if self.corpus_type == "evidence" else TYPED_READ_OPS
+        return {**COMMON_READ_OPS, **lane}
 
 
 class TypedReadSchemaVersionTest(_FunnelCase):
@@ -116,11 +120,12 @@ class TypedReadSchemaVersionTest(_FunnelCase):
         """
         self.assertEqual(
             ops_enforcing_the_read_schema(self.service),
-            frozenset(TYPED_READ_OPS) | frozenset(EVIDENCE_READ_OPS) | FILE_SCHEMA_OPS,
+            frozenset(TYPED_READ_OPS) | frozenset(EVIDENCE_READ_OPS)
+            | frozenset(COMMON_READ_OPS) | FILE_SCHEMA_OPS,
         )
 
     def test_every_typed_read_op_refuses_a_request_with_no_schema_version(self) -> None:
-        for op, args in {**TYPED_READ_OPS, **EVIDENCE_READ_OPS}.items():
+        for op, args in {**TYPED_READ_OPS, **EVIDENCE_READ_OPS, **COMMON_READ_OPS}.items():
             with self.subTest(op=op):
                 answer = self.call(op, dict(args))
                 self.assertEqual(answer["status"], "DENIED")
@@ -129,7 +134,7 @@ class TypedReadSchemaVersionTest(_FunnelCase):
 
     def test_every_typed_read_op_refuses_a_stale_schema_version(self) -> None:
         stale = vector_funnel.READ_SCHEMA_VERSION - 1
-        for op, args in {**TYPED_READ_OPS, **EVIDENCE_READ_OPS}.items():
+        for op, args in {**TYPED_READ_OPS, **EVIDENCE_READ_OPS, **COMMON_READ_OPS}.items():
             with self.subTest(op=op):
                 answer = self.call(op, {**args, "schema": stale})
                 self.assertEqual(answer["code"], "DENIED_VECTOR_READ_SCHEMA")
@@ -203,6 +208,17 @@ class TypedReadFieldTest(_FunnelCase):
         for statement in self.counted.statements:
             self.assertNotIn("sqlite_master", statement)
             self.assertNotIn("1=1", statement)
+
+    def test_retained_run_read_rejects_unknown_or_malformed_fields_before_sql(self) -> None:
+        answer = self._ok(
+            "vector/test-run-read",
+            {"run_id": "20260801T000000000000Z", "table": "tests"},
+        )
+        self.assertEqual(answer["code"], "DENIED_VECTOR_TEST_FIELD")
+        self.assertEqual(self.counted.statements, [])
+        answer = self._ok("vector/test-run-read", {"run_id": "20230229T000000000000Z"})
+        self.assertEqual(answer["code"], "DENIED_VECTOR_READ_FIELD")
+        self.assertEqual(self.counted.statements, [])
 
 
 class TypedReadBoundTest(_FunnelCase):

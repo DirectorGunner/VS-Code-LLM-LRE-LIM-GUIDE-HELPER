@@ -13,9 +13,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests._fixture_isolation import inherited_test_root
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "security" / "validate_dco.py"
-WORK_DIR = REPO_ROOT / "AI" / "work"
+WORK_DIR = inherited_test_root()
 
 SPEC = importlib.util.spec_from_file_location("validate_dco_under_test", SCRIPT)
 assert SPEC and SPEC.loader

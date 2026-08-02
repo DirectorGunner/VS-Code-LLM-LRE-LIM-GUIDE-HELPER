@@ -185,16 +185,15 @@ class B8AddListRemoveTest(IsolatedDBTest):
         self.assertEqual(rc, 2, bad)
         self.assertEqual(bad.get("status"), "DENIED", bad)
 
-    def test_add_marks_is_test_and_k7_purges(self):
-        rc, p = self.kz("B8", "--action", "add", "--test", "--payload-json",
+    def test_retired_test_interfaces_cannot_remove_normal_endpoint(self):
+        rc, p = self.kz("B8", "--action", "add", "--payload-json",
                          json.dumps({"base_url": VALID_TS_URL, "lanes": ["text"], "model": "m"}))
         self.assertEqual(rc, 0, p)
         rows = _read_sql(_db_path(self.root), "SELECT is_test FROM backend_endpoints")
-        self.assertEqual(rows, [[1]], rows)
-        rc, purge = self.kz("K7")
-        self.assertEqual(rc, 0, purge)
-        self.assertEqual(purge["purged"].get("backend_endpoints"), 1, purge)
-        self.assertEqual(_read_sql(_db_path(self.root), "SELECT COUNT(*) FROM backend_endpoints"), [[0]])
+        self.assertEqual(rows, [[0]], rows)
+        rc, retired = self.kz("K7")
+        self.assertEqual(rc, 2, retired)
+        self.assertEqual(_read_sql(_db_path(self.root), "SELECT COUNT(*) FROM backend_endpoints"), [[1]])
 
 
 class B8TransportGateTest(IsolatedDBTest):

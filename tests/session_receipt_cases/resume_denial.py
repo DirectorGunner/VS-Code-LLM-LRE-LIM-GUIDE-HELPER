@@ -98,9 +98,7 @@ class ResumeReceiptDenialTest(unittest.TestCase):
     def _supervisor(self, *, terminates: bool = True):
         """A supervisor carrying the REAL teardown methods, with only the pre-claim resolution stubbed.
 
-        Imported here rather than at module scope: importing the orchestration package runs
-        ``paths.ensure_runtime_dirs``, which redirects process-global TEMP/TMP/TMPDIR, and the modules
-        this one is collected beside build their own temp roots.
+        Imported here to keep collection independent of the heavier orchestration dependency graph.
         """
 
         from kaizen_components.orchestration.supervisor import Supervisor
@@ -114,7 +112,7 @@ class ResumeReceiptDenialTest(unittest.TestCase):
         self.snapshot_json = policy.snapshot_to_json(snapshot)
         self.profile_hash = snapshot.profile_hash
         self.vendor_runtime = (
-            self.root / "AI" / "work" / "orchestration" / "runtime" / "vendor-driving" / "child"
+            self.root / "AI" / "runtime" / "orchestration" / "runtime" / "vendor-driving" / "child"
         )
         self.vendor_runtime.mkdir(parents=True, exist_ok=True)
         self.child = _PreflightChild(self.vendor_runtime, terminates=terminates)
@@ -129,7 +127,7 @@ class ResumeReceiptDenialTest(unittest.TestCase):
         supervisor.workspace_root = workspace
         supervisor._driven = {}
         supervisor._driven_lock = threading.RLock()
-        supervisor._driven_test_records = True
+        supervisor._live_test_authorized = True
         supervisor._adapter_factory = None
         supervisor._writer_lease = self.lease
         supervisor.log = self.logs.append
@@ -193,7 +191,6 @@ class ResumeReceiptDenialTest(unittest.TestCase):
             client_request_id=CLIENT_REQUEST_ID,
             request_sha256=session_receipts.turn_request_sha256(RUN_ID, prompt),
             effect=lambda _conn: (SESSION_ID, RUN_ID),
-            is_test=True,
         )
         if settle_as is not None:
             session_receipts.settle(CLIENT_REQUEST_ID, state=settle_as, response_code="OK")

@@ -14,7 +14,7 @@ class SupervisorBootWiringTestPart1:
         from tests._harness import kaizen, run
 
         root = Path(tempfile.mkdtemp(prefix="kaizen-m3-"))
-        self.addCleanup(__import__("shutil").rmtree, root, ignore_errors=True)
+        self.addCleanup(__import__("shutil").rmtree, root)
         rc, _ = kaizen(root, "K1")
         self.assertEqual(rc, 0)
         # Mint a protected-path row so the boot engine loads at least one prefix.

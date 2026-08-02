@@ -287,7 +287,7 @@ class StatusFeedRingTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-status-feed-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.supervisor = supervisor_module.Supervisor(self.root)
         self.addCleanup(self._close)
 

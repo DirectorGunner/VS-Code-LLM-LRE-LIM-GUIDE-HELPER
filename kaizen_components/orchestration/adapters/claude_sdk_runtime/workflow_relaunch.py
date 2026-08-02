@@ -82,8 +82,8 @@ class ClaudeSdkAdapterWorkflowRelaunchPart:
                     DENIED_SDK_UNAVAILABLE,
                     required_action="install or repair the pinned Claude Agent SDK provider runtime",
                 ) from error
-        session_root = self._session_runtime_root()
-        cache_root = runtime / "AI" / "work" / "orchestration" / "ui-cache"
+        session_root = self._session_runtime_root(create=True)
+        cache_root = runtime / "AI" / "runtime" / "orchestration" / "ui-cache"
         temporary = session_root / "temp"
         temporary.mkdir(parents=True, exist_ok=True)
         cache_root.mkdir(parents=True, exist_ok=True)
@@ -94,6 +94,7 @@ class ClaudeSdkAdapterWorkflowRelaunchPart:
             "TEMP": str(temporary),
             "TMP": str(temporary),
             "TMPDIR": str(temporary),
+            "SQLITE_TMPDIR": str(temporary),
             "XDG_CACHE_HOME": str(cache_root),
             "KAIZEN_WORKSPACE_ROOT": str(workspace),
             "KAIZEN_CLAUDE_SESSION_ROOT": str(session_root),

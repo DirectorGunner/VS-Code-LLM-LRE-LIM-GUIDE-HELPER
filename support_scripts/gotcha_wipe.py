@@ -11,8 +11,8 @@ stay structurally valid (the validator still finds a non-empty sibling). A backu
 `digest.md` that shows each unique rule once with the files that contained it (duplication is common across
 skill GOTCHAs). Restore depends only on the exact manifest, never on the dedup.
 
-Stdlib only. Backups default to the gitignored <repo>/AI/support_scripts_work/gotcha-backups/ area, so results are
-never committed. Built for both terminal use (interactive confirm) and LLM use (`--yes --json`).
+Stdlib only. Backups default to a fresh gitignored <repo>/AI/work/<run-id>/gotcha_backup/backups/ area.
+Built for both terminal use (interactive confirm) and LLM use (`--yes --json`).
 
 Usage (run from anywhere; the repo root is found via git):
   python support_scripts/gotcha_wipe.py wipe --dry-run            # preview the target set, no writes
@@ -34,6 +34,13 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from kaizen_components.test_data_store import allocate_tracked_work_directory
+from kaizen_components.workspace_allocation import parse_run_id
 
 GOTCHA_NAME = "GOTCHA.md"
 PRUNE_DIRS = {".git", "node_modules", "__pycache__"}
@@ -132,8 +139,32 @@ def now_stamp() -> tuple:
     return dt.strftime("%Y%m%dT%H%M%SZ"), dt.isoformat()
 
 
-def default_backup_root(root: Path) -> Path:
-    return root / "AI" / "support_scripts_work" / "gotcha-backups"
+def allocate_backup_root(root: Path) -> Path:
+    """Allocate the exact ordinary-work owner for a new backup set."""
+    allocation = allocate_tracked_work_directory(
+        work_root=root / "AI" / "work",
+        subject="gotcha_backup",
+    )
+    return Path(allocation["path"]) / "backups"
+
+
+def existing_backup_roots(root: Path) -> list[Path]:
+    """Discover existing default backup roots without creating or mutating the filesystem."""
+    work_root = root / "AI" / "work"
+    if not work_root.is_dir() or work_root.is_symlink():
+        return []
+    found = []
+    for run_root in work_root.iterdir():
+        if not run_root.is_dir() or run_root.is_symlink():
+            continue
+        try:
+            parse_run_id(run_root.name)
+        except ValueError:
+            continue
+        candidate = run_root / "gotcha_backup" / "backups"
+        if candidate.is_dir() and not candidate.is_symlink():
+            found.append(candidate)
+    return sorted(found, key=lambda item: item.as_posix())
 
 
 def confirm(action: str, n: int, yes: bool) -> bool:
@@ -272,7 +303,7 @@ def cmd_wipe(args) -> int:
     if args.no_backup:
         print("  --no-backup: NOT backing up (restore will be impossible from this tool).", file=sys.stderr)
     else:
-        backup_root = Path(args.backup_dir).resolve() if args.backup_dir else default_backup_root(root)
+        backup_root = Path(args.backup_dir).resolve() if args.backup_dir else allocate_backup_root(root)
         bdir = write_backup(root, rels, backup_root, dir_stamp, iso, scope)
         backup_rel = bdir.relative_to(root).as_posix() if root in bdir.parents else str(bdir)
         result["backup"] = backup_rel
@@ -338,9 +369,11 @@ def cmd_restore(args) -> int:
 def cmd_list(args) -> int:
     """List readable backup manifests, silently skipping malformed entries."""
     root = repo_root()
-    broot = Path(args.backup_dir).resolve() if args.backup_dir else default_backup_root(root)
+    roots = [Path(args.backup_dir).resolve()] if args.backup_dir else existing_backup_roots(root)
     backups = []
-    if broot.is_dir():
+    for broot in roots:
+        if not broot.is_dir():
+            continue
         for d in sorted(broot.iterdir()):
             mf = d / "manifest.json"
             if mf.is_file():
@@ -352,9 +385,9 @@ def cmd_list(args) -> int:
                 except Exception:
                     pass
     if args.json:
-        print(json.dumps({"action": "list", "backup_root": str(broot), "backups": backups}, indent=2))
+        print(json.dumps({"action": "list", "backup_roots": [str(item) for item in roots], "backups": backups}, indent=2))
     elif not backups:
-        print(f"no backups under {broot}", file=sys.stderr)
+        print(f"no backups under {root / 'AI' / 'work'}", file=sys.stderr)
     else:
         for b in backups:
             print(f"{b['created']}  {b['count']:>4} files  {b['dir']}", file=sys.stderr)
@@ -369,7 +402,7 @@ def main(argv=None) -> int:
     w.add_argument("--include-ignored", action="store_true", help="also clear gitignored working-tree copies (AI/work)")
     w.add_argument("--exclude", action="append", metavar="GLOB", help="skip targets matching this glob (repeatable)")
     w.add_argument("--no-backup", action="store_true", help="do NOT back up first (restore becomes impossible)")
-    w.add_argument("--backup-dir", help="backup root (default: <repo>/AI/support_scripts_work/gotcha-backups)")
+    w.add_argument("--backup-dir", help="backup root (default: a new AI/work/<run-id>/gotcha_backup/backups)")
     w.add_argument("--dry-run", action="store_true", help="list the target set and exit without writing")
     w.add_argument("--yes", action="store_true", help="skip the interactive confirmation (for non-interactive/LLM use)")
     w.add_argument("--json", action="store_true", help="emit a machine-readable result to stdout")
@@ -384,7 +417,7 @@ def main(argv=None) -> int:
     r.set_defaults(func=cmd_restore)
 
     l = sub.add_parser("list", help="list available backups")
-    l.add_argument("--backup-dir", help="backup root (default: <repo>/AI/support_scripts_work/gotcha-backups)")
+    l.add_argument("--backup-dir", help="backup root (default: discover AI/work/<run-id>/gotcha_backup/backups)")
     l.add_argument("--json", action="store_true", help="emit a machine-readable result to stdout")
     l.set_defaults(func=cmd_list)
 

@@ -10,6 +10,7 @@ from tests._codex_adapter_support import (
     allow_all_exec,
     engine,
     exact_allow_for,
+    fake_cmd,
     json,
     make_adapter,
     markers,
@@ -17,10 +18,16 @@ from tests._codex_adapter_support import (
     os,
     policy,
     shutil,
+    snapshot,
     tempfile,
     threading,
     wait_for,
 )
+from kaizen_components.orchestration.adapters.codex_runtime import turns as codex_turns
+from tests._fixture_isolation import inherited_test_root
+from kaizen_components.workspace_allocation import TEST_RUN_ID_ENV, TEST_TEMP_ROOT_ENV
+
+
 class VersionGateTestPart1:
 
     def test_at_floor_orchestrates(self):
@@ -303,11 +310,155 @@ class InterruptTestPart1:
 
 class SecondControllerTestPart1:
 
+    @staticmethod
+    def _live_runtime_snapshot() -> tuple[tuple[str, bool, int, int], ...]:
+        root = C.RUNTIME_DIR
+        if not os.path.lexists(root):
+            return ()
+        paths = [root, *root.rglob("*")]
+        return tuple(
+            (
+                "." if path == root else path.relative_to(root).as_posix(),
+                path.is_dir(),
+                path.lstat().st_size,
+                path.lstat().st_mtime_ns,
+            )
+            for path in sorted(paths, key=lambda value: str(value).casefold())
+        )
+
+    @staticmethod
+    def _live_lease_snapshot() -> tuple[bool, bytes | None, int | None]:
+        path = C.RUNTIME_DIR / "codex-leases.json"
+        if not path.exists():
+            return False, None, None
+        return True, path.read_bytes(), path.stat().st_mtime_ns
+
+    def test_default_lease_uses_inherited_run_without_touching_live_runtime(self):
+        root = inherited_test_root()
+        before = self._live_lease_snapshot()
+        adapter = make_adapter(engine())
+        expected = root / "runtime" / "orchestration" / "codex-leases.json"
+        self.assertEqual(adapter._lease.path, expected)
+
+        owner, reclaimed = adapter._lease.acquire("test-default-lease", os.getpid(), adapter._nonce)
+        self.assertIsNone(owner)
+        self.assertFalse(reclaimed)
+        self.assertTrue(expected.is_file())
+        self.assertIn("test-default-lease", json.loads(expected.read_text(encoding="utf-8")))
+        self.assertEqual(self._live_lease_snapshot(), before)
+
+    def test_production_default_projects_to_runtime_without_creating_it(self):
+        environment = dict(os.environ)
+        environment.pop(TEST_RUN_ID_ENV, None)
+        environment.pop(TEST_TEMP_ROOT_ENV, None)
+        live_lease = C.RUNTIME_DIR / "codex-leases.json"
+        before = self._live_lease_snapshot()
+        with mock.patch.object(os, "environ", environment):
+            adapter = make_adapter(engine())
+        self.assertEqual(adapter._lease.path, live_lease)
+        self.assertEqual(adapter._schema_runtime_dir(), C.RUNTIME_DIR)
+        self.assertEqual(self._live_lease_snapshot(), before)
+
+    def test_invalid_inherited_contexts_deny_before_creation(self):
+        root = inherited_test_root()
+        run_id = os.environ[TEST_RUN_ID_ENV]
+        escaped = root.parent.parent / "escaped" / run_id
+        cases = {
+            "partial": {TEST_RUN_ID_ENV: run_id},
+            "mismatch": {
+                TEST_RUN_ID_ENV: "20000101T000000000000Z",
+                TEST_TEMP_ROOT_ENV: str(root),
+            },
+            "escaped": {TEST_RUN_ID_ENV: run_id, TEST_TEMP_ROOT_ENV: str(escaped)},
+        }
+        for name, values in cases.items():
+            environment = dict(os.environ)
+            environment.pop(TEST_RUN_ID_ENV, None)
+            environment.pop(TEST_TEMP_ROOT_ENV, None)
+            environment.update(values)
+            with self.subTest(name=name), mock.patch.object(os, "environ", environment):
+                with self.assertRaises(RuntimeError):
+                    make_adapter(engine())
+        self.assertFalse(escaped.exists())
+
+    def test_explicit_lease_path_is_authoritative_with_partial_context(self):
+        explicit = inherited_test_root() / "explicit" / "leases.json"
+        environment = dict(os.environ)
+        environment.pop(TEST_TEMP_ROOT_ENV, None)
+        with mock.patch.object(os, "environ", environment):
+            adapter = make_adapter(engine(), lease_path=explicit)
+        self.assertEqual(adapter._lease.path, explicit)
+        self.assertFalse(explicit.exists())
+        with self.assertRaises(RuntimeError):
+            adapter._schema_runtime_dir()
+
+    def test_default_start_session_uses_deterministic_run_component(self):
+        root = inherited_test_root()
+        before = self._live_runtime_snapshot()
+        adapter = make_adapter(engine())
+        runtime = None
+        try:
+            adapter.start_session(cwd=str(REPO_ROOT))
+            runtime = adapter._runtime_dir
+            self.assertEqual(runtime.parent, root / "runtime")
+            self.assertTrue(runtime.name.startswith("codex-driving-"))
+            self.assertEqual(len(runtime.name.removeprefix("codex-driving-")), 6)
+            self.assertTrue(runtime.name.removeprefix("codex-driving-").isdigit())
+            self.assertEqual(self._live_runtime_snapshot(), before)
+        finally:
+            cleanup = adapter.kill()
+        self.assertEqual(cleanup["status"], "OK")
+        self.assertFalse(runtime.exists())
+        self.assertEqual(self._live_runtime_snapshot(), before)
+
+    def test_open_routes_schema_and_private_runtime_without_live_tree_changes(self):
+        root = inherited_test_root()
+        before = self._live_runtime_snapshot()
+        policy_snapshot = snapshot("ask")
+        adapter = C.CodexAdapter(
+            policy_snapshot.build_engine(),
+            cmd=fake_cmd(),
+            recorder=lambda _event: None,
+            logger=lambda _message: None,
+            request_timeout=10.0,
+            approval_timeout=10.0,
+            turn_timeout=10.0,
+        )
+        captured: list[Path] = []
+        original_probe = codex_turns.schema_capabilities_from_installed
+
+        def probe(command, *, runtime_dir=None, timeout=30.0):
+            captured.append(Path(runtime_dir))
+            return original_probe(command, runtime_dir=runtime_dir, timeout=timeout)
+
+        runtime = None
+        try:
+            with mock.patch.object(codex_turns, "schema_capabilities_from_installed", side_effect=probe):
+                opened = adapter.open(
+                    {
+                        "model": "gpt-fake",
+                        "reasoning_effort": "medium",
+                        "permission_mode": "ask",
+                        "auth_mode": "subscription",
+                    },
+                    policy_snapshot,
+                )
+            self.assertEqual(opened["status"], "OK")
+            self.assertEqual(captured, [root / "runtime" / "orchestration" / "schema-probe"])
+            runtime = adapter._runtime_dir
+            self.assertEqual(runtime.parent, root / "runtime")
+            self.assertEqual(self._live_runtime_snapshot(), before)
+        finally:
+            cleanup = adapter.kill()
+        self.assertEqual(cleanup["status"], "OK")
+        self.assertFalse(runtime.exists())
+        self.assertEqual(self._live_runtime_snapshot(), before)
+
     def _lease_path(self) -> Path:
-        work = Path(REPO_ROOT) / "AI" / "work"
+        work = inherited_test_root()
         work.mkdir(parents=True, exist_ok=True)
         d = Path(tempfile.mkdtemp(prefix="codex-lease-", dir=work))
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, d)
         return d / "codex-leases.json"
 
     def test_live_foreign_owner_refuses_resume(self):

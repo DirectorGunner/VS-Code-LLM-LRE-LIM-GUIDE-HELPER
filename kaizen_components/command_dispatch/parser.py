@@ -106,7 +106,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--candidate", help="Y7: MCP candidate slug")
     parser.add_argument("--seed", type=int, help="Y8/Y9: override every seed/noise_seed input in the workflow")
     parser.add_argument("--validate", action="store_true", help="Y1/Y8: validate the workflow against live /object_info before submit")
-    parser.add_argument("--test", action="store_true", help="mark the written record is_test=1 (removable via K7 purge-test)")
     parser.add_argument("--watch", action="store_true", help="B6: live-refresh the monitor until interrupted (TTY only)")
     parser.add_argument("--interval", type=float, help="B6: --watch refresh seconds (default 2.0, min 0.5)")
     parser.add_argument("--probe", action="store_true", help="B6: also load + probe each backend for its real device (loads weights)")

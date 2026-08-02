@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..supervisor_core import (
+    Any,
     EngineExitPolicy,
     OWNER_EXTENSION_SILENT,
     OWNER_VISIBLE_TERMINAL,
@@ -40,21 +41,23 @@ class SupervisorRuntimeLoopPart:
         last-seen seq so the pollSeconds status refresh forwards only new deterministic steps."""
         try:
             from ... import db
-            connection = db.connect()
-            try:
+
+            def read_counts(connection: Any) -> tuple[int, int]:
                 pending_row = connection.execute(
-                    "SELECT COUNT(*) FROM approval_requests WHERE state = 'open'"
+                    "SELECT COUNT(*) FROM approval_requests WHERE state = 'open' AND is_test = 0"
                 ).fetchone()
-                pending_approvals = int(pending_row[0] if pending_row else 0)
                 active_row = connection.execute(
-                    "SELECT COUNT(*) FROM agent_runs AS run WHERE NOT EXISTS ("
+                    "SELECT COUNT(*) FROM agent_runs AS run WHERE run.is_test = 0 AND NOT EXISTS ("
                     "SELECT 1 FROM agent_events AS event WHERE event.agent_run_id = run.id "
                     "AND event.event_kind = 'finalization' "
                     "AND event.marker IN ('close_ok','close_fail','close_canceled'))"
                 ).fetchone()
-                active_durable_runs = int(active_row[0] if active_row else 0)
-            finally:
-                connection.close()
+                return (
+                    int(pending_row[0] if pending_row else 0),
+                    int(active_row[0] if active_row else 0),
+                )
+
+            pending_approvals, active_durable_runs = db.read_retry(read_counts)
         except Exception:  # noqa: BLE001 -- status stays available but fails closed on unknown cleanup state
             pending_approvals = -1
             active_durable_runs = -1
@@ -306,6 +309,7 @@ class SupervisorRuntimeLoopPart:
                 for row in db.fetch_all(
                     "SELECT DISTINCT agent_run_id FROM model_io_entries "
                     "WHERE direction = 'outbound' AND delivery_state IN ('prepared','accepted') "
+                    "AND agent_run_id IN (SELECT id FROM agent_runs WHERE is_test = 0) "
                     "ORDER BY agent_run_id"
                 )
             ]
@@ -328,9 +332,13 @@ class SupervisorRuntimeLoopPart:
 
             row = db.fetch_one(
                 "SELECT "
-                "(SELECT COUNT(*) FROM approval_requests WHERE state = 'open'), "
-                "(SELECT COUNT(*) FROM model_io_entries WHERE direction = 'outbound' AND delivery_state = 'prepared'), "
-                "(SELECT COUNT(*) FROM model_io_entries WHERE direction = 'outbound' AND delivery_state = 'accepted')"
+                "(SELECT COUNT(*) FROM approval_requests WHERE state = 'open' AND is_test = 0), "
+                "(SELECT COUNT(*) FROM model_io_entries WHERE direction = 'outbound' "
+                "AND delivery_state = 'prepared' AND agent_run_id IN "
+                "(SELECT id FROM agent_runs WHERE is_test = 0)), "
+                "(SELECT COUNT(*) FROM model_io_entries WHERE direction = 'outbound' "
+                "AND delivery_state = 'accepted' AND agent_run_id IN "
+                "(SELECT id FROM agent_runs WHERE is_test = 0))"
             )
             approvals, prepared, accepted = (int(row[0]), int(row[1]), int(row[2])) if row is not None else (-1, -1, -1)
         except Exception:  # noqa: BLE001 -- unknown counts fail closed

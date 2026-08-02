@@ -71,6 +71,8 @@ export class ChatPanelManagerCore extends ChatPanelManagerBase implements Dispos
 
   async showHistory(conversationId?: string): Promise<string> {
     await this.initialize();
+    // Explicit user action: one bounded CLI-capable read is allowed while automatic polls stay loopback-only.
+    await this.sessionIndex.refreshHistory();
     const id = conversationId ?? await this.openOrFocus();
     const entry = this.entries.get(id);
     if (entry) {

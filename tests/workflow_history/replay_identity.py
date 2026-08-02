@@ -27,9 +27,9 @@ class WorkflowJournalTestPart1:
         self.conn = sqlite3.connect(":memory:")
         self.addCleanup(self.conn.close)
         self.conn.executescript(
-            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY);"
+            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY,is_test INTEGER NOT NULL);"
             "CREATE TABLE agent_runs("
-            "id TEXT PRIMARY KEY,session_id TEXT,state TEXT,failure_category TEXT);"
+            "id TEXT PRIMARY KEY,session_id TEXT,state TEXT,failure_category TEXT,is_test INTEGER NOT NULL);"
             "CREATE TABLE agent_events("
             "id TEXT PRIMARY KEY,created_at TEXT NOT NULL,agent_run_id TEXT NOT NULL,sequence_no INTEGER NOT NULL,"
             "source_event_id TEXT,correlation_id TEXT,event_kind TEXT NOT NULL,marker TEXT NOT NULL,code TEXT,name TEXT,"
@@ -41,10 +41,12 @@ class WorkflowJournalTestPart1:
         for statement in INDEXES:
             if "idx_model_io_" in statement:
                 self.conn.execute(statement)
-        self.conn.execute("INSERT INTO agent_sessions(id) VALUES ('session-1'),('session-2')")
         self.conn.execute(
-            "INSERT INTO agent_runs(id,session_id,state) VALUES "
-            "('run-1','session-1','running'),('run-2','session-2','running')"
+            "INSERT INTO agent_sessions(id,is_test) VALUES ('session-1',0),('session-2',0)"
+        )
+        self.conn.execute(
+            "INSERT INTO agent_runs(id,session_id,state,is_test) VALUES "
+            "('run-1','session-1','running',0),('run-2','session-2','running',0)"
         )
         self.conn.commit()
         self._clock_tick = 0

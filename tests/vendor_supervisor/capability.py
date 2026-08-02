@@ -14,6 +14,26 @@ from tests.vendor_supervisor.support import (
     sys,
     tempfile,
 )
+from tests._fixture_isolation import inherited_test_root
+from kaizen_components.workspace_allocation import (
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+)
+
+
+def _isolated_supervisor(test, supervisor_type):
+    context = resolve_test_context(REPO_ROOT)
+    if context.outer:
+        test.addCleanup(cleanup_test_context, context)
+    repo_root = allocate_test_component(context, "repositories", "vendor-supervisor-")
+    test.addCleanup(cleanup_test_component, context, repo_root)
+    supervisor = supervisor_type(repo_root=repo_root, workspace_root=repo_root)
+    test.addCleanup(supervisor.shutdown)
+    return supervisor
+
+
 class CapabilityIntegrationTestPart1:
     @classmethod
     def setUpClass(cls) -> None:
@@ -24,6 +44,9 @@ class CapabilityIntegrationTestPart1:
         )
         cls._snapshot_persistence_block = cls._snapshot_persistence_patch.start()
         cls.addClassCleanup(cls._snapshot_persistence_patch.stop)
+        cls._live_log_patch = mock.patch.object(Supervisor, "log", autospec=True)
+        cls._live_log_block = cls._live_log_patch.start()
+        cls.addClassCleanup(cls._live_log_patch.stop)
 
     @staticmethod
     def _snapshot():
@@ -51,8 +74,9 @@ class CapabilityIntegrationTestPart1:
             seeded["claude"]["snapshot"] = {"id": "mocked-descriptor"}
             return {"probed_at": "test-only", "content_hash": "test-only"}
 
+        sup = _isolated_supervisor(self, Supervisor)
         with mock.patch.object(capability_snapshots, "upsert_snapshot", side_effect=overwrite_sentinel) as snapshot_write:
-            Supervisor()._materialize_capabilities([{
+            sup._materialize_capabilities([{
                 "id": "claude",
                 "drivable": False,
                 "availability": {"state": "unavailable", "code": "TEST_ONLY"},
@@ -65,7 +89,7 @@ class CapabilityIntegrationTestPart1:
         from kaizen_components.orchestration import supervisor as supervisor_module
         from kaizen_components.orchestration.supervisor import Supervisor, _LocalPlatformBinding
 
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         managed_ollama = _LocalPlatformBinding(
             platform_id="ollama",
             protocol="ollama",
@@ -181,7 +205,7 @@ class CapabilityIntegrationTestPart1:
 
         before_temp = os.environ.get("TEMP")
         before_home = os.environ.get("CODEX_HOME")
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         sup._gate_domains = {"model_provider_writes": {"evaluated": True, "ready": True}}
         with mock.patch.object(codex, "installed_capability", side_effect=installed), \
              mock.patch.object(claude_sdk, "probe_capability", side_effect=claude_installed), \
@@ -227,7 +251,7 @@ class CapabilityIntegrationTestPart1:
             # Only these exact targeted probes are accepted.
             "_probed_features": ["streaming", "controlled_tools", "unknown"],
         }
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         with mock.patch.object(sup, "_local_llm_capability", return_value=dict(descriptor, id="local_llm")), \
              mock.patch.object(sup, "_codex_capability", return_value=dict(descriptor, id="codex")), \
              mock.patch.object(sup, "_claude_capability", return_value=dict(descriptor)):
@@ -247,7 +271,7 @@ class CapabilityIntegrationTestPart1:
             "auth_modes": ["subscription"], "permission_modes": ["plan"], "warnings": [],
             "_probed_features": ["streaming", "streaming", "controlled_tools", 7],
         }
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         with mock.patch.object(sup, "_local_llm_capability", return_value=dict(descriptor, id="local_llm")), \
              mock.patch.object(sup, "_codex_capability", return_value=dict(descriptor, id="codex")), \
              mock.patch.object(sup, "_claude_capability", return_value=dict(descriptor)):
@@ -259,11 +283,11 @@ class CapabilityIntegrationTestPart1:
         from kaizen_components.orchestration.adapters import claude_sdk
         from kaizen_components.orchestration.supervisor import Supervisor
 
-        with tempfile.TemporaryDirectory(dir=REPO_ROOT / "AI" / "work") as tmp:
+        with tempfile.TemporaryDirectory(dir=inherited_test_root()) as tmp:
             descriptor = probe_with_authority(
                 tmp, worker_command=[sys.executable, FAKE_CLAUDE_WORKER],
             )
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         dark = dict(descriptor, drivable=False, _probed_features=[])
         with mock.patch.object(sup, "_local_llm_capability", return_value=dict(dark, id="local_llm")), \
              mock.patch.object(sup, "_codex_capability", return_value=dict(dark, id="codex")), \
@@ -280,7 +304,7 @@ class CapabilityIntegrationTestPart1:
         from kaizen_components.orchestration.supervisor import Supervisor
 
         descriptor = claude_sdk.unavailable_capability()
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         sup._gate_domains = {"model_provider_writes": {"evaluated": True, "ready": True}}
         target = mock.Mock(command=("node", "worker.js"))
         with mock.patch.object(sup, "_frozen_claude_provider_target", return_value=target), \
@@ -300,7 +324,7 @@ class CapabilityIntegrationTestPart1:
         from kaizen_components.orchestration.adapters import claude_sdk
         from kaizen_components.orchestration.supervisor import Supervisor
 
-        with tempfile.TemporaryDirectory(dir=REPO_ROOT / "AI" / "work") as tmp:
+        with tempfile.TemporaryDirectory(dir=inherited_test_root()) as tmp:
             base = Path(tmp).resolve()
             repo = base / "kaizen"
             workspace = base / "governed"

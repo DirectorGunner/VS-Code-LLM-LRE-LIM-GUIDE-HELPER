@@ -46,7 +46,7 @@ class SupervisorProviderCapturePart:
             if session_id:
                 cached = db.fetch_one(
                     "SELECT state FROM agent_sessions WHERE id = ? AND controller = 'observed' "
-                    "AND engine = ? AND vendor_session_root_id = ?",
+                    "AND engine = ? AND vendor_session_root_id = ? AND is_test = 0",
                     (session_id, engine, key),
                 )
                 if cached is None:
@@ -65,7 +65,7 @@ class SupervisorProviderCapturePart:
             if session_id is None:
                 row = db.fetch_one(
                     "SELECT id,state FROM agent_sessions WHERE controller = 'observed' AND engine = ? "
-                    "AND vendor_session_root_id = ? ORDER BY created_at,id LIMIT 1",
+                    "AND vendor_session_root_id = ? AND is_test = 0 ORDER BY created_at,id LIMIT 1",
                     (engine, key),
                 )
                 if row is not None:
@@ -88,7 +88,7 @@ class SupervisorProviderCapturePart:
                             "state": "open",
                             "summary": f"observed {event['transport_id']} conversation",
                         }),
-                        test=self._driven_test_records,
+                        test=False,
                     ))
                     session_id = str(result["id"])
                 self._provider_capture_sessions[key] = session_id
@@ -100,7 +100,8 @@ class SupervisorProviderCapturePart:
                     run_id = None
             if run_id is None:
                 row = db.fetch_one(
-                    "SELECT id FROM agent_runs WHERE session_id = ? ORDER BY created_at DESC,id DESC LIMIT 1",
+                    "SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0 "
+                    "ORDER BY created_at DESC,id DESC LIMIT 1",
                     (session_id,),
                 )
                 if row is not None:
@@ -116,7 +117,7 @@ class SupervisorProviderCapturePart:
                             "summary": f"observed {event['transport_id']} provider lifecycle", "body": "",
                         }),
                         summary=None, body=None, task_id=None, agent_type=None, surface=None,
-                        test=self._driven_test_records,
+                        test=False,
                     ))
                     run_id = str(result["id"])
                     self._record_ownership(run_id)
@@ -265,13 +266,13 @@ class SupervisorProviderCapturePart:
 
             def close_session(conn: Any, _attempt: int) -> None:
                 updated = conn.execute(
-                    "UPDATE agent_sessions SET state = 'closed' WHERE id = ?",
+                    "UPDATE agent_sessions SET state = 'closed' WHERE id = ? AND is_test = 0",
                     (session_id,),
                 )
                 if getattr(updated, "rowcount", 1) != 1:
                     raise RuntimeError("provider session_end session is missing")
                 row = conn.execute(
-                    "SELECT state FROM agent_sessions WHERE id = ?", (session_id,),
+                    "SELECT state FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,),
                 ).fetchone()
                 if row is None or row[0] != "closed":
                     raise RuntimeError("provider session_end session did not close")

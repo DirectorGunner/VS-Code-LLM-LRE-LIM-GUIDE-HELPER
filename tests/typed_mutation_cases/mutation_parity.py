@@ -37,6 +37,15 @@ from tests.vector_atomicity_cases.support import EPOCH, LATER, InProcessFunnel, 
 PACKAGE = Path(REPO_ROOT) / "kaizen_components"
 SEAM_MODULE = "vector_store.py"
 FUNNEL_MODULE = "vector_funnel.py"
+FUNNEL_MODULES = (
+    FUNNEL_MODULE,
+    "vector_funnel_contract.py",
+    "vector_funnel_dispatch.py",
+    "vector_funnel_files.py",
+    "vector_funnel_mutations.py",
+    "vector_funnel_read.py",
+    "vector_funnel_write.py",
+)
 
 # The client seam ARC-064 forbids retaining.
 RETIRED_CLIENT_NAMES = ("table_write", "statement", "assertion")
@@ -117,15 +126,15 @@ def _op_sites(op: str, *, skip: tuple[str, ...] = ()) -> list[str]:
 
 def _handler_calls(name: str) -> set[str]:
     """The functions called directly in the body of ``FunnelService.<name>``."""
-    tree = _module(FUNNEL_MODULE)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
-            return {
-                call.func.attr if isinstance(call.func, ast.Attribute)
-                else getattr(call.func, "id", "")
-                for call in ast.walk(node) if isinstance(call, ast.Call)
-            }
-    raise AssertionError(f"{FUNNEL_MODULE} declares no handler named {name}")
+    for module in FUNNEL_MODULES:
+        for node in ast.walk(_module(module)):
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                return {
+                    call.func.attr if isinstance(call.func, ast.Attribute)
+                    else getattr(call.func, "id", "")
+                    for call in ast.walk(node) if isinstance(call, ast.Call)
+                }
+    raise AssertionError(f"vector funnel implementation declares no handler named {name}")
 
 
 class TypedMutationSurfaceTest(unittest.TestCase):
@@ -142,12 +151,12 @@ class TypedMutationSurfaceTest(unittest.TestCase):
     def test_no_engine_module_names_the_retired_batch_seam(self) -> None:
         for name in RETIRED_CLIENT_NAMES:
             with self.subTest(name=name):
-                self.assertEqual(_seam_sites(name, skip=(SEAM_MODULE, FUNNEL_MODULE)), [])
+                self.assertEqual(_seam_sites(name, skip=(SEAM_MODULE, *FUNNEL_MODULES)), [])
 
     def test_the_seam_discovery_can_actually_see_a_reference(self) -> None:
         """Non-vacuity: a sweep that reads nothing would report a clean surface forever."""
 
-        self.assertNotEqual(_seam_sites("upsert", skip=(SEAM_MODULE, FUNNEL_MODULE)), [])
+        self.assertNotEqual(_seam_sites("upsert", skip=(SEAM_MODULE, *FUNNEL_MODULES)), [])
 
     def test_no_engine_module_asks_for_an_operation_that_carries_sql(self) -> None:
         """The zero-call-site proof 6.3's removal was gated on, kept as the standing assertion.
@@ -168,7 +177,8 @@ class TypedMutationSurfaceTest(unittest.TestCase):
 
         dispatched = {
             node.value
-            for node in ast.walk(_module(FUNNEL_MODULE))
+            for module in FUNNEL_MODULES
+            for node in ast.walk(_module(module))
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
             and node.value.startswith("vector/")
         }
@@ -194,7 +204,7 @@ class TypedMutationSurfaceTest(unittest.TestCase):
         stamping = sorted({
             path.relative_to(PACKAGE).as_posix()
             for path in PACKAGE.rglob("*.py")
-            if path.name != FUNNEL_MODULE
+            if path.name not in FUNNEL_MODULES
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
             if isinstance(node, ast.Name) and node.id == "MUTATION_SCHEMA_VERSION"
         })

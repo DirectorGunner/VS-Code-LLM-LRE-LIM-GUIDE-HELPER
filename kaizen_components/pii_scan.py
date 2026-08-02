@@ -14,6 +14,7 @@ from typing import Any
 from .db import new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import utc_text_hash
+from .legacy_test_rows import product_row_flag, reject_legacy_test_write
 from .redaction import assert_redacted, scan_for_secrets
 from .schemas import validate_record
 from .task_records import _text_arg
@@ -46,6 +47,7 @@ def advisory_pii_scan(
     the GLiNER model use shows in the B6 monitor. ``task_id`` and ``is_test`` affect only that optional
     trace; neither changes returned hits. B2/B4/B5 all route their PII scan through here.
     """
+    is_test = reject_legacy_test_write(is_test)
     from .backends import get_pii_backend
 
     backend = backend if backend is not None else get_pii_backend()
@@ -85,6 +87,7 @@ def _regex_hits(text: str) -> list[dict[str, Any]]:
 def pii_scan(args: Any) -> dict[str, Any]:
     """B5: advisory PII scan over --prompt / --body / --path text. Regex baseline + optional model NER.
     Writes a durable pii_scan record (hashed spans only). ADVISORY ONLY -- never gates a write."""
+    is_test = product_row_flag(args)
     text = getattr(args, "prompt", None)
     source_ref = "prompt"
     if text is None and getattr(args, "body", None) is not None:
@@ -108,7 +111,6 @@ def pii_scan(args: Any) -> dict[str, Any]:
     from .backends import get_pii_backend
 
     backend = get_pii_backend()
-    is_test = 1 if getattr(args, "test", False) else 0
     model_hits = advisory_pii_scan(
         text, record_trace=True, task_id=getattr(args, "task_id", None), is_test=is_test, backend=backend,
     ) if backend is not None else []

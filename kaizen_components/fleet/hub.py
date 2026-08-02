@@ -7,7 +7,7 @@ ERRORS and nothing else (no envelopes, no keys, no signing on this surface). Thr
   canonical ledger back (``GET /v1/events``); both directions dedupe by ``source_event_id`` so
   replay is idempotent. The pull cursor persists in kaizen.db settings (never exchanged).
 - SUBMISSIONS: a user-named manifest (SHA-256 for every file AND the manifest itself) followed by
-  the files, staged on main under ``AI/work/<machine>-<utc-stamp>-<name>/`` for the main user's
+  the files, staged on main under ``AI/work/<run-id>/fleet_submission/`` for the main user's
   approval; nothing touches the working tree here.
 - APPLY lives in the D10 handler (main's user decision: copy-over or model evaluation).
 
@@ -29,11 +29,13 @@ from pathlib import Path
 from typing import Any
 
 from ..denials import KaizenDenied
+from ..test_data_store import TestDataError, allocate_tracked_work_directory, validate_run_id
 
 _CHUNK_RAW_BYTES = 512 * 1024  # base64 + JSON framing stays under the 1 MiB control_http body cap
 _EVENT_BATCH = 200
 _NAME_PART = re.compile(r"[^A-Za-z0-9._-]+")
 _HTTP_TIMEOUT = 30.0
+_SUBMISSION_SUBJECT = "fleet_submission"
 
 
 def _clean_part(text: str, fallback: str) -> str:
@@ -222,7 +224,7 @@ def safe_relative_path(path: Any) -> bool:
 
 
 def receive_manifest(repo_root: Path, manifest: Any) -> dict[str, Any]:
-    """Validate the manifest's own hash, then stage it under AI/work/<machine>-<stamp>-<name>/."""
+    """Validate one manifest, then allocate its retained ordinary-work staging directory."""
     if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_MANIFEST",
                 "required_action": "send {manifest: {name, machine, files[], deletes[], manifest_sha256}}"}
@@ -238,21 +240,14 @@ def receive_manifest(repo_root: Path, manifest: Any) -> dict[str, Any]:
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_PATH", "paths": unsafe[:5],
                 "required_action": "every submitted path must be repo-relative with no '..' segments, "
                                    "leading slash, or drive letter"}
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    submission_id = "-".join((
-        _clean_part(str(manifest.get("machine")), "node"),
-        stamp,
-        _clean_part(str(manifest.get("name")), "submission"),
-    ))
-    target = staging_root(repo_root) / submission_id
-    suffix = 1
-    while target.exists():
-        suffix += 1
-        target = staging_root(repo_root) / f"{submission_id}-{suffix}"
-    target.mkdir(parents=True)
+    allocation = allocate_tracked_work_directory(
+        work_root=staging_root(repo_root),
+        subject=_SUBMISSION_SUBJECT,
+    )
+    target = Path(str(allocation["path"]))
     (target / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=True, sort_keys=True, indent=2), encoding="utf-8")
-    return {"status": "OK", "submission_id": target.name}
+    return {"status": "OK", "submission_id": allocation["run_id"]}
 
 
 def receive_chunk(repo_root: Path, body: dict[str, Any]) -> dict[str, Any]:
@@ -305,7 +300,7 @@ def complete_submission(repo_root: Path, submission_id: str) -> dict[str, Any]:
     if failures:
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_INCOMPLETE", "failures": failures,
                 "required_action": "resend the failed files; nothing was applied"}
-    return {"status": "OK", "submission_id": staged.name, "files": len(manifest["files"]),
+    return {"status": "OK", "submission_id": staged.parent.name, "files": len(manifest["files"]),
             "deletes": len(manifest.get("deletes") or []), "staged_at": str(staged)}
 
 
@@ -313,16 +308,17 @@ def submission_status(repo_root: Path) -> dict[str, Any]:
     """List staged submissions on THIS machine (manifest presence + verification verdict each)."""
     rows: list[dict[str, Any]] = []
     root = staging_root(repo_root)
-    for manifest_path in sorted(root.glob("*/manifest.json")):
+    for manifest_path in sorted(root.glob(f"*/{_SUBMISSION_SUBJECT}/manifest.json")):
         staged = manifest_path.parent
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (ValueError, OSError):
-            rows.append({"submission_id": staged.name, "verified": False, "reason": "manifest-unreadable"})
+            rows.append({"submission_id": staged.parent.name, "verified": False, "reason": "manifest-unreadable"})
             continue
-        verdict = complete_submission(repo_root, staged.name)
+        submission_id = staged.parent.name
+        verdict = complete_submission(repo_root, submission_id)
         rows.append({
-            "submission_id": staged.name,
+            "submission_id": submission_id,
             "name": manifest.get("name"),
             "machine": manifest.get("machine"),
             "created_at": manifest.get("created_at"),
@@ -350,16 +346,19 @@ def apply_submission(store: Any, repo_root: Path, submission_id: str, mode: str 
     verdict = complete_submission(repo_root, submission_id)
     if verdict.get("status") != "OK":
         return verdict
-    staged = staging_root(repo_root) / _clean_part(submission_id, "")
+    staged = _submission_directory(repo_root, submission_id)
+    if staged is None:
+        return {"status": "DENIED", "code": "DENIED_SUBMISSION_UNKNOWN", "submission_id": submission_id,
+                "required_action": "open the submission with /v1/submission/manifest first"}
     manifest = json.loads((staged / "manifest.json").read_text(encoding="utf-8"))
     store.append_coord_event(
         "submission", "approved",
-        summary=f"Submission approved and staged for implementation: {staged.name}.",
-        payload={"submission_id": staged.name, "mode": "stage",
+        summary=f"Submission approved and staged for implementation: {submission_id}.",
+        payload={"submission_id": submission_id, "mode": "stage",
                  "files": len(manifest.get("files") or []),
                  "declared_deletes": len(manifest.get("deletes") or [])},
     )
-    return {"status": "OK", "mode": "stage", "submission_id": staged.name,
+    return {"status": "OK", "mode": "stage", "submission_id": submission_id,
             "staged_at": str(staged),
             "files": len(manifest.get("files") or []),
             "declared_deletes": len(manifest.get("deletes") or []),
@@ -368,12 +367,19 @@ def apply_submission(store: Any, repo_root: Path, submission_id: str, mode: str 
 
 
 def _staged_dir(repo_root: Path, submission_id: str) -> Path | dict[str, Any]:
-    cleaned = _clean_part(submission_id, "")
-    staged = staging_root(repo_root) / cleaned
-    if not cleaned or not (staged / "manifest.json").is_file():
+    staged = _submission_directory(repo_root, submission_id)
+    if staged is None or not (staged / "manifest.json").is_file():
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_UNKNOWN", "submission_id": submission_id,
                 "required_action": "open the submission with /v1/submission/manifest first"}
     return staged
+
+
+def _submission_directory(repo_root: Path, submission_id: str) -> Path | None:
+    try:
+        run_id = validate_run_id(submission_id)
+    except TestDataError:
+        return None
+    return staging_root(repo_root) / run_id / _SUBMISSION_SUBJECT
 
 
 def _manifest_entry(staged: Path, path: str) -> dict[str, Any]:

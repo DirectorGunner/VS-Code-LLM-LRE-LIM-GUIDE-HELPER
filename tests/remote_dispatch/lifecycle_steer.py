@@ -13,6 +13,7 @@ from tests.remote_dispatch.support import (
     _node,
     _scratch_git_repo,
     _scratch_runner,
+    _strict_remove,
     dispatch_remote,
     json,
     reducers,
@@ -176,7 +177,7 @@ class ApplyTestPart1:
     def test_apply_unapproved_refused_tree_untouched(self) -> None:
         dispatcher, did = self._requested_dispatch()
         repo = _scratch_git_repo()
-        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        self.addCleanup(_strict_remove, repo)
         patch_text = self._real_patch(repo)
         patch_file = Path(repo, "change.patch")
         patch_file.write_text(patch_text, encoding="utf-8")
@@ -192,7 +193,7 @@ class ApplyTestPart1:
     def test_apply_approved_applies_patch_and_records_resolution(self) -> None:
         dispatcher, did = self._requested_dispatch()
         repo = _scratch_git_repo()
-        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        self.addCleanup(_strict_remove, repo)
         patch_text = self._real_patch(repo)
         patch_file = Path(repo, "change.patch")
         patch_file.write_text(patch_text, encoding="utf-8")
@@ -214,7 +215,7 @@ class ApplyTestPart1:
     def test_apply_corrupt_patch_fails_tree_clean(self) -> None:
         dispatcher, did = self._requested_dispatch()
         repo = _scratch_git_repo()
-        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        self.addCleanup(_strict_remove, repo)
         # A corrupt patch (garbage) -> git apply --check fails -> DENIED_DISPATCH_APPLY_FAILED, tree clean.
         patch_file = Path(repo, "bad.patch")
         patch_file.write_text("this is not a valid unified diff at all\n@@ nonsense @@\n", encoding="utf-8")

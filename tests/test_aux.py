@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 from tests._harness import REPO_ROOT
+from tests._fixture_isolation import inherited_test_root
 from tests.doc_link_cases.link_contract import DocLinkContractPart
 
 PROMPT_BUILDER = REPO_ROOT / "docs" / "legacy_scripts" / "skill_package_prompt_builder.py"
@@ -39,7 +40,7 @@ class PromptBuilderImportTest(unittest.TestCase):
         self.assertIsInstance(stub, str)
         self.assertTrue(stub.startswith("#"), stub)
 
-        with tempfile.TemporaryDirectory(prefix="prompt-builder-", dir=REPO_ROOT / "AI" / "work") as temp:
+        with tempfile.TemporaryDirectory(prefix="prompt-builder-", dir=inherited_test_root()) as temp:
             checker = Path(temp) / ".agents" / "skills" / "skill-drafting" / "scripts" / "present.py"
             checker.parent.mkdir(parents=True)
             checker.write_text("print('present')\n", encoding="utf-8")

@@ -323,6 +323,10 @@ class IsolatedRoleFallbackTestPart1:
 class D9CliTestPart1:
 
     def test_status_round_trips(self) -> None:
+        rc, registered = self.kz(
+            "D1", "--payload-json", '{"role":"worker"}', "--summary", "Register status fixture.", env=_OBSERVE
+        )
+        self.assertEqual(rc, 0, registered)
         rc, p = self.kz("D9", "--action", "status", "--summary", "Status.", env=_OBSERVE)
         self.assertEqual(rc, 0, p)
         self.assertEqual(p.get("status"), "OK", p)

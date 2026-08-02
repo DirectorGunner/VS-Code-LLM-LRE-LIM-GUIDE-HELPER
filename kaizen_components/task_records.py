@@ -8,6 +8,7 @@ from . import TOOL_VERSION
 from .db import fetch_all, fetch_one, new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import utc_text_hash, validate_text_fields
+from .legacy_test_rows import product_row_flag
 from .paths import read_text_file
 from .text_search import like_pattern
 from .schemas import has_schema, validate_record
@@ -62,6 +63,7 @@ def _base_fields(args: Any, *, title_required: bool = True) -> dict[str, str]:
 
 def add_lifecycle_record(kind: str, args: Any, *, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """Insert a lifecycle head + first revision atomically; hash the same mutable fields as updates."""
+    is_test = product_row_flag(args)
     table, rev_table, rev_fk, prefix = LIFECYCLE_TABLES[kind]
     fields = _base_fields(args)
     if has_schema(kind):
@@ -79,7 +81,6 @@ def add_lifecycle_record(kind: str, args: Any, *, extra: dict[str, Any] | None =
     record_id = new_id(prefix)
     revision_id = new_id(f"{prefix}r")
     created = now()
-    is_test = 1 if getattr(args, "test", False) else 0  # removable live-test row (K7 purge-test)
     extra = extra or {}
     content_hash = utc_text_hash({
         "id": record_id, "summary": fields["summary"], "body": fields["body"], "status": fields["status"],
@@ -149,12 +150,13 @@ def add_lifecycle_record(kind: str, args: Any, *, extra: dict[str, Any] | None =
 
 def update_lifecycle_record(kind: str, args: Any) -> dict[str, Any]:
     """Appends a revision + updates head; enforces task completion gate (terminal status blocked while a linked agent run has live children/unresolved approvals, recomputed on the write conn); `previous_hash` chains the prior head hash."""
+    product_row_flag(args)
     table, rev_table, rev_fk, prefix = LIFECYCLE_TABLES[kind]
     record_id = getattr(args, "id", None)
     if not record_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
     row = fetch_one(
-        f"SELECT summary, body, status, content_hash FROM {table} WHERE id = ?",
+        f"SELECT summary, body, status, content_hash FROM {table} WHERE id = ? AND is_test = 0",
         (record_id,),
     )
     if row is None:
@@ -187,15 +189,20 @@ def update_lifecycle_record(kind: str, args: Any) -> dict[str, Any]:
                     },
                     exit_code=2,
                 )
-        current = conn.execute(f"SELECT content_hash FROM {table} WHERE id = ?", (record_id,)).fetchone()
+        current = conn.execute(
+            f"SELECT content_hash FROM {table} WHERE id = ? AND is_test = 0",
+            (record_id,),
+        ).fetchone()
         if current is None:
             raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": table}, exit_code=1)
         revision_count = conn.execute(
-            f"SELECT COUNT(*) FROM {rev_table} WHERE {rev_fk} = ?", (record_id,),
+            f"SELECT COUNT(*) FROM {rev_table} WHERE {rev_fk} = ? AND EXISTS ("
+            f"SELECT 1 FROM {table} root WHERE root.id = {rev_table}.{rev_fk} AND root.is_test = 0)",
+            (record_id,),
         ).fetchone()[0]
         conn.execute(
             f"UPDATE {table} SET updated_at = ?, summary = ?, body = ?, status = ?, "
-            "content_hash = ?, current_revision_id = ? WHERE id = ?",
+            "content_hash = ?, current_revision_id = ? WHERE id = ? AND is_test = 0",
             (created, summary, body, status, content_hash, revision_id, record_id),
         )
         conn.execute(
@@ -224,7 +231,8 @@ def list_records(table: str, args: Any) -> dict[str, Any]:
     """Recent records DESC (`--limit` default 20); `table` MUST be a trusted literal (identifier is f-string-interpolated, not bound)."""
     limit = int(getattr(args, "limit", None) or 20)
     rows = fetch_all(
-        f"SELECT id, status, scope, title, summary, created_at FROM {table} ORDER BY created_at DESC LIMIT ?",
+        f"SELECT id, status, scope, title, summary, created_at FROM {table} "
+        "WHERE is_test = 0 ORDER BY created_at DESC LIMIT ?",
         (limit,),
     )
     records = [
@@ -242,7 +250,7 @@ def query_records(table: str, args: Any) -> dict[str, Any]:
     pattern = like_pattern(query)
     rows = fetch_all(
         f"SELECT id, status, scope, title, summary, created_at FROM {table} "
-        "WHERE title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' "
+        "WHERE is_test = 0 AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\') "
         "ORDER BY created_at DESC LIMIT ?",
         (pattern, pattern, pattern, int(getattr(args, "limit", None) or 20)),
     )
@@ -258,7 +266,7 @@ def inspect_record(table: str, args: Any) -> dict[str, Any]:
     record_id = getattr(args, "id", None)
     if not record_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one(f"SELECT * FROM {table} WHERE id = ?", (record_id,))
+    row = fetch_one(f"SELECT * FROM {table} WHERE id = ? AND is_test = 0", (record_id,))
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": table}, exit_code=1)
     columns = [r[1] for r in fetch_all(f"PRAGMA table_info({table})")]
@@ -267,6 +275,7 @@ def inspect_record(table: str, args: Any) -> dict[str, Any]:
 
 def add_ledger_event(args: Any, *, title: str | None = None, body: str | None = None) -> dict[str, Any]:
     """Writes one append-only ledger_events row (no revision table); `title`/`body` kwargs override arg-derived text; NOTE reads live `args.summary` (see F2 interaction)."""
+    is_test = product_row_flag(args)
     ledger_args = copy.copy(args)
     ledger_args.title = title or _text_arg(args, "title", "ledger event")
     ledger_args.summary = _text_arg(args, "summary", title or "Ledger event recorded.")
@@ -277,8 +286,6 @@ def add_ledger_event(args: Any, *, title: str | None = None, body: str | None = 
     record_id = new_id("led")
     created = now()
     content_hash = utc_text_hash({"id": record_id, **fields})
-
-    is_test = 1 if getattr(args, "test", False) else 0
 
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
@@ -325,7 +332,7 @@ def promote_gotcha_to_learning(args: Any) -> dict[str, Any]:
     source_id = getattr(args, "id", None)
     if not source_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one("SELECT scope, title, summary, body FROM gotcha WHERE id = ?", (source_id,))
+    row = fetch_one("SELECT scope, title, summary, body FROM gotcha WHERE id = ? AND is_test = 0", (source_id,))
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": source_id, "table": "gotcha"}, exit_code=1)
     promoted_args = copy.copy(args)
@@ -339,7 +346,7 @@ def promote_learning_to_learned(args: Any) -> dict[str, Any]:
     source_id = getattr(args, "id", None)
     if not source_id:
         raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one("SELECT scope, title, summary, body FROM learning WHERE id = ?", (source_id,))
+    row = fetch_one("SELECT scope, title, summary, body FROM learning WHERE id = ? AND is_test = 0", (source_id,))
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": source_id, "table": "learning"}, exit_code=1)
     promoted_args = copy.copy(args)
@@ -362,13 +369,14 @@ def learned_context(args: Any) -> dict[str, Any]:
         pattern = like_pattern(query)
         rows = fetch_all(
             "SELECT id, title, summary, created_at, source_learning_id FROM learned "
-            "WHERE title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' "
+            "WHERE is_test = 0 AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' "
+            "OR body LIKE ? ESCAPE '\\') "
             "ORDER BY created_at DESC LIMIT ?",
             (pattern, pattern, pattern, limit),
         )
     else:
         rows = fetch_all(
-            "SELECT id, title, summary, created_at, source_learning_id FROM learned "
+            "SELECT id, title, summary, created_at, source_learning_id FROM learned WHERE is_test = 0 "
             "ORDER BY created_at DESC LIMIT ?",
             (limit,),
         )
@@ -378,13 +386,16 @@ def learned_context(args: Any) -> dict[str, Any]:
         chain: dict[str, Any] = {}
         if source_learning_id:
             learning = fetch_one(
-                "SELECT id, title, summary, source_gotcha_id FROM learning WHERE id = ?",
+                "SELECT id, title, summary, source_gotcha_id FROM learning WHERE id = ? AND is_test = 0",
                 (source_learning_id,),
             )
             if learning:
                 chain["learning"] = {"id": learning[0], "title": learning[1], "summary": learning[2]}
                 if learning[3]:
-                    gotcha = fetch_one("SELECT id, title, summary FROM gotcha WHERE id = ?", (learning[3],))
+                    gotcha = fetch_one(
+                        "SELECT id, title, summary FROM gotcha WHERE id = ? AND is_test = 0",
+                        (learning[3],),
+                    )
                     if gotcha:
                         chain["gotcha"] = {"id": gotcha[0], "title": gotcha[1], "summary": gotcha[2]}
         narrative_parts = []

@@ -6,6 +6,25 @@ from tests.vendor_supervisor.support import (
     REPO_ROOT,
     mock,
 )
+from kaizen_components.workspace_allocation import (
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+)
+
+
+def _isolated_supervisor(test, supervisor_type):
+    context = resolve_test_context(REPO_ROOT)
+    if context.outer:
+        test.addCleanup(cleanup_test_context, context)
+    repo_root = allocate_test_component(context, "repositories", "vendor-supervisor-")
+    test.addCleanup(cleanup_test_component, context, repo_root)
+    supervisor = supervisor_type(repo_root=repo_root, workspace_root=repo_root)
+    test.addCleanup(supervisor.shutdown)
+    return supervisor
+
+
 class CapabilityCacheTtlTestPart1:
     @classmethod
     def setUpClass(cls) -> None:
@@ -35,7 +54,7 @@ class CapabilityCacheTtlTestPart1:
 
         self.assertEqual(MODEL_CATALOG_TTL_SECONDS, 300)
 
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         sup._capabilities = self._catalog("cached")
         sup._capabilities_built_at = 10.0
 
@@ -112,7 +131,7 @@ class CapabilityCacheTtlTestPart1:
         from kaizen_components.orchestration import supervisor as supervisor_module
         from kaizen_components.orchestration.supervisor import Supervisor
 
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         sup._capabilities = self._catalog("cached")
         sup._capabilities_built_at = 10.0
         with mock.patch.object(supervisor_module.time, "monotonic", return_value=309.999), \
@@ -146,7 +165,7 @@ class AdapterConstructionBranchTestPart1:
         from kaizen_components.orchestration import adapters
         from kaizen_components.orchestration.supervisor import Supervisor
 
-        sup = Supervisor()
+        sup = _isolated_supervisor(self, Supervisor)
         fake_codex = mock.Mock()
         with mock.patch.object(adapters, "create_adapter", return_value=fake_codex) as create:
             codex_adapter = sup._build_driven_adapter(

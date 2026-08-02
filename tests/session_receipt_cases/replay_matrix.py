@@ -523,7 +523,7 @@ class ReceiptOrderingTest(unittest.TestCase):
         self.assertTrue(threads, "the worker launch disappeared; this assertion is now vacuous")
         self.assertLess(chat[0], min(threads))
 
-    #: Schema DECLARATION surfaces, not runtime writers: the DDL and the K7 purge/count registry every
+    #: Schema declaration surfaces, not runtime writers: the DDL and legacy write guards every
     #: root table declares into. Exempt because they describe the table rather than transact against it.
     SCHEMA_DECLARATION_FILES = ("db_schema_additive.py", "db_schema_ddl_runtime.py", "db_schema.py")
 
@@ -676,7 +676,7 @@ class ReceiptManifestGatePart:
             f"UPDATE schema_version SET manifest_hash = '{self.STALE_HASH}' WHERE id = 'current'",
         )
 
-    def test_the_warm_window_before_the_next_k1_denies_no_write(self) -> None:
+    def test_the_warm_window_before_the_next_k1_denies_writes(self) -> None:
         self._warm_database_without_the_receipts_table()
 
         rc, status = self.kz("K2")
@@ -687,7 +687,13 @@ class ReceiptManifestGatePart:
         write_rc, write_payload = self.kz(
             "G1", "--title", "receipt gate probe", "--summary", "One sentence.", "--body", "x",
         )
-        self.assertEqual(write_rc, 0, write_payload)
+        self.assertEqual(write_rc, 2, write_payload)
+        self.assertEqual(write_payload.get("code"), "DENIED_SCHEMA_STATUS", write_payload)
+        self.assertEqual(
+            write_payload.get("missing_tables"),
+            ["session_request_intents", "session_request_receipts"],
+            write_payload,
+        )
 
     def test_one_k1_applies_the_receipts_table_and_reconciles_the_stamp(self) -> None:
         self._warm_database_without_the_receipts_table()

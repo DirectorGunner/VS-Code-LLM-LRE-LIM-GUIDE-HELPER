@@ -41,7 +41,7 @@ class PointerValidationTest(unittest.TestCase):
 
     def _cleanup(self) -> None:
         import shutil
-        shutil.rmtree(self.devroot, ignore_errors=True)
+        shutil.rmtree(self.devroot)
 
     def read(self, platform_id: str = "ollama"):
         return read_active_pointer(platform_id, devroot=self.devroot, on_issue=self.issues.append)
@@ -112,7 +112,7 @@ class BindingPrecedenceTest(unittest.TestCase):
 
     def _cleanup(self) -> None:
         import shutil
-        shutil.rmtree(self.devroot, ignore_errors=True)
+        shutil.rmtree(self.devroot)
 
     def test_env_override_outranks_pointer_and_pointer_outranks_default(self):
         from unittest import mock

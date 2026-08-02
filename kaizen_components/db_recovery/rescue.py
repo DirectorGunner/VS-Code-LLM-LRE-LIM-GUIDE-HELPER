@@ -78,11 +78,8 @@ def new_rescue_dir(rescue_root: Path) -> Path:
 def take_rescue(target_db: Path, rescue_dir: Path) -> Rescue:
     """Snapshot the LIVE control database, right now, before anything is touched.
 
-    The import is deferred rather than made at module scope because importing
-    ``kaizen_components.database_lifecycle`` reaches ``db_support``, whose module scope calls
-    ``ensure_runtime_dirs()`` and rebinds process-global temp variables. Deferring it keeps
-    ``import kaizen_components.db_recovery`` free of data-plane side effects, exactly as
-    ``process_absence`` defers its reach into the orchestration plane.
+    The import remains deferred so ``import kaizen_components.db_recovery`` stays independent of
+    the write plane, exactly as ``process_absence`` defers its orchestration dependency.
     """
     target_db = Path(target_db)
     if not target_db.is_file():

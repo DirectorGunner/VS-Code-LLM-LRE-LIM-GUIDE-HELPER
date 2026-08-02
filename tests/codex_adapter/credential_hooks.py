@@ -20,6 +20,7 @@ from tests._codex_adapter_support import (
     tempfile,
     wait_for,
 )
+from tests._fixture_isolation import inherited_test_root
 class H23CredentialTestPart1:
     def test_subscription_scrubs_both_vendor_keys_and_credential_paths(self):
         # Subscription: keys/credential paths scrubbed; scratch dirs stay private; CODEX_HOME is NOT
@@ -63,7 +64,7 @@ class H23CredentialTestPart1:
             adapter.kill()
 
     def test_api_key_file_injected_only_into_selected_child_without_echo(self):
-        work = Path(REPO_ROOT) / "AI" / "work"
+        work = inherited_test_root()
         with tempfile.TemporaryDirectory(prefix="codex-key-test-", dir=work) as temp:
             token = "sk-test-codex-private-value"
             key_file = Path(temp) / "key.txt"
@@ -92,7 +93,7 @@ class H23CredentialTestPart1:
                 adapter.kill()
 
     def test_malformed_key_files_fail_safely(self):
-        work = Path(REPO_ROOT) / "AI" / "work"
+        work = inherited_test_root()
         cases = {"empty": b"", "multiline": b"one\ntwo\n", "spaces": b"one two\n",
                  "invalid_utf8": b"\xff", "oversize": b"x" * (C.MAX_API_KEY_FILE_BYTES + 1)}
         with tempfile.TemporaryDirectory(prefix="codex-key-invalid-", dir=work) as temp:
@@ -116,7 +117,7 @@ class H23CredentialTestPart1:
         self.assertNotIn(sentinel, "\n".join(logs))
 
     def test_scrubbed_hook_runner_removes_vendor_key_sentinels(self):
-        work = Path(REPO_ROOT) / "AI" / "work"
+        work = inherited_test_root()
         with tempfile.TemporaryDirectory(prefix="codex-scrub-test-", dir=work) as temp:
             probe = Path(temp) / "probe.py"
             probe.write_text(
@@ -157,7 +158,7 @@ class H23CredentialTestPart1:
 
 class H23CapabilityProbeTestPart1:
     def test_generated_compatible_fake_schema_passes_complete_surface(self):
-        work = Path(REPO_ROOT) / "AI" / "work"
+        work = inherited_test_root()
         caps = C.schema_capabilities_from_installed([sys.executable, FAKE], runtime_dir=work)
         self.assertFalse(caps["missing_methods"])
         self.assertTrue(caps["bounded_read_access"])
@@ -172,7 +173,7 @@ class H23CapabilityProbeTestPart1:
         )
 
     def test_missing_bounded_reads_marks_engine_not_drivable(self):
-        work = Path(REPO_ROOT) / "AI" / "work"
+        work = inherited_test_root()
         command = [sys.executable, FAKE, "--incompatible-schema"]
         caps = C.schema_capabilities_from_installed(command, runtime_dir=work)
         self.assertFalse(caps["bounded_read_access"])
@@ -182,7 +183,7 @@ class H23CapabilityProbeTestPart1:
         self.assertEqual(descriptor["permission_modes"], [])
 
     def test_schema_subprocess_env_is_scrubbed_and_d_scoped(self):
-        work = Path(REPO_ROOT) / "AI" / "work"
+        work = inherited_test_root()
         original_run = C.subprocess.run
         captured: dict[str, str] = {}
 

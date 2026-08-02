@@ -23,7 +23,7 @@ class SessionArtifactMaterializerTest(unittest.TestCase):
     """Materialization and governed-prompt composition contracts, including denial codes and cache publication atomicity."""
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-d4-materialize-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.cache = ArtifactCache(self.root)
         self.materializer = SessionArtifactMaterializer(self.root, self.cache)
         self.snapshot = self.make_snapshot()

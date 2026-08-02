@@ -15,7 +15,7 @@ class ProgressiveCapabilityBootTestPart1:
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-progressive-boot-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.supervisor = supervisor_module.Supervisor(self.root)
         self.addCleanup(self._close_supervisor)
 
@@ -313,7 +313,7 @@ class ProgressiveCapabilityBootTestPart1:
         from kaizen_components import capability_snapshots as cap_mod
 
         sup = self.supervisor
-        sup._driven_test_records = False
+        sup._live_test_authorized = False
         descriptor = {
             "id": "codex",
             "label": "Codex",

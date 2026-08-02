@@ -5,7 +5,7 @@ from __future__ import annotations
 from tests._hooked_governor_support import (
     KaizenDenied,
     Path,
-    _rmtree,
+    _allocate_fixture,
     _run_recorder,
     engine,
     hooked,
@@ -15,13 +15,11 @@ from tests._hooked_governor_support import (
     pretool_payload,
     prompt_payload,
     subprocess,
-    tempfile,
 )
 class HooksInstallerTestPart1:
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-hooks-"))
-        self.addCleanup(_rmtree, self.root)
+        self.root = _allocate_fixture(self, "hook_installer")
         # A real git repo so the ls-files tracking check has something to answer.
         self._git("init", "-q")
         self._git("config", "user.email", "t@example.com")
@@ -32,6 +30,7 @@ class HooksInstallerTestPart1:
         from kaizen_components.orchestration.supervisor import Supervisor  # noqa: E402
 
         self.sup = Supervisor(repo_root=self.root)
+        self.addCleanup(self.sup.shutdown)
         # Installer/decision unit tests run in-process after db.py is already imported for the real repo.
         # Suppress enrichment here so these unit checks cannot create project C1/T5 rows; the isolated
         # subprocess recording suites below own all real-ledger assertions.
@@ -192,6 +191,7 @@ class HooksInstallerTestPart1:
                 parent = workspace / directory
                 parent.mkdir()
                 sup = Supervisor(repo_root=workspace)
+                self.addCleanup(sup.shutdown)
                 sup._is_git_tracked = lambda _path: False
                 args = {"provider": provider}
                 if provider == "claude":
@@ -317,8 +317,7 @@ class RegistryDisjointnessTestPart1:
 class HookDecisionRecordingTestPart1:
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-hookrec-"))
-        self.addCleanup(_rmtree, self.root)
+        self.root = _allocate_fixture(self, "hook_recorder")
         from tests._harness import kaizen as _kaizen
 
         rc, payload = _kaizen(self.root, "K1")

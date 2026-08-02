@@ -512,7 +512,7 @@ class StatusProjectionManifestGatePart:
             f"UPDATE schema_version SET manifest_hash = '{self.STALE_HASH}' WHERE id = 'current'",
         )
 
-    def test_the_warm_window_before_the_next_k1_denies_no_write(self) -> None:
+    def test_the_warm_window_before_the_next_k1_denies_writes(self) -> None:
         self._warm_database_without_the_projection()
 
         rc, status = self.kz("K2")
@@ -521,7 +521,13 @@ class StatusProjectionManifestGatePart:
         self.assertTrue(status["schema"]["schema_ok"], status)
 
         write_rc, write_payload = self._write("warm-window write")
-        self.assertEqual(write_rc, 0, write_payload)
+        self.assertEqual(write_rc, 2, write_payload)
+        self.assertEqual(write_payload.get("code"), "DENIED_SCHEMA_STATUS", write_payload)
+        self.assertEqual(
+            write_payload.get("missing_tables"),
+            [status_projection.TABLE],
+            write_payload,
+        )
 
     def test_one_k1_applies_the_projection_table_and_reconciles_the_stamp(self) -> None:
         self._warm_database_without_the_projection()

@@ -37,7 +37,7 @@ Coverage (the H0 exit matrix):
 - profile_hash differs plan vs ask ......... ProfileHashDiffersTest
 
 Plus a gated live-smoke class (KAIZEN_RUN_LIVE=1 + KAIZEN_LLM_MODEL/KAIZEN_LLM_BASE_URL): a real Ollama
-driven turn incl. an approval round-trip, asserting C1/C4/T5/T6 rows, is_test-marked + K7-purged.
+driven turn incl. an approval round-trip, asserting production-shaped C1/C4/T5/T6 rows in an isolated DB.
 """
 
 from __future__ import annotations
@@ -366,7 +366,7 @@ class _DrivenSubprocess(unittest.TestCase):
 def _rmtree(path: Path) -> None:
     """Best-effort removal of a scratch session-drive plane, tolerating residual Windows handles during cleanup."""
     import shutil
-    shutil.rmtree(path, ignore_errors=True)
+    shutil.rmtree(path)
 
 # --- 1. start -> events -> final ---------------------------------------------------------------
 

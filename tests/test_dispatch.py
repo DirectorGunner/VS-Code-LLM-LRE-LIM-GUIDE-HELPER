@@ -25,7 +25,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,6 +37,13 @@ from kaizen_components.orchestration import dispatch as D  # noqa: E402
 from kaizen_components.orchestration.adapters import codex as C  # noqa: E402
 from kaizen_components.orchestration.adapters import local_llm as L  # noqa: E402
 from kaizen_components.schemas.registry import AGENT_EVENT_KIND_MARKERS  # noqa: E402
+from kaizen_components.workspace_allocation import (  # noqa: E402
+    TestRunContext,
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+)
 
 FAKE = str(Path(__file__).resolve().parent / "fake_codex_app_server.py")
 
@@ -120,12 +126,30 @@ def allow_all_exec() -> policy.PolicyEngine:
 
 # --- scratch git repo (tempdir only; SHORT paths) ----------------------------------------------
 
+def _test_context(case: unittest.TestCase) -> TestRunContext:
+    context = getattr(case, "_dispatch_test_context", None)
+    if context is not None:
+        return context
+    context = resolve_test_context(REPO_ROOT)
+    if context.outer:
+        case.addCleanup(cleanup_test_context, context)
+    case._dispatch_test_context = context
+    return context
+
+
+def _owned_test_directory(case: unittest.TestCase, category: str, prefix: str) -> Path:
+    context = _test_context(case)
+    directory = allocate_test_component(context, category, prefix)
+    case.addCleanup(cleanup_test_component, context, directory)
+    return directory
+
+
 def scratch_git_repo(case: unittest.TestCase, *, prefix: str = "kzwt") -> Path:
-    """A fresh tempdir git repo: git init -q, local user.name/email config, one committed file. SHORT
-    prefix so parallel-apply worktree paths stay well under MAX_PATH. Cleaned up on teardown."""
+    """Create one short scratch repository inside an exactly owned cleanup container."""
     git = _git_bin()
-    root = Path(tempfile.mkdtemp(prefix=f"{prefix}-"))
-    case.addCleanup(_rmtree_quiet, root)
+    container = _owned_test_directory(case, "repositories", f"{prefix}-")
+    root = container / "repo"
+    root.mkdir(exist_ok=False)
     _run_git(git, ["init", "-q"], root)
     _run_git(git, ["config", "user.email", "kz@example.com"], root)
     _run_git(git, ["config", "user.name", "kz"], root)
@@ -149,14 +173,6 @@ def _run_git(git: str, args: list[str], cwd: Path) -> subprocess.CompletedProces
             f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
         )
     return completed
-
-
-def _rmtree_quiet(path: Path) -> None:
-    import shutil
-    # A leftover worktree may leave a read-only .git file; ignore errors on teardown.
-    shutil.rmtree(path, ignore_errors=True)
-    sibling = path.parent / f"{path.name}-wt"
-    shutil.rmtree(sibling, ignore_errors=True)
 
 
 # --- 1. compare over two REAL engine adapters --------------------------------------------------
@@ -408,8 +424,7 @@ class DelegateTest(unittest.TestCase):
     planner is refused (DENIED_WRITER_PLANNER)."""
 
     def test_planner_plans_executor_writes(self):
-        ws = Path(tempfile.mkdtemp(prefix="kz-deleg-"))
-        self.addCleanup(_rmtree_quiet, ws)
+        ws = _owned_test_directory(self, "workspaces", "delegate-")
         events: list = []
         target = ws / "out.txt"
 

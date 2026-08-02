@@ -193,7 +193,8 @@ def _events_run_controller(reads: _IdentityValidatedSessionReads, agent_run_id: 
     """Return the same replayable conversation controller as the live session/events boundary."""
     row = reads.fetch_one(
         "SELECT ar.surface, s.controller FROM agent_runs ar "
-        "LEFT JOIN agent_sessions s ON s.id = ar.session_id WHERE ar.id = ?",
+        "LEFT JOIN agent_sessions s ON s.id = ar.session_id "
+        "WHERE ar.id = ? AND ar.is_test = 0 AND s.is_test = 0",
         (agent_run_id,),
     )
     if row and row[0] == "app-server":
@@ -207,7 +208,9 @@ def _durable_effective_profile(
     """Read one run's latest persisted effective profile without consulting mutable selectors."""
     row = reads.fetch_one(
         "SELECT body FROM agent_events WHERE agent_run_id = ? AND event_kind = 'profile' "
-        "AND marker = 'point' ORDER BY sequence_no DESC LIMIT 1",
+        "AND marker = 'point' AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
+        "ORDER BY sequence_no DESC LIMIT 1",
         (agent_run_id,),
     )
     try:
@@ -221,7 +224,10 @@ def _durable_reply_attribution(
 ) -> dict[str, str] | None:
     """Project the live boundary's exact provider/model pair from durable T5/profile rows."""
     try:
-        row = reads.fetch_one("SELECT engine, model FROM agent_runs WHERE id = ?", (agent_run_id,))
+        row = reads.fetch_one(
+            "SELECT engine, model FROM agent_runs WHERE id = ? AND is_test = 0",
+            (agent_run_id,),
+        )
     except Exception:  # noqa: BLE001 -- optional attribution must not make durable replay unreadable
         return None
     if row is None:
@@ -248,7 +254,10 @@ def _read_run_events(
     """Read one bounded durable page in the webview WireEvent shape."""
     rows = reads.fetch_all(
         "SELECT sequence_no, event_kind, marker, summary, correlation_id, code, body "
-        "FROM agent_events WHERE agent_run_id = ? AND sequence_no > ? ORDER BY sequence_no LIMIT ?",
+        "FROM agent_events WHERE agent_run_id = ? AND sequence_no > ? "
+        "AND EXISTS (SELECT 1 FROM agent_runs r "
+        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
+        "ORDER BY sequence_no LIMIT ?",
         (agent_run_id, since, max(0, limit)),
     )
     events: list[dict[str, Any]] = []

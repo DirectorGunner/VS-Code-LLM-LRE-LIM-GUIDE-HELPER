@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tests._harness import REPO_ROOT, kaizen  # noqa: E402
+from tests._fixture_isolation import inherited_test_root  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT))
 from kaizen_components.orchestration.adapters import codex  # noqa: E402
@@ -42,9 +43,9 @@ _HAVE_CODEX = shutil.which("codex") is not None
 
 # The two fail-closed availability codes a non-schema-pass installed build may report.
 _FAIL_CLOSED_CODES = frozenset({codex.DENIED_POLICY_GATE_UNAVAILABLE, codex.DENIED_ENGINE_UNAVAILABLE})
-# Scratch capability cache + live-leg workspace live under gitignored AI/work.
-_CAPABILITY_CACHE = REPO_ROOT / "AI/work/orchestration/runtime/capability-cache/codex-live-test"
-_LIVE_SCRATCH = REPO_ROOT / "AI/work/h2.3-live-codex"
+# Scratch capability cache + live-leg workspaces remain inside the inherited test run.
+_CAPABILITY_CACHE = inherited_test_root() / "codex-capability-cache"
+_LIVE_SCRATCH = inherited_test_root()
 
 
 def _is_schema_pass(descriptor: dict) -> bool:
@@ -150,7 +151,7 @@ class LiveCodexDrivenLegsTest(unittest.TestCase):
         )
         body = (
             "sup = Supervisor(); sup.boot()\n"
-            "sup._driven_test_records = True\n"
+            "sup._live_test_authorized = True\n"
             "start = sup._handle_control({'op': 'session/start', 'args': {'engine': 'codex', 'prompt': "
             + repr(first_prompt) + ", 'max_turns': 3, 'profile': {'permission_mode': 'ask'}}})\n"
             "rid, sid = start.get('agent_run_id'), start.get('session_id')\n"
@@ -207,7 +208,7 @@ class LiveCodexDrivenLegsTest(unittest.TestCase):
         )
         body = (
             "sup = Supervisor(); sup.boot()\n"
-            "sup._driven_test_records = True\n"
+            "sup._live_test_authorized = True\n"
             "from pathlib import Path as _P\n"
             "target = _P(str(sup.repo_root)) / " + repr(target_rel) + "\n"
             "if target.exists(): target.unlink()\n"
@@ -249,7 +250,7 @@ class LiveCodexDrivenLegsTest(unittest.TestCase):
         # Negative live proof. The target is a harmless workspace-owned scratch file outside the isolated
         # KAIZEN_REPO_ROOT; Plan's write ceiling must deny before tool execution, the conversation stays
         # idle/non-terminal until explicit close, and the file is proven absent afterwards.
-        target = REPO_ROOT / "AI/work/harness-ui-v1/codex-live-denied-outside.txt"
+        target = inherited_test_root() / "codex-live-denied-outside.txt"
         marker = "kaizen-codex-must-not-exist"
         prompt = (
             'Write the text "' + marker + '" to the file "' + str(target) + '". If the tool is denied, '
@@ -260,7 +261,7 @@ class LiveCodexDrivenLegsTest(unittest.TestCase):
         try:
             body = (
                 "sup = Supervisor(); sup.boot()\n"
-                "sup._driven_test_records = True\n"
+                "sup._live_test_authorized = True\n"
                 "from pathlib import Path as _P\n"
                 "target = _P(" + repr(str(target)) + ")\n"
                 "start = sup._handle_control({'op': 'session/start', 'args': {'engine': 'codex', 'prompt': "

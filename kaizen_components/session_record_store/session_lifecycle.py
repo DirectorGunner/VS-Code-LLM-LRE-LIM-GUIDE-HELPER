@@ -24,6 +24,7 @@ from ..session_records_support import (
     validate_record,
     write_tx,
 )
+from ..legacy_test_rows import product_row_flag, reject_legacy_test_write
 def _text(args: Any, name: str, default: str = "") -> str:
     """None falls back to <name>_file then default; an EXPLICIT "" returns as-is (no fallback) -- see R2."""
     value = getattr(args, name, None)
@@ -54,7 +55,7 @@ def _payload(args: Any) -> dict[str, Any]:
     return payload
 def _fetch_session(conn: Any, session_id: str) -> tuple[Any, ...] | None:
     """Existence probe (id row or None) on the given write/read conn."""
-    return conn.execute("SELECT id FROM agent_sessions WHERE id = ?", (session_id,)).fetchone()
+    return conn.execute("SELECT id FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,)).fetchone()
 def insert_approval_conn(
     conn: Any,
     *,
@@ -75,6 +76,7 @@ def insert_approval_conn(
     helper connection-scoped avoids the old C4/T6 split-commit window without adding a table or event
     kind. Callers remain responsible for their surrounding transaction and optional session fence.
     """
+    test_flag = reject_legacy_test_write(is_test)
     if _fetch_session(conn, session_id) is None:
         raise KaizenDenied(
             "DENIED_SESSION_NOT_FOUND",
@@ -112,7 +114,7 @@ def insert_approval_conn(
         "rule_id, summary, content_hash, is_test) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (approval_id, created, created, session_id, correlation_id, request_type, state, decided_by,
-         rule_id, summary, content_hash, 1 if is_test else 0),
+         rule_id, summary, content_hash, test_flag),
     )
     return {"id": approval_id, "session_id": session_id, "correlation_id": correlation_id,
             "request_type": request_type, "state": state, "summary": summary,
@@ -142,7 +144,8 @@ def transition_approval_conn(
             exit_code=2,
         )
     row = conn.execute(
-        "SELECT session_id, correlation_id, request_type, state, summary FROM approval_requests WHERE id = ?",
+        "SELECT session_id, correlation_id, request_type, state, summary "
+        "FROM approval_requests WHERE id = ? AND is_test = 0",
         (approval_id,),
     ).fetchone()
     if row is None:
@@ -178,11 +181,11 @@ def transition_approval_conn(
     # BEGIN IMMEDIATE retries the entire operation; the retry then observes the durable winner above.
     conn.execute(
         "UPDATE approval_requests SET updated_at = ?, state = ?, decided_by = ?, rule_id = ?, "
-        "summary = ?, content_hash = ? WHERE id = ? AND state = ?",
+        "summary = ?, content_hash = ? WHERE id = ? AND state = ? AND is_test = 0",
         (updated, target_state, decided_by, rule_id, resolved_summary, content_hash, approval_id, current_state),
     )
     landed = conn.execute(
-        "SELECT state, content_hash FROM approval_requests WHERE id = ?", (approval_id,)
+        "SELECT state, content_hash FROM approval_requests WHERE id = ? AND is_test = 0", (approval_id,)
     ).fetchone()
     if landed is None or landed[0] != target_state or landed[1] != content_hash:
         durable_state = landed[0] if landed else "missing"
@@ -242,6 +245,7 @@ def session_start(args: Any) -> dict[str, Any]:
     The insert half lives in :func:`session_start_conn` so the daemon can commit it in the SAME
     transaction as the T5 run and the ARC-068 request receipt; this entry point is that helper plus its
     own ``write_tx``, so every existing caller is unchanged."""
+    product_row_flag(args)
     resume = _session_resume(args)
     if resume is not None:
         return resume
@@ -253,7 +257,7 @@ def _session_resume(args: Any) -> dict[str, Any] | None:
         row = fetch_one(
             "SELECT id, task_id, controller, mode, engine, auth_mode, state, summary, "
             "requested_model, requested_reasoning_effort, permission_mode, profile_hash, title "
-            "FROM agent_sessions WHERE id = ?",
+            "FROM agent_sessions WHERE id = ? AND is_test = 0",
             (resume_id,),
         )
         if row is None:
@@ -283,6 +287,7 @@ def session_start_conn(conn: Any, args: Any) -> dict[str, Any]:
     transaction because the caller owns the transaction; a ``KaizenDenied`` raised inside ``write_tx``
     is never retried (``db_retry.is_retryable`` short-circuits on it) and rolls the whole claim back.
     Callers remain responsible for the surrounding transaction and for the --id resume leg."""
+    is_test = product_row_flag(args)
     payload = _payload(args)
     controller = parse_controller(getattr(args, "controller", None) or payload.get("controller"))
     mode = parse_session_mode(getattr(args, "mode", None) or payload.get("mode"))
@@ -368,7 +373,6 @@ def session_start_conn(conn: Any, args: Any) -> dict[str, Any]:
     record_id = new_id("as")
     created = now()
     content_hash = utc_text_hash({"id": record_id, **clean})
-    is_test = 1 if getattr(args, "test", False) else 0
     conn.execute(
         "INSERT INTO agent_sessions "
         "(id, created_at, task_id, controller, mode, engine, auth_mode, owning_node, node_epoch, "
@@ -396,10 +400,13 @@ def set_policy_snapshot(session_id: str, snapshot_json: str) -> bool:
     def op(conn: Any, _attempt: int) -> bool:
         conn.execute(
             "UPDATE agent_sessions SET policy_snapshot = ? "
-            "WHERE id = ? AND (policy_snapshot IS NULL OR policy_snapshot = '')",
+            "WHERE id = ? AND is_test = 0 AND (policy_snapshot IS NULL OR policy_snapshot = '')",
             (snapshot_json, session_id),
         )
-        row = conn.execute("SELECT policy_snapshot FROM agent_sessions WHERE id = ?", (session_id,)).fetchone()
+        row = conn.execute(
+            "SELECT policy_snapshot FROM agent_sessions WHERE id = ? AND is_test = 0",
+            (session_id,),
+        ).fetchone()
         return bool(row and row[0] == snapshot_json)
 
     return bool(write_tx(op))
@@ -411,10 +418,10 @@ def session_reopen(session_id: str) -> bool:
 
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
-            "UPDATE agent_sessions SET state = 'open' WHERE id = ? AND state != 'open'",
+            "UPDATE agent_sessions SET state = 'open' WHERE id = ? AND state != 'open' AND is_test = 0",
             (session_id,),
         )
 
     write_tx(op)
-    row = fetch_one("SELECT state FROM agent_sessions WHERE id = ?", (session_id,))
+    row = fetch_one("SELECT state FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,))
     return bool(row and row[0] == "open")

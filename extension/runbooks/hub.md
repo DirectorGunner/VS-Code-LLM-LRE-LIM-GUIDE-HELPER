@@ -1,6 +1,6 @@
-# Hub runbook — star exchange on the current main (CP-4)
+# Fleet hub runbook — star exchange on the current main (CP-4)
 
-This is the operator runbook the engine's `DENIED_EPOCH_REGRESSION` denial points at. Trust model per the CP-4 rulings: the private tailnet IS the trust boundary — no keys, no signing, no auth machinery; every transfer carries SHA-256 checks against errors. One machine holds the main (coordinator) role at a time; avoiding two simultaneous mains is the user's responsibility.
+This is the Fleet & Engines operator runbook the engine's `DENIED_EPOCH_REGRESSION` denial points at. Trust model per the CP-4 rulings: the private tailnet IS the trust boundary — no keys, no signing, no auth machinery; every transfer carries SHA-256 checks against errors. One machine holds the main (coordinator) role at a time; avoiding two simultaneous mains is the user's responsibility.
 
 ## Start the hub on main
 
@@ -11,7 +11,7 @@ This is the operator runbook the engine's `DENIED_EPOCH_REGRESSION` denial point
 
 - Push local events to main: `python kaizen.py D10 --action push --hub-url http://<main>:<port> --json`.
 - Pull the canonical ledger back: `python kaizen.py D10 --action pull --hub-url http://<main>:<port> --json`. Replay is idempotent (node-tagged event ids dedupe), and the pull arms the epoch-regression refusal below.
-- Send work for approval: `python kaizen.py D10 --action submit --hub-url http://<main>:<port> --name "few words" --paths "path/one.py,path/two.ts" --summary "Why this change." --json`. Files stage on main under `AI/work/<machine>-<utc-stamp>-<name>/`; nothing touches main's working tree.
+- Send work for approval: `python kaizen.py D10 --action submit --hub-url http://<main>:<port> --name "few words" --paths "path/one.py,path/two.ts" --summary "Why this change." --json`. Files stage on main under the retained allocation `AI/work/<run-id>/fleet_submission/`; nothing touches main's working tree.
 
 ## Approve and apply on main
 

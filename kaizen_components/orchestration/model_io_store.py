@@ -167,7 +167,9 @@ class ModelIOStore:
             """Transition every currently stranded row on the shared recovery transaction."""
             rows = conn.execute(
                 f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries WHERE agent_run_id = ? "
-                "AND direction = 'outbound' AND delivery_state IN ('prepared', 'accepted') ORDER BY created_at, id",
+                "AND direction = 'outbound' AND delivery_state IN ('prepared', 'accepted') "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0) "
+                "ORDER BY created_at, id",
                 (agent_run_id,),
             ).fetchall()
             return [
@@ -181,7 +183,9 @@ class ModelIOStore:
         self._ensure_schema()
         model_io_id = require_identifier(model_io_id, "model_io_id")
         return self._read_retry(lambda conn: entry_from_row(conn.execute(
-            f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries WHERE id = ?", (model_io_id,),
+            f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries WHERE id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
+            (model_io_id,),
         ).fetchone()))
     def list_entries(
         self, agent_run_id: str, *, after_id: str | None = None, limit: int = 500,
@@ -197,18 +201,21 @@ class ModelIOStore:
             if after_id is None:
                 return conn.execute(
                     f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries WHERE agent_run_id = ? "
+                    "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0) "
                     "ORDER BY created_at, id LIMIT ?",
                     (agent_run_id, limit),
                 ).fetchall()
             cursor_id = require_identifier(after_id, "after_id")
             cursor = conn.execute(
-                "SELECT created_at,id FROM model_io_entries WHERE id = ? AND agent_run_id = ?",
+                "SELECT created_at,id FROM model_io_entries WHERE id = ? AND agent_run_id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
                 (cursor_id, agent_run_id),
             ).fetchone()
             if cursor is None:
                 _deny("DENIED_MODEL_IO_CURSOR", "after_id", "cursor is absent from the requested run")
             return conn.execute(
                 f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries WHERE agent_run_id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0) "
                 "AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at, id LIMIT ?",
                 (agent_run_id, cursor[0], cursor[0], cursor[1], limit),
             ).fetchall()
@@ -228,18 +235,21 @@ class ModelIOStore:
             if after_id is None:
                 return conn.execute(
                     f"SELECT {MODEL_IO_ENTRY_METADATA_SELECT} FROM model_io_entries WHERE agent_run_id = ? "
+                    "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0) "
                     "ORDER BY created_at, id LIMIT ?",
                     (agent_run_id, limit),
                 ).fetchall()
             cursor_id = require_identifier(after_id, "after_id")
             cursor = conn.execute(
-                "SELECT created_at,id FROM model_io_entries WHERE id = ? AND agent_run_id = ?",
+                "SELECT created_at,id FROM model_io_entries WHERE id = ? AND agent_run_id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
                 (cursor_id, agent_run_id),
             ).fetchone()
             if cursor is None:
                 _deny("DENIED_MODEL_IO_CURSOR", "after_id", "cursor is absent from the requested run")
             return conn.execute(
                 f"SELECT {MODEL_IO_ENTRY_METADATA_SELECT} FROM model_io_entries WHERE agent_run_id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0) "
                 "AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at, id LIMIT ?",
                 (agent_run_id, cursor[0], cursor[0], cursor[1], limit),
             ).fetchall()
@@ -257,7 +267,8 @@ class ModelIOStore:
             """Use SQLite BLOB slicing so one history response remains below the loopback frame ceiling."""
             return conn.execute(
                 f"SELECT {MODEL_IO_ENTRY_METADATA_SELECT}, substr(payload, ?, ?) "
-                "FROM model_io_entries WHERE id = ? AND agent_run_id = ?",
+                "FROM model_io_entries WHERE id = ? AND agent_run_id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
                 (index * CHUNK_BYTES + 1, CHUNK_BYTES, occurrence_id, run_id),
             ).fetchone()
 
@@ -328,7 +339,9 @@ class ModelIOStore:
             self._validate_parents(conn, session_id, agent_run_id)
             self._validate_revision_reference(conn, session_id, conditional)
             existing = entry_from_row(conn.execute(
-                f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries WHERE agent_run_id = ? AND source_event_id = ?",
+                f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries "
+                "WHERE agent_run_id = ? AND source_event_id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
                 (agent_run_id, source_event_id),
             ).fetchone())
             if existing is not None:
@@ -392,7 +405,9 @@ class ModelIOStore:
     ) -> dict[str, Any]:
         """Apply one transition on an open write connection, enabling atomic batch recovery."""
         current = entry_from_row(conn.execute(
-            f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries WHERE id = ?", (model_io_id,),
+            f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries WHERE id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
+            (model_io_id,),
         ).fetchone())
         if current is None:
             _deny("DENIED_MODEL_IO_NOT_FOUND", "model_io_id", "occurrence does not exist")
@@ -406,7 +421,10 @@ class ModelIOStore:
         }}
         event_source_id = event_source("transition", current["agent_run_id"], transition_source_id)
         existing_event = conn.execute(
-            "SELECT correlation_id, body FROM agent_events WHERE agent_run_id = ? AND source_event_id = ?",
+            "SELECT correlation_id, body FROM agent_events "
+            "WHERE agent_run_id = ? AND source_event_id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
             (current["agent_run_id"], event_source_id),
         ).fetchone()
         if existing_event is not None:
@@ -453,7 +471,11 @@ class ModelIOStore:
             delivery_state=delivery_state,
             conditional=conditional,
         )
-        conn.execute("UPDATE model_io_entries SET delivery_state = ? WHERE id = ?", (delivery_state, model_io_id))
+        conn.execute(
+            "UPDATE model_io_entries SET delivery_state = ? WHERE id = ? "
+            "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
+            (delivery_state, model_io_id),
+        )
         append_event(
             conn,
             event_id=self._event_id_factory(),
@@ -466,9 +488,15 @@ class ModelIOStore:
         return make_ack(model_io_id, current["payload_sha256"], current["payload_bytes"], delivery_state)
     def _validate_parents(self, conn: Any, session_id: str, agent_run_id: str) -> None:
         """Require both logical parents and a matching run-to-session correlation before insertion."""
-        if conn.execute("SELECT 1 FROM agent_sessions WHERE id = ?", (session_id,)).fetchone() is None:
+        if conn.execute(
+            "SELECT 1 FROM agent_sessions WHERE id = ? AND is_test = 0",
+            (session_id,),
+        ).fetchone() is None:
             _deny("DENIED_MODEL_IO_REFERENCE", "session_id", "session does not exist")
-        run = conn.execute("SELECT session_id FROM agent_runs WHERE id = ?", (agent_run_id,)).fetchone()
+        run = conn.execute(
+            "SELECT session_id FROM agent_runs WHERE id = ? AND is_test = 0",
+            (agent_run_id,),
+        ).fetchone()
         if run is None:
             _deny("DENIED_MODEL_IO_REFERENCE", "agent_run_id", "run does not exist")
         if run[0] != session_id:
@@ -477,13 +505,18 @@ class ModelIOStore:
         """Require revision links to resolve within the same session and selection links to terminal revisions."""
         reference = conditional.get("revises_model_io_id")
         if reference is not None:
-            row = conn.execute("SELECT session_id FROM model_io_entries WHERE id = ?", (reference,)).fetchone()
+            row = conn.execute(
+                "SELECT session_id FROM model_io_entries WHERE id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
+                (reference,),
+            ).fetchone()
             if row is None or row[0] != session_id:
                 _deny("DENIED_MODEL_IO_REVISION_REFERENCE", "revises_model_io_id", "must reference the same session")
         source = conditional.get("source_revision_id")
         if source is not None:
             row = conn.execute(
-                "SELECT session_id,direction,boundary_kind,delivery_state FROM model_io_entries WHERE id = ?",
+                "SELECT session_id,direction,boundary_kind,delivery_state FROM model_io_entries WHERE id = ? "
+                "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0)",
                 (source,),
             ).fetchone()
             if row != (session_id, "internal", "revision", "recorded"):

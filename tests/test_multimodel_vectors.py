@@ -1,7 +1,6 @@
-"""Multi-model vector store: the evidence corpus shard behind its funnel, B7 embed-index, the rolling
-reversible embedder upgrade, the v1->v2 migration, DENIED_EMBED_INDEX_ABSENT, and the K7 cascade.
+"""Multi-model vector store: evidence shards, embed-index upgrades, migration, and denial gates.
 
-The rolling-upgrade + purge tests reuse the in-process mock OpenAI embedder from test_backends_live
+The rolling-upgrade tests reuse the in-process mock OpenAI embedder from test_backends_live
 (a deterministic keyword vector), so E3/B3/E4 run end to end with no real model. All on isolated
 KAIZEN_REPO_ROOT planes."""
 
@@ -78,7 +77,7 @@ class InlineEmbeddingMigrationTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-mig-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.db = self.root / "AI" / "db" / "kaizen.db"
         self.db.parent.mkdir(parents=True, exist_ok=True)
         proc = subprocess.run(
@@ -222,14 +221,13 @@ class RollingUpgradeTest(_MockEmbedTest):
         self.assertEqual([m["model"] for m in lst["models"]], ["embed-b"], lst)
 
 
-class ChunkEmbeddingsPurgeTest(_MockEmbedTest):
-    def test_k7_purges_chunk_embeddings_but_keeps_db_settings(self):
-        # is_test doc -> its chunk_embeddings rows inherit is_test and must purge; db_settings (config) survives.
+class ChunkEmbeddingsRetentionTest(_MockEmbedTest):
+    def test_retired_test_interfaces_cannot_remove_normal_embeddings(self):
         doc = self.root / "doc.md"
         doc.write_text(_DOC, encoding="utf-8")
-        rc, ing = self.kz("E1", "--path", str(doc), "--test", env=self._env("embed-a"))
+        rc, ing = self.kz("E1", "--path", str(doc), env=self._env("embed-a"))
         self.assertEqual(rc, 0, ing)
-        rc, ch = self.kz("E3", "--id", ing["id"], "--test", env=self._env("embed-a"))
+        rc, ch = self.kz("E3", "--id", ing["id"], env=self._env("embed-a"))
         self.assertEqual(rc, 0, ch)
         self.kz("B7", "--activate", "--model", "embed-a")
 
@@ -239,13 +237,11 @@ class ChunkEmbeddingsPurgeTest(_MockEmbedTest):
         self.assertEqual(_read_sql(self.db, "SELECT value FROM db_settings WHERE key='active_embedding_model'"),
                          [["embed-a"]])
 
-        rc, purge = self.kz("K7")
-        self.assertEqual(rc, 0, purge)
-        self.assertGreaterEqual(purge["purged"].get("chunk_embeddings", 0), 1, purge)  # funnel purge
+        rc, retired = self.kz("K7")
+        self.assertEqual(rc, 2, retired)
         rc, after = self.kz("B7", "--list")
-        self.assertEqual(sum(m["chunks_indexed"] for m in after.get("models", [])), 0, after)
-        self.assertEqual(_read_sql(self.db, "SELECT COUNT(*) FROM evidence_chunks")[0][0], 0)
-        # db_settings is config, excluded from purge
+        self.assertGreaterEqual(sum(m["chunks_indexed"] for m in after.get("models", [])), 1, after)
+        self.assertGreaterEqual(_read_sql(self.db, "SELECT COUNT(*) FROM evidence_chunks")[0][0], 1)
         self.assertEqual(_read_sql(self.db, "SELECT value FROM db_settings WHERE key='active_embedding_model'"),
                          [["embed-a"]])
 

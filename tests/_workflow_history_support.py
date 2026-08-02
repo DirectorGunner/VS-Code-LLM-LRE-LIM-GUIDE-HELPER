@@ -12,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.agent_runs import agent_event_add
 from kaizen_components.db_schema import DDL, INDEXES
 from kaizen_components.denials import KaizenDenied
@@ -30,6 +32,6 @@ from kaizen_components.orchestration.workflow_service import (
     workflow_relaunch_intent_sha256,
 )
 
-AI_WORK = Path(__file__).resolve().parents[1] / "AI" / "work"
+AI_WORK = inherited_test_root()
 
 __all__ = tuple(name for name in globals() if not name.startswith('__'))

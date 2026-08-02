@@ -9,11 +9,13 @@ from pathlib import Path
 
 import turso
 
+from tests._fixture_isolation import inherited_test_root
+
 
 SAMPLE_VECTORS = 10_000
 DIMENSIONS = 4096
 BATCH_SIZE = 16
-WORK_ROOT = Path(__file__).resolve().parents[1] / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 
 
 def _bytes(paths: list[Path]) -> int:

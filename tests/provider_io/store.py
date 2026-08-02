@@ -24,8 +24,9 @@ class ProviderIOStoreTestPart1:
         self.conn = sqlite3.connect(":memory:")
         self.addCleanup(self.conn.close)
         self.conn.executescript(
-            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY,controller TEXT NOT NULL);"
-            "CREATE TABLE agent_runs(id TEXT PRIMARY KEY,session_id TEXT,state TEXT,failure_category TEXT);"
+            "CREATE TABLE agent_sessions(id TEXT PRIMARY KEY,controller TEXT NOT NULL,is_test INTEGER NOT NULL);"
+            "CREATE TABLE agent_runs("
+            "id TEXT PRIMARY KEY,session_id TEXT,state TEXT,failure_category TEXT,is_test INTEGER NOT NULL);"
             "CREATE TABLE agent_events("
             "id TEXT PRIMARY KEY,created_at TEXT NOT NULL,agent_run_id TEXT NOT NULL,sequence_no INTEGER NOT NULL,"
             "source_event_id TEXT,correlation_id TEXT,event_kind TEXT NOT NULL,marker TEXT NOT NULL,code TEXT,name TEXT,"
@@ -39,9 +40,12 @@ class ProviderIOStoreTestPart1:
         for statement in INDEXES:
             if "idx_provider_io_" in statement:
                 self.conn.execute(statement)
-        self.conn.execute("INSERT INTO agent_sessions(id,controller) VALUES ('session-1','observed')")
         self.conn.execute(
-            "INSERT INTO agent_runs(id,session_id,state,failure_category) VALUES ('run-1','session-1','running',NULL)"
+            "INSERT INTO agent_sessions(id,controller,is_test) VALUES ('session-1','observed',0)"
+        )
+        self.conn.execute(
+            "INSERT INTO agent_runs(id,session_id,state,failure_category,is_test) "
+            "VALUES ('run-1','session-1','running',NULL,0)"
         )
         self.conn.commit()
         self.ids = iter(f"id-{index}" for index in range(1, 100))

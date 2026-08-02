@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
+
+from kaizen_components.paths import REPO_ROOT, WORK_ROOT
+from kaizen_components.test_data_store import TestDataError, allocate_tracked_work_directory, validate_run_id
 
 from .core import (
     SCHEMA_VERSION,
@@ -47,7 +49,7 @@ ROLLBACK_RECORD_KEYS = frozenset(
 )
 ROLLBACK_OPERATION_KEYS = frozenset({"op", "name", "before", "after"})
 ROLLBACK_RECORD_NAME = re.compile(
-    r"policy-rollback-\d{8}T\d{6}\.\d{6}Z-([0-9a-f]{12})\.json"
+    r"policy-rollback-(\d{8}T\d{6}\.\d{6}Z)-([0-9a-f]{12})\.json"
 )
 
 
@@ -189,9 +191,14 @@ def build_policy_plan(
     return plan
 
 
-def _record_path(project: Path, plan_hash: str) -> Path:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-    return project / "AI" / "work" / "skill-management" / f"policy-rollback-{stamp}-{plan_hash[:12]}.json"
+def _record_path(plan_hash: str) -> Path:
+    allocation = allocate_tracked_work_directory(
+        work_root=WORK_ROOT,
+        subject="skill_management",
+    )
+    run_id = str(allocation["run_id"])
+    stamp = f"{run_id[:15]}.{run_id[15:21]}Z"
+    return Path(str(allocation["path"])) / f"policy-rollback-{stamp}-{plan_hash[:12]}.json"
 
 
 def apply_policy_plan(
@@ -223,7 +230,7 @@ def apply_policy_plan(
     before_hash = sha256_bytes(before) if before is not None else ""
     if before_hash != plan["before_sha256"]:
         raise SkillManagementError(f"Claude settings changed after planning: {path}")
-    record_path = assert_under(project, _record_path(project, str(plan["plan_sha256"])))
+    record_path = _record_path(str(plan["plan_sha256"]))
     record = {
         "schema_version": SCHEMA_VERSION,
         "kind": "skill-policy-rollback",
@@ -285,12 +292,25 @@ def _is_sha256(value: object, *, allow_empty: bool = False) -> bool:
 
 def _load_rollback_record(project: Path, record_path: str | os.PathLike[str]) -> tuple[Path, dict[str, object], list[str]]:
     raw_path = Path(record_path)
-    path = Path(os.path.abspath(str(raw_path if raw_path.is_absolute() else project / raw_path)))
+    path = Path(os.path.abspath(str(raw_path if raw_path.is_absolute() else REPO_ROOT / raw_path)))
     errors: list[str] = []
-    rollback_root = Path(os.path.abspath(str(project / "AI" / "work" / "skill-management")))
     name_match = ROLLBACK_RECORD_NAME.fullmatch(path.name)
-    if not same_path(path.parent, rollback_root) or name_match is None:
-        return path, {}, ["rollback record must be a canonical AI/work/skill-management/policy-rollback-*.json file"]
+    run_directory = path.parent.parent
+    try:
+        run_id = validate_run_id(run_directory.name)
+    except TestDataError:
+        run_id = ""
+    expected_parent = WORK_ROOT / run_id / "skill_management" if run_id else None
+    expected_stamp = f"{run_id[:15]}.{run_id[15:21]}Z" if run_id else ""
+    if (
+        name_match is None
+        or expected_parent is None
+        or not same_path(path.parent, expected_parent)
+        or name_match.group(1) != expected_stamp
+    ):
+        return path, {}, [
+            "rollback record must be a canonical AI/work/<run-id>/skill_management/policy-rollback-*.json file"
+        ]
     try:
         if path.is_symlink() or not same_path(path, Path(os.path.realpath(str(path)))):
             return path, {}, ["policy rollback record must be a non-redirected canonical file"]
@@ -327,7 +347,7 @@ def _load_rollback_record(project: Path, record_path: str | os.PathLike[str]) ->
     apply_plan_hash = value.get("apply_plan_sha256")
     if not _is_sha256(apply_plan_hash):
         errors.append("rollback record apply_plan_sha256 is invalid")
-    elif name_match is not None and name_match.group(1) != str(apply_plan_hash)[:12]:
+    elif name_match is not None and name_match.group(2) != str(apply_plan_hash)[:12]:
         errors.append("rollback record filename does not match its apply plan")
     desired = value.get("desired")
     if not isinstance(desired, dict) or not desired:

@@ -262,8 +262,8 @@ DDL_PART = [
     )
     """,
     # Durable key/value settings (additive; SCHEMA_VERSION stays 1). Holds `active_embedding_model` (the model E4/O5 read
-    # for retrieval), so the active index is a stored fact, not an env-var guess. Config, NOT
-    # is_test-scoped: excluded from the K7 purge.
+    # for retrieval), so the active index is a stored fact, not an env-var guess. This config is not a
+    # test-data surface.
     """
     CREATE TABLE IF NOT EXISTS db_settings (
         key        TEXT PRIMARY KEY,
@@ -274,8 +274,8 @@ DDL_PART = [
     # Route/A-B execution metadata for generative runs (one row per run). Child of
     # generative_runs: route lane (api|mcp), managed-runtime profile, MCP candidate identity,
     # and the ab_pair_id grouping the two runs of a Y9 pair. payload_json reserves room for
-    # future route fields without another DDL change. is_test mirrors the parent run so K7
-    # purge removes it with the run. Additive-only: no SCHEMA_VERSION bump (owner freeze).
+    # future route fields without another DDL change. The legacy is_test marker remains for
+    # compatibility, rejects new test writes, and is excluded from product reads.
     """
     CREATE TABLE IF NOT EXISTS generative_run_routes (
         run_id TEXT PRIMARY KEY,

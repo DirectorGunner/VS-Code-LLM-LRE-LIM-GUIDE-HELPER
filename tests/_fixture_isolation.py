@@ -1,8 +1,8 @@
 """Fixture isolation guard and throwaway fixture factories (plan task 0.4).
 
 Every test path passes ``guard_path`` before a file is opened, created, or a directory made. The
-guard refuses the live control database, the live vector shard root, the live orchestration and
-kaizen runtime roots, any reparse point (Windows junction or directory symlink included), and any
+guard refuses the live control database, vector shard root, and complete ``AI/runtime`` plane; it
+also refuses any reparse point (Windows junction or directory symlink included) and any
 path resolving outside the caller's declared test root.
 
 Two properties make the refusal load-bearing. First, the anchors are derived from the **engine
@@ -12,22 +12,27 @@ environment therefore cannot disarm the guard. Second, ``LiveArtifactViolation``
 ``BaseException``, so an ``except Exception:`` in code under test cannot swallow it, and every
 refusal is also appended to a module-level ledger that ``assert_no_violations`` reads.
 
-The runner-side scratch guard in ``tests/run_tests.py:104-155`` remains the owner of temp-base
-preparation and cleanup; this module is its per-call counterpart inside a test and reuses its
-idioms (``os.path.realpath`` comparison for reparse chains, ``commonpath`` containment) rather
-than restating them.
+The deterministic allocator owns the run root; this module allocates strict numbered fixture
+components beneath the inherited context and removes them without suppressing cleanup failures.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 import sqlite3
-import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+from kaizen_components.workspace_allocation import (
+    TEST_RUN_ID_ENV,
+    TEST_TEMP_ROOT_ENV,
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+)
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,8 +47,7 @@ ENGINE_ROOT = Path(__file__).resolve().parents[1]
 LIVE_RELATIVE = (
     Path("AI") / "db" / "kaizen.db",
     Path("AI") / "db" / "vectors",
-    Path("AI") / "work" / "kaizen-runtime",
-    Path("AI") / "work" / "orchestration",
+    Path("AI") / "runtime",
     Path("AI") / "db" / "fleet.db",
     Path("AI") / "db" / "exports",
     Path("AI") / "db" / "manifests",
@@ -80,6 +84,25 @@ def assert_no_violations() -> None:
     """Fail if any live-path refusal was raised, whether or not the caller swallowed it."""
     if _VIOLATIONS:
         raise AssertionError(f"fixture isolation was violated: {_VIOLATIONS}")
+
+
+def inherited_test_root() -> Path:
+    """Return the validated outer-run root; refuse implicit or partial test allocation.
+
+    Test writers use this helper when an API requires an explicit parent directory. The canonical
+    runner owns allocation and cleanup, so importing or invoking a test directly without the exact
+    inherited pair fails before any filesystem creation.
+    """
+    run_id = os.environ.get(TEST_RUN_ID_ENV)
+    root = os.environ.get(TEST_TEMP_ROOT_ENV)
+    if not run_id or not root:
+        raise RuntimeError(
+            f"test writer requires inherited {TEST_RUN_ID_ENV} and {TEST_TEMP_ROOT_ENV}"
+        )
+    context = resolve_test_context(ENGINE_ROOT, environment=os.environ)
+    if context.outer:
+        raise RuntimeError("test writer must not allocate its own outer test run")
+    return context.root
 
 
 def _refuse(reason: str, path: Path, detail: str = "") -> None:
@@ -222,30 +245,26 @@ def make_link(link: Path, target: Path) -> bool:
 
 @contextmanager
 def temp_test_root(prefix: str = "kaizen-fixture-") -> Iterator[Path]:
-    """A throwaway test root, resolved through any platform temp-dir link and removed on exit.
-
-    Resolving here is what makes the strict reparse rule usable: the caller's own root is already
-    physical, so only a link the test itself introduces can trip the guard.
-    """
-    raw = tempfile.mkdtemp(prefix=prefix)
-    root = Path(os.path.realpath(raw))
+    """Allocate one strict fixture component beneath the inherited deterministic test run."""
+    context = resolve_test_context(ENGINE_ROOT)
+    root = allocate_test_component(context, "fixtures", prefix)
     try:
-        # Inside the try: mkdtemp has already created the directory, so a refusal here owns it too.
-        # Outside the runner TEMP points at AI/work/kaizen-runtime/tmp (paths.py:56-64), which is a
-        # live anchor, so this refusal is the common case rather than the exotic one.
         _refuse_live_root(root)
         yield root
     finally:
-        shutil.rmtree(root, ignore_errors=True)
+        try:
+            cleanup_test_component(context, root)
+        finally:
+            if context.outer:
+                cleanup_test_context(context)
 
 
 def control_db_fixture(test_root: str | os.PathLike[str], name: str = "control.db") -> Path:
     """Build a throwaway control database under ``test_root`` from the engine's own schema.
 
-    Mirrors ``schema_lifecycle.initialize`` (``schema_lifecycle.py:277-363``) statement for
-    statement, but never calls ``ensure_runtime_dirs`` and never reads ``paths.DB_PATH``: both
-    resolve against the *live* plane whenever ``KAIZEN_REPO_ROOT`` is unset, and touching either is
-    exactly what this guard exists to prevent.
+    Mirrors ``schema_lifecycle.initialize`` statement for statement, but never reads
+    ``paths.DB_PATH`` because it resolves against the live plane whenever ``KAIZEN_REPO_ROOT`` is
+    unset, and touching it is exactly what this guard exists to prevent.
     """
     path = guard_path(Path(test_root) / name, test_root=test_root)
 

@@ -142,7 +142,7 @@ class DispatchLatencyTest(unittest.TestCase):
 class FleetMetricsBundleTest(unittest.TestCase):
     def test_bundle_over_unsynced_store_has_no_sync_stats(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="kaizen-m17-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         store = FleetStore(db_path=root / "fleet.db", node={"node_id": "nM17A00000001", "created_at": "t"})
         self.addCleanup(store.close)
         store.register_node("worker", tailnet_name="m17.tailtest.ts.net")
@@ -194,7 +194,7 @@ except KaizenDenied as e:
 class SupervisorMetricsLoopbackTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-m17-sup-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.assertEqual(kaizen(self.root, "K1")[0], 0)
 
     def drive(self, body: str) -> dict:

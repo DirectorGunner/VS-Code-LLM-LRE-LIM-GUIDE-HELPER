@@ -209,7 +209,7 @@ class SupervisorSessionRequestsPart:
             client_request_id=str(receipt["client_request_id"]),
             request_sha256=str(receipt["request_sha256"]),
             effect=effect,
-            is_test=self._driven_test_records,
+            is_test=False,
         )
         if outcome.get("disposition") == "replay":
             # A racer settled this exact request between the caller's pre-check and this transaction.

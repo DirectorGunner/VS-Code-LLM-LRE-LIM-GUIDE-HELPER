@@ -20,7 +20,7 @@ endpoints. It contains no third-party code and depends only on the Python standa
 Usage:
   python yt_transcript.py <video-id-or-URL> [--list] [--out-dir DIR] [--print]
 
-Output defaults to <repo>/AI/support_scripts_work/transcripts/ (gitignored). ``--out-dir`` selects
+Output defaults to <repo>/AI/work/<run-id>/yt_transcript/transcripts/ (gitignored). ``--out-dir`` selects
 that transcript root; each video is grouped beneath a readable channel and video directory:
   <channel-slug>/<title-slug>_<video_id>/<video_id>.manual.json      creator-uploaded track
   <channel-slug>/<title-slug>_<video_id>/<video_id>.generated.json   auto-generated (ASR) track
@@ -50,7 +50,7 @@ Notes for AI agents driving this script
     - Exact output paths are printed to stderr; parse those instead of re-deriving the slug.
     - Owner convention: ANY video-transcript artifact - including transcript+screenshot/frame
       pipeline folders built on top of this script's output - lives under this same
-      AI/support_scripts_work/transcripts/<channel>/<title>_<video-id>/ hierarchy.
+      AI/work/<run-id>/yt_transcript/transcripts/<channel>/<title>_<video-id>/ hierarchy.
     - JSON shape: {video_id, video_url, title, channel, channel_id, source, is_generated, language,
       language_code, snippet_count, snippets: [{text, start, duration}]} - `start`/`duration`
       are seconds; `source` ("manual"|"generated") matches the file-name suffix; `channel` is
@@ -92,6 +92,12 @@ import urllib.request
 from html import unescape
 from pathlib import Path
 from typing import Optional
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from kaizen_components.test_data_store import allocate_tracked_work_directory
 from xml.etree import ElementTree
 
 WATCH_URL = "https://www.youtube.com/watch?v={video_id}"
@@ -639,8 +645,11 @@ def build_comparison(manual: dict, generated: dict, video_id: str) -> str:
     lines.append("```")
     return "\n".join(lines) + "\n"
 def default_out_dir() -> Path:
-    # This script lives at <repo>/support_scripts/yt_transcript.py.
-    return Path(__file__).resolve().parent.parent / "AI" / "support_scripts_work" / "transcripts"
+    allocation = allocate_tracked_work_directory(
+        work_root=REPO_ROOT / "AI" / "work",
+        subject="yt_transcript",
+    )
+    return Path(allocation["path"]) / "transcripts"
 def print_languages(tracks: list) -> None:
     print("Available transcript tracks:")
     for track in tracks:
@@ -658,7 +667,7 @@ def main(argv=None) -> int:
         "--out-dir",
         default=None,
         help=("transcript root; outputs are grouped under <channel>/<title>_<video-id>/ "
-              "(default: <repo>/AI/support_scripts_work/transcripts)"),
+              "(default: <repo>/AI/work/<run-id>/yt_transcript/transcripts)"),
     )
     parser.add_argument("--print", dest="to_stdout", action="store_true",
                         help="also print each transcript JSON to stdout")

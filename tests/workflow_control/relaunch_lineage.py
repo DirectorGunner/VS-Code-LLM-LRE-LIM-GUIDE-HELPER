@@ -162,7 +162,7 @@ class WorkflowControlTestPart4:
             "source": "kaizen",
         })
         self.supervisor._driven = {"run-private": session}
-        self.supervisor._driven_test_records = True
+        self.supervisor._live_test_authorized = True
         self.supervisor._gate_domains = {"model_provider_writes": {"evaluated": True, "ready": True}}
         self.supervisor._workflow_probe_stop_capabilities = {}
         self.supervisor._workflow_probe_stop_lock = threading.RLock()

@@ -22,6 +22,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tests._harness import REPO_ROOT, kaizen  # noqa: E402
@@ -29,6 +30,7 @@ from tests._harness import REPO_ROOT, kaizen  # noqa: E402
 _EXERCISE = r'''
 import json
 from pathlib import Path
+from kaizen_components import db
 from kaizen_components.denials import KaizenDenied
 from kaizen_components.fleet import coordination, hub
 from kaizen_components.fleet.control_http import ControlService
@@ -74,6 +76,8 @@ try:
     sent = hub.send_submission(url, sender, manifest)
     out["sent"] = {k: sent.get(k) for k in ("status", "submission_id", "files")}
     sid = str(sent["submission_id"])
+    out["tracking"] = db.fetch_one(
+        'SELECT run_id,subject,relative_path FROM "temp" WHERE run_id=?', (sid,))
     out["received_event"] = any(
         e["event_kind"] == "submission" and e["marker"] == "received" for e in a.coord_events())
     out["status_count"] = hub.submission_status(plane)["count"]
@@ -106,9 +110,10 @@ print("RESULT " + json.dumps(out))
 class HubTwoNodeExerciseTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-hub-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, payload = kaizen(self.root, "K1")
         self.assertEqual(rc, 0, payload)
+        (self.root / "AI" / "work").mkdir()
 
     def test_two_node_star_exchange_end_to_end(self) -> None:
         env = dict(os.environ)
@@ -137,6 +142,13 @@ class HubTwoNodeExerciseTest(unittest.TestCase):
                          "a stale-epoch grant on the coordinator must refuse")
         self.assertEqual(out["sent"]["status"], "OK", out)
         self.assertEqual(out["sent"]["files"], 2, out)
+        self.assertEqual(out["tracking"][0], out["sent"]["submission_id"], out)
+        self.assertEqual(out["tracking"][1], "fleet_submission", out)
+        self.assertEqual(
+            out["tracking"][2],
+            f"AI/work/{out['sent']['submission_id']}/fleet_submission",
+            out,
+        )
         self.assertTrue(out["received_event"], "staging must append submission/received")
         self.assertGreaterEqual(out["status_count"], 1, out)
         self.assertEqual(out["bad_chunk"], "DENIED_SUBMISSION_CHUNK_HASH",
@@ -162,8 +174,20 @@ class SubmissionPathGuardTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-hubpath-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         (self.root / "AI" / "work").mkdir(parents=True)
+        allocator = mock.patch(
+            "kaizen_components.fleet.hub.allocate_tracked_work_directory",
+            side_effect=self._allocate_submission,
+        )
+        allocator.start()
+        self.addCleanup(allocator.stop)
+
+    def _allocate_submission(self, *, work_root: Path, subject: str) -> dict[str, str]:
+        run_id = "20260801T000000000000Z"
+        path = Path(work_root) / run_id / subject
+        path.mkdir(parents=True)
+        return {"run_id": run_id, "subject": subject, "path": str(path)}
 
     def _manifest(self, path: str) -> dict:
         import hashlib
@@ -252,7 +276,7 @@ class SubmissionPathGuardTest(unittest.TestCase):
         from kaizen_components.fleet import hub
 
         opened = hub.receive_manifest(self.root, self._manifest("src/ok.bin"))
-        staged = self.root / "AI" / "work" / opened["submission_id"]
+        staged = self.root / "AI" / "work" / opened["submission_id"] / "fleet_submission"
         manifest = json.loads((staged / "manifest.json").read_text(encoding="utf-8"))
         manifest["files"][0]["path"] = "../../escaped.bin"
         (staged / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")

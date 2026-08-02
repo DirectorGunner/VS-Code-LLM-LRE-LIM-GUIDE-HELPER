@@ -11,16 +11,53 @@ import html
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
+from kaizen_components.workspace_allocation import (
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KAIZEN = REPO_ROOT / "kaizen.py"
+
+_RETIRE_TEST_FUNNELS = r'''
+import json
+import sys
+from pathlib import Path
+
+from kaizen_components import vector_store
+from kaizen_components.vector_funnel import read_identity
+
+root = Path(sys.argv[1]).resolve()
+runtime_root = root / "AI" / "runtime" / "orchestration" / "vector"
+records = []
+ok = True
+if runtime_root.is_dir():
+    for runtime_dir in sorted(path for path in runtime_root.iterdir() if path.is_dir()):
+        identity_file = runtime_dir / "funnel.json"
+        if not identity_file.exists():
+            continue
+        identity = read_identity(runtime_dir)
+        corpus_id = identity.get("corpus_id") if identity else None
+        start_id = identity.get("start_id") if identity else None
+        if not isinstance(corpus_id, str) or corpus_id != runtime_dir.name or not isinstance(start_id, str):
+            records.append({"runtime_dir": str(runtime_dir), "shutdown": "identity_unowned"})
+            ok = False
+            continue
+        record = vector_store._retire_owned_funnel(corpus_id, [start_id])
+        records.append(record)
+        if record.get("shutdown") not in {"authenticated", "absent"} or record.get("verified") is not True:
+            ok = False
+print(json.dumps({"ok": ok, "records": records}, sort_keys=True))
+raise SystemExit(0 if ok else 1)
+'''
 ARGS_PY = REPO_ROOT / "kaizen_components" / "args_support.py"
 COMMAND_INDEX_DOC = REPO_ROOT / "docs" / "ARCHITECTURE_main.html"
 
@@ -56,6 +93,32 @@ def kaizen(repo_root: Path, *args: str, env: dict[str, str] | None = None,
     except json.JSONDecodeError:
         payload = {"_unparsed_stdout": proc.stdout, "_unparsed_stderr": proc.stderr}
     return proc.returncode, payload
+
+
+def retire_test_funnels(context: Any, repo_root: Path) -> None:
+    """Authenticate and retire funnels created beneath one allocated test repository."""
+    root = Path(repo_root).resolve()
+    if context.root not in root.parents:
+        raise AssertionError(f"test funnel cleanup escaped the inherited run root: {root}")
+    runtime_root = root / "AI" / "runtime" / "orchestration" / "vector"
+    if not runtime_root.exists():
+        return
+    env = dict(os.environ)
+    env["KAIZEN_REPO_ROOT"] = str(root)
+    process = subprocess.run(
+        [sys.executable, "-c", _RETIRE_TEST_FUNNELS, str(root)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(REPO_ROOT),
+        env=env,
+        timeout=60,
+    )
+    if process.returncode != 0:
+        raise AssertionError(
+            "test-owned vector funnel cleanup failed: "
+            f"stdout={process.stdout[-2000:]!r} stderr={process.stderr[-2000:]!r}"
+        )
 
 
 def alias_codes() -> list[str]:
@@ -119,8 +182,13 @@ class IsolatedDBTest(unittest.TestCase):
     """Base class: a fresh temp KAIZEN_REPO_ROOT per test, initialized with K1."""
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-test-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        context = resolve_test_context(REPO_ROOT)
+        self._test_context = context
+        if context.outer:
+            self.addCleanup(cleanup_test_context, context)
+        self.root = allocate_test_component(context, "databases", "control-")
+        self.addCleanup(cleanup_test_component, context, self.root)
+        self.addCleanup(retire_test_funnels, context, self.root)
         rc, payload = kaizen(self.root, "K1")
         self.assertEqual(rc, 0, f"K1 init failed: {payload}")
         self.k1_payload = payload

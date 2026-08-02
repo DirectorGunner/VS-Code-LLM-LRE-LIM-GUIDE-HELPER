@@ -223,18 +223,22 @@ def scan_model_io_invariants(conn: Any, *, limit: int = 8) -> dict[str, Any]:
     rows = [
         dict(zip(MODEL_IO_ENTRY_COLUMNS, row, strict=True))
         for row in conn.execute(
-            f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries ORDER BY id"
+            f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries "
+            "WHERE EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0) "
+            "ORDER BY id"
         ).fetchall()
     ]
     by_id = {row["id"]: row for row in rows}
-    session_ids = {row[0] for row in conn.execute("SELECT id FROM agent_sessions").fetchall()}
+    session_ids = {row[0] for row in conn.execute("SELECT id FROM agent_sessions WHERE is_test = 0").fetchall()}
     run_sessions = {
         row[0]: row[1]
-        for row in conn.execute("SELECT id,session_id FROM agent_runs").fetchall()
+        for row in conn.execute("SELECT id,session_id FROM agent_runs WHERE is_test = 0").fetchall()
     }
     events = conn.execute(
         "SELECT id,agent_run_id,sequence_no,correlation_id,marker,source_event_id,created_at,body FROM agent_events "
-        "WHERE event_kind = 'model_io' ORDER BY agent_run_id,sequence_no,id"
+        "WHERE event_kind = 'model_io' "
+        "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = agent_events.agent_run_id AND is_test = 0) "
+        "ORDER BY agent_run_id,sequence_no,id"
     ).fetchall()
     by_correlation: dict[Any, list[tuple[Any, ...]]] = {}
     for event in events:

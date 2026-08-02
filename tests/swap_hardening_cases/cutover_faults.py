@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from kaizen_components import vector_funnel
+from kaizen_components import vector_funnel, vector_funnel_files
 from kaizen_components.vector_funnel import (
     FUNNEL_PROTOCOL,
     MUTATION_SCHEMA_VERSION,
@@ -405,7 +405,7 @@ class SwapCutoverInterruptionTest(_CutoverCase):
     def test_the_pyturso_rename_workaround_is_retained(self) -> None:
         """P-04 rules that the pin does not move and the workaround stays. The rename ORDER is the
         workaround: retire the live shard by name first, then install, then unlink."""
-        source = Path(vector_funnel.__file__).read_text(encoding="utf-8")
+        source = Path(vector_funnel_files.__file__).read_text(encoding="utf-8")
         self.assertIn("pyturso 0.6.1 never releases a closed connection's Windows file handle",
                       source)
         retire = source.index("os.rename(self.shard_path, retired)")

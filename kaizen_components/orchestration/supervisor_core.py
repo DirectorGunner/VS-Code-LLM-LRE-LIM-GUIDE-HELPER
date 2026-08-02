@@ -3,7 +3,7 @@
 The runtime behind ``kaizen.py daemon run``. It owns vendor/tool children truthfully
 on Windows + POSIX and keeps the agent-run ledger honest across crashes:
 
-- Single-instance: a pidfile + start-nonce under ``AI/work/orchestration/runtime/``.
+- Single-instance: a pidfile + start-nonce under ``AI/runtime/orchestration/runtime/``.
   A second ``daemon run`` whose pidfile names a live process refuses.
 - Loopback control channel (loopback.py): per-OS owner-only IPC; ``daemon status`` is
   a loopback client.
@@ -45,7 +45,7 @@ from typing import Any, Callable
 
 from .. import agent_runs
 from ..denials import KaizenDenied
-from ..paths import REPO_ROOT, WORK_ROOT
+from ..paths import REPO_ROOT, RUNTIME_ROOT
 from ..redaction import assert_redacted
 from ..session_protocol import (
     SessionProtocolError,
@@ -128,9 +128,8 @@ from .workflow_service import (
 )
 from .workflow_history import WorkflowJournal
 
-# Runtime dir lives inside gitignored AI/work, never a redirected TEMP (paths.py
-# rewrites TEMP/TMP at import; the token/pidfile must not follow it -- ledger #19/§D).
-RUNTIME_DIR = WORK_ROOT / "orchestration" / "runtime"
+# Runtime state lives inside gitignored AI/runtime and never follows ambient TEMP/TMP variables.
+RUNTIME_DIR = RUNTIME_ROOT / "orchestration" / "runtime"
 PIDFILE = RUNTIME_DIR / "supervisor.pid"
 TOKENFILE = RUNTIME_DIR / "control.token"
 OWNERSHIP_FILE = RUNTIME_DIR / "owned_runs.json"

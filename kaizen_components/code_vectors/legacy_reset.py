@@ -127,7 +127,7 @@ def inspect_legacy_reset(conn: Any, repo_root: Path) -> dict[str, Any]:
         (LEGACY_CORPUS_ID,),
     ).fetchone()
     vectors_root = _under(repo_root, repo_root / "AI" / "db" / "vectors")
-    runtime_root = _under(repo_root, repo_root / "AI" / "work" / "orchestration" / "vector")
+    runtime_root = _under(repo_root, repo_root / "AI" / "runtime" / "orchestration" / "vector")
     runtime_dir = _under(runtime_root, runtime_root / LEGACY_CORPUS_ID)
     registry = None
     shard: Path | None = None

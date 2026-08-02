@@ -287,6 +287,9 @@ def embed_batched(
     ``record_trace=True`` writes one best-effort ``model_call`` observability trace (lane
     ``embedding``) so this model use shows in the B6 monitor; it never affects the return value.
     """
+    from ..legacy_test_rows import reject_legacy_test_write
+
+    is_test = reject_legacy_test_write(is_test)
     import time
 
     if isinstance(batch_size, bool) or batch_size <= 0:

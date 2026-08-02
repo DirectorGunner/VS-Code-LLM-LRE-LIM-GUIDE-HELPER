@@ -24,7 +24,7 @@ from kaizen_components.orchestration import modes  # noqa: E402
 def _scratch(test: unittest.TestCase, prefix: str) -> Path:
     """Create one auto-cleaned isolated CLI plane for a mode/daemon test."""
     root = Path(tempfile.mkdtemp(prefix=prefix))
-    test.addCleanup(shutil.rmtree, root, ignore_errors=True)
+    test.addCleanup(shutil.rmtree, root)
     return root
 
 

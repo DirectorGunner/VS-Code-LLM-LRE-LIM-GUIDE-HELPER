@@ -18,7 +18,7 @@ from kaizen_components.orchestration.artifact_cache import ArtifactCache, Artifa
 class ArtifactCacheTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-d4-cache-")).resolve()
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
         self.logs: list[str] = []
         self.cache = ArtifactCache(self.root, logger=self.logs.append, clock=lambda: self.now)
@@ -41,7 +41,7 @@ class ArtifactCacheTest(unittest.TestCase):
         self.assertEqual(one.sha256, two.sha256)
         self.assertEqual(
             self.cache.kind_root("images"),
-            self.root / "AI" / "work" / "orchestration" / "ui-cache" / "images" / "sha256",
+            self.root / "AI" / "runtime" / "orchestration" / "ui-cache" / "images" / "sha256",
         )
         self.assertTrue(any(path.name.endswith(".part") for path in seen))
         self.assertTrue(any(hashlib.sha256(b"session-one").hexdigest()[:16] in path.name for path in seen))

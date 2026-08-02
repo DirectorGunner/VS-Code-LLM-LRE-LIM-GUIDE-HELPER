@@ -132,7 +132,7 @@ class LiveOllamaStreamingTestPart1:
         prompt = 'Reply with exactly {"final":"STREAM_OK"} and no other text.'
         body = (
             "sup = Supervisor(); sup.boot()\n"
-            "sup._driven_test_records = True\n"
+            "sup._live_test_authorized = True\n"
             "start = sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':"
             + repr(prompt) + ",'max_turns':2,'model':"
             + repr(os.environ["KAIZEN_LLM_MODEL"]) + "}})\n"

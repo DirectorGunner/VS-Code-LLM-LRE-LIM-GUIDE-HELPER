@@ -10,11 +10,12 @@ from pathlib import Path
 from unittest import mock
 
 from tests._harness import REPO_ROOT, kaizen
+from tests._fixture_isolation import inherited_test_root
 from kaizen_components.code_vectors.legacy_reset import inspect_legacy_reset, reset_legacy_corpus
 from kaizen_components.denials import KaizenDenied
 
 
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 
 
 class CodeVectorsResetTest(unittest.TestCase):
@@ -60,7 +61,7 @@ class CodeVectorsResetTest(unittest.TestCase):
         shard.parent.mkdir(parents=True, exist_ok=True)
         shard.write_bytes(b"legacy vector payload")
         Path(str(shard) + "-wal").write_bytes(b"legacy sidecar")
-        runtime = self.root / "AI" / "work" / "orchestration" / "vector" / "code-audit"
+        runtime = self.root / "AI" / "runtime" / "orchestration" / "vector" / "code-audit"
         runtime.mkdir(parents=True)
         (runtime / "funnel.json").write_text(
             json.dumps({"pid": 424242, "corpus_id": "code-audit"}),
@@ -78,7 +79,7 @@ class CodeVectorsResetTest(unittest.TestCase):
         return state, directories
 
     def test_reset_requires_exact_inspection_and_preserves_q11(self) -> None:
-        runtime = self.root / "AI" / "work" / "orchestration" / "vector" / "code-audit"
+        runtime = self.root / "AI" / "runtime" / "orchestration" / "vector" / "code-audit"
         before = self._q11_rows()
 
         def clean_shutdown(corpus_id: str) -> bool:

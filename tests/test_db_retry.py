@@ -213,7 +213,7 @@ class K1ConcurrencyRegressionTest(unittest.TestCase):
 
     def test_simultaneous_k1_race_is_clean_and_db_survives(self):
         root = Path(tempfile.mkdtemp(prefix="kaizen-k1-race-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         env = dict(os.environ)
         env["KAIZEN_REPO_ROOT"] = str(root)
         procs = [

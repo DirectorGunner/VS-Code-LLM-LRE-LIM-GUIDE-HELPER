@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from tests._harness import REPO_ROOT, kaizen
+from tests._fixture_isolation import inherited_test_root
 from tests.inventory_allocator_cases.monotonic_file_id import MonotonicFileIdPart
 from tests.inventory_allocator_cases.monotonic_line_id import MonotonicLineIdPart
 from tests.reconcile_derived_cases.sweep import ReconcileDerivedAuditPart
@@ -19,7 +20,7 @@ from tests.shard_maintenance_cases.inline_apply import (
 from kaizen_components.code_audit.tokens import TOKENIZER_RELATIVE_PATH
 
 
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 DEVROOT = REPO_ROOT.parent
 FIXED_TOKENIZER = DEVROOT / TOKENIZER_RELATIVE_PATH
 ARC = (

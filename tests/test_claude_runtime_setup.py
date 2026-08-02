@@ -10,8 +10,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from tests._fixture_isolation import inherited_test_root
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 SETUP_PATH = REPO_ROOT / "setup" / "claude_runtime_setup.py"
 SETUP_SPEC = importlib.util.spec_from_file_location("kaizen_claude_runtime_setup", SETUP_PATH)
 if SETUP_SPEC is None or SETUP_SPEC.loader is None:

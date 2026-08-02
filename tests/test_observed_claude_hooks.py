@@ -29,7 +29,7 @@ from kaizen_components.orchestration.supervisor import Supervisor
 def make_sup():
     sup = Supervisor(repo_root=Path(ROOT))
     sup.policy = policy.PolicyEngine([], [], [])
-    sup._driven_test_records = True
+    sup._live_test_authorized = True
     return sup
 
 def payload(event, session="vendor-session-1", **extra):
@@ -226,7 +226,7 @@ out.update({
     "session": sessions,
     "runs": runs,
     "outbox_exists": (
-        Path(ROOT) / "AI" / "work" / "orchestration" / "runtime" / "provider-capture-outbox"
+        Path(ROOT) / "AI" / "runtime" / "orchestration" / "runtime" / "provider-capture-outbox"
     ).exists(),
 })
 '''
@@ -445,7 +445,7 @@ out.update({"normal": normal, "broken": broken})
 def _rmtree(path: Path) -> None:
     import shutil
 
-    shutil.rmtree(path, ignore_errors=True)
+    shutil.rmtree(path)
 
 
 if __name__ == "__main__":

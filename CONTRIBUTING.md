@@ -29,7 +29,7 @@ Architecture, design, and method are governed by [`docs/ARCHITECTURE_main.html`]
 
 ## Set up and run the tests
 
-Commands are audience-specific: **contributors, maintainers, and agents** use the shared-interpreter wrapper in the [README testing section](README.md#testing), while **CI** uses fixed commands from [`tests.yml`](.github/workflows/tests.yml) on GitHub-hosted Windows and Ubuntu runners. CI commands are maintainer-owned and never copied from pull request text.
+Commands are audience-specific: **contributors, maintainers, and agents** use the shared-interpreter wrapper in the [README testing section](README.md#testing), while **CI** uses fixed commands from [`tests.yml`](.github/workflows/tests.yml). Automatic runtime CI uses the current Windows scope; genuine Linux and extension runtime jobs require explicit manual development selection. CI commands are maintainer-owned and never copied from pull request text.
 
 Follow the setup in the [README](README.md#setup), which creates the shared Kaizen environment under `DEVROOT`, then run the canonical scratch-pinning wrapper:
 
@@ -39,13 +39,13 @@ Follow the setup in the [README](README.md#setup), which creates the shared Kaiz
 ```
 
 ```sh
-# Linux / macOS
+# Linux / macOS development evaluation only
 "$DEVROOT/Python/venvs/kaizen/bin/python" tests/run_tests.py
 ```
 
 Always go through `tests/run_tests.py`, never `python -m unittest tests.<module>` directly. The wrapper supplies the pinned temp roots and child environment the fixture-isolation guards depend on, so bypassing it does not merely skip a convenience — it makes correct code look broken. Measured on an unmodified tree: `tests.test_schema` reports 44 `LiveArtifactViolation` errors when run raw and 132 passing tests through the wrapper.
 
-CI runs the core and platform lanes on both Windows and Ubuntu, plus a dependency audit. The core lane used to run on Ubuntu only, on the assumption that it was portable; it is not, because it carries OS-conditional cases whose other branch then never executed. Put the command you ran and its result in the pull request.
+CI automatically runs the core and platform lanes on Windows plus a dependency audit. Genuine Linux core/platform and extension runtime jobs are manual development selections; the Ubuntu dependency-audit host is not Linux runtime evidence. Put the command you ran and its result in the pull request.
 
 ## Sign your commits (DCO)
 

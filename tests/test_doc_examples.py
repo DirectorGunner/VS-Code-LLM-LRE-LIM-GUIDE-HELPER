@@ -10,11 +10,16 @@ bug. Also pins the CLAUDE.md/AGENTS.md whole-file byte-identity invariant.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import shutil
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 from tests._harness import REPO_ROOT, run
@@ -26,6 +31,23 @@ _PLACEHOLDER_RE = re.compile(r"^[A-Z][A-Z_]*_FROM_([A-Z]+\d+)$")
 # Interpreter prefixes docs legitimately use; everything up to and including kaizen.py is
 # replaced by the harness runner (sys.executable + the repo's kaizen.py).
 _KAIZEN_TOKEN_RE = re.compile(r"(^|[\\/])kaizen\.py$")
+
+_EVIDENCE_FUNNEL_FIXTURE = r"""
+import json, os, time
+from pathlib import Path
+from kaizen_components import vector_store
+
+ready = Path(os.environ["KAIZEN_DOC_FUNNEL_READY"])
+stop = Path(os.environ["KAIZEN_DOC_FUNNEL_STOP"])
+lifecycle = {}
+with vector_store.funnel_lifecycle("evidence") as lifecycle:
+    vector_store.status("evidence")
+    ready.write_text("ready\n", encoding="utf-8")
+    deadline = time.monotonic() + 120.0
+    while not stop.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+print(json.dumps(lifecycle, ensure_ascii=True, sort_keys=True))
+"""
 
 
 def _doc_commands(text: str) -> tuple[list[list[str]], int, int]:
@@ -61,6 +83,51 @@ def _doc_commands(text: str) -> tuple[list[list[str]], int, int]:
 class DocExamplesTest(unittest.TestCase):
     maxDiff = None
 
+    @contextmanager
+    def _owned_evidence_funnel(self, root: Path):
+        """Hold one explicitly owned test funnel while a documented E5 read executes."""
+
+        fixture = root / "AI" / "runtime" / "doc-example-funnel"
+        fixture.mkdir(parents=True)
+        ready = fixture / "ready"
+        stop = fixture / "stop"
+        environment = dict(os.environ)
+        environment.update({
+            "KAIZEN_REPO_ROOT": str(root),
+            "KAIZEN_DOC_FUNNEL_READY": str(ready),
+            "KAIZEN_DOC_FUNNEL_STOP": str(stop),
+        })
+        process = subprocess.Popen(
+            [sys.executable, "-c", _EVIDENCE_FUNNEL_FIXTURE],
+            cwd=str(REPO_ROOT),
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        deadline = time.monotonic() + 20.0
+        while not ready.is_file() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not ready.is_file():
+            stdout, stderr = process.communicate(timeout=5)
+            self.fail(f"explicit evidence-funnel fixture did not become ready: {stderr or stdout}")
+        try:
+            yield
+        finally:
+            stop.write_text("stop\n", encoding="utf-8")
+            try:
+                stdout, stderr = process.communicate(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                stdout, stderr = process.communicate()
+                self.fail(f"explicit evidence-funnel fixture did not retire: {stderr or stdout}")
+            self.assertEqual(process.returncode, 0, stderr or stdout)
+            lifecycle = json.loads(stdout.strip().splitlines()[-1])
+            self.assertIs(lifecycle.get("started"), True, lifecycle)
+            self.assertIs(lifecycle.get("verified"), True, lifecycle)
+
     def _run_document(self, rel_path: str) -> None:
         text = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
         commands, skipped, service_skipped = _doc_commands(text)
@@ -71,7 +138,7 @@ class DocExamplesTest(unittest.TestCase):
         self.assertLessEqual(service_skipped, 1, f"{rel_path}: more than one foreground service example")
 
         root = Path(tempfile.mkdtemp(prefix="kaizen-docs-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         # Fixture for the evidence walkthrough: E1 resolves relative --path against the
         # isolated repo root, and E4's example queries the phrase "retry budget".
         spec = root / "docs" / "spec.md"
@@ -109,7 +176,11 @@ class DocExamplesTest(unittest.TestCase):
                 resolved.append("--json")
             # Bounded: a doc example that outlives the budget is a hang (loud TimeoutExpired), never a
             # silent suite deadlock.
-            proc = run(root, *resolved, timeout=120)
+            if op == "E5":
+                with self._owned_evidence_funnel(root):
+                    proc = run(root, *resolved, timeout=120)
+            else:
+                proc = run(root, *resolved, timeout=120)
             raw = proc.stdout.strip() or proc.stderr.strip()
             self.assertEqual(
                 proc.returncode, 0, f"{rel_path}: documented example failed: {' '.join(resolved)} -> {raw}"

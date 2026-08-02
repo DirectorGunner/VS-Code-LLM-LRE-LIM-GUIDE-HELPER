@@ -50,6 +50,7 @@ class CapabilityAndEnvironmentTestPart1:
                 "TEMP": "D:\\tmp",
                 "TMP": "D:\\tmp",
                 "TMPDIR": "D:\\tmp",
+                "SQLITE_TMPDIR": "D:\\tmp",
                 "XDG_CACHE_HOME": "D:\\cache",
                 "KAIZEN_CLAUDE_SESSION_ROOT": "D:\\session",
             })
@@ -60,6 +61,7 @@ class CapabilityAndEnvironmentTestPart1:
         self.assertEqual(env["COMSPEC"], "D:\\windows-placeholder\\cmd.exe")
         self.assertEqual(env["PATH"], "D:\\dev\\node")
         self.assertEqual(env["TEMP"], "D:\\tmp")
+        self.assertEqual(env["SQLITE_TMPDIR"], "D:\\tmp")
         self.assertEqual(env["XDG_CACHE_HOME"], "D:\\cache")
         self.assertEqual(env["KAIZEN_CLAUDE_SESSION_ROOT"], "D:\\session")
         self.assertEqual(env["CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"], "1")
@@ -121,11 +123,12 @@ class CapabilityAndEnvironmentTestPart1:
                 adapter.open({"auth_mode": "subscription", "permission_mode": "plan",
                               "_catalog_probe": True, "max_turns": 0}, None)
         expected_temp = str(runtime / "temp")
-        expected_cache = str(runtime / "AI" / "work" / "orchestration" / "ui-cache")
+        expected_cache = str(runtime / "AI" / "runtime" / "orchestration" / "ui-cache")
         self.assertEqual(captured["PATH"], str(Path(sys.executable).resolve().parent))
         self.assertEqual(captured["TEMP"], expected_temp)
         self.assertEqual(captured["TMP"], expected_temp)
         self.assertEqual(captured["TMPDIR"], expected_temp)
+        self.assertEqual(captured["SQLITE_TMPDIR"], expected_temp)
         self.assertEqual(captured["XDG_CACHE_HOME"], expected_cache)
         self.assertEqual(captured["USERPROFILE"], "D:\\identity-placeholder")
 
@@ -145,18 +148,17 @@ class CapabilityAndEnvironmentTestPart1:
         with tempfile.TemporaryDirectory(dir=AI_WORK) as tmp:
             base = Path(tmp).resolve()
             workspace = base / "governed"
-            runtime = base / "kaizen-runtime"
+            runtime = base
             workspace.mkdir()
-            runtime.mkdir()
             result = probe_with_authority(
                 workspace,
                 runtime_root=runtime,
                 worker_command=[sys.executable, str(FAKE)],
             )
             self.assertTrue(result["drivable"])
-            self.assertTrue((runtime / "AI" / "work" / "orchestration" / "ui-cache").is_dir())
+            self.assertTrue((runtime / "AI" / "runtime" / "orchestration" / "ui-cache").is_dir())
             self.assertTrue((
-                runtime / "AI" / "work" / "orchestration" / "runtime"
+                runtime / "AI" / "runtime" / "orchestration" / "runtime"
                 / "capability-cache" / "claude-sdk-probe"
             ).is_dir())
             self.assertFalse((workspace / "AI").exists())

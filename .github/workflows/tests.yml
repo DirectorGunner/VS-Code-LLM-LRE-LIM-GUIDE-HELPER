@@ -11,8 +11,18 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      run_linux:
+        description: Run the in-development genuine Linux core/platform scope
+        required: true
+        type: boolean
+        default: false
+      run_extension:
+        description: Run the in-development VS Code extension scope on Windows
+        required: true
+        type: boolean
+        default: false
       run_slow:
-        description: Run the explicit subprocess/concurrency/timeout/integration lane on both operating systems
+        description: Run the manual slow lane on Windows and on Linux when run_linux is also selected
         required: true
         type: boolean
         default: false
@@ -25,24 +35,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  unittest:
-    name: unittest (${{ matrix.lane_name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Both lanes run on both operating systems. The core lane was previously treated as portable and run
-          # only on POSIX, but it is not OS-independent in practice: it carries OS-conditional cases (for example
-          # the POSIX/Windows split in tests/claude_sdk/read_card.py), so running it on one platform leaves the
-          # other platform's branch of those cases permanently unexecuted. The defects this repository actually
-          # hits are Windows handle-release and path races, which is the side that was going uncovered.
-          - lane_name: linux-core-platform
-            os: ubuntu-latest
-            lane_args: --lane core --lane platform
-          - lane_name: windows-core-platform
-            os: windows-latest
-            lane_args: --lane core --lane platform
-    runs-on: ${{ matrix.os }}
+  windows-current:
+    name: windows current (core + platform)
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -54,16 +49,12 @@ jobs:
       - name: Install pinned dependencies
         run: python -m pip install -r requirements-kaizen.txt
       - name: Run required bounded lanes
-        run: python tests/run_tests.py ${{ matrix.lane_args }}
+        run: python tests/run_tests.py --lane core --lane platform
 
-  slow:
-    name: slow explicit (${{ matrix.os }})
+  windows-slow:
+    name: windows slow (manual)
     if: github.event_name == 'workflow_dispatch' && inputs.run_slow
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -77,19 +68,49 @@ jobs:
       - name: Run explicitly requested slow lane
         run: python tests/run_tests.py --lane slow
 
-  node-extension:
-    # The VS Code extension foundation remains in-tree, and this job compiles and tests it for visibility only.
-    # It is intentionally not a public CI gate and stays off branch protection until the owner declares the
-    # extension release-ready; promotion to a required check is an owner declaration, never a timer.
+  linux-development:
+    name: linux development (core + platform)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements-kaizen.txt
+      - name: Run explicitly selected Linux development lanes
+        run: python tests/run_tests.py --lane core --lane platform
+
+  linux-slow-development:
+    name: linux slow development (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_linux && inputs.run_slow
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements-kaizen.txt
+      - name: Run explicitly selected Linux slow lane
+        run: python tests/run_tests.py --lane slow
+
+  node-extension-development:
+    # The VS Code extension foundation remains in-tree for active development. This job is manual and
+    # intentionally stays outside the current Windows release gate until the owner promotes the extension.
     # `npm test` runs tests/extension/run-tests.mjs, which recompiles both TypeScript projects before the Node
     # tests, so a separate `npm run compile` step would repeat that work rather than add a signal.
     # setup-python is present because the runner also executes the VSIX packaging tests through a shared interpreter.
-    name: node-extension (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    name: extension development (manual, Windows)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_extension
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5

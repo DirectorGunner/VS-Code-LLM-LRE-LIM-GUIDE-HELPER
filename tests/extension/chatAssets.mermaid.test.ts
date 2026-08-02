@@ -87,5 +87,7 @@ test("packaging ships the mermaid vendor and diagram module; the stylesheet boun
   assert.match(build, /extension\/media\/vendor\/mermaid\.min\.js/);
   assert.match(build, /"mermaidDiagrams\.js"/);
   assert.match(readChatCss(), /\.md-mermaid-diagram svg \{\s*max-width: 100%;/);
-  assert.match(read("..", "tests", "extension", "run-tests.mjs"), /"chatAssets\.mermaid\.test\.js"/);
+  const runner = read("..", "tests", "extension", "run-tests.mjs");
+  assert.match(runner, /entry\.name\.endsWith\("\.test\.ts"\)/);
+  assert.match(runner, /discoverTestSources\(TEST_ROOT\)/);
 });

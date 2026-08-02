@@ -1,6 +1,6 @@
 # Kaizen Controller (VS Code extension)
 
-> Development status: the controller foundation remains in the repository for active development, but it is not release-ready or supported for public use. Its Node and VSIX tests are intentionally excluded from the public GitHub Actions gate until the owner promotes it.
+> Development status: the controller foundation remains `IN DEVELOPMENT`; it is not release-ready, supported for public use, or a default release blocker. Its Windows Node and VSIX job runs only through the explicit `workflow_dispatch` extension selection until the owner promotes it.
 
 The controlling-harness UI for the Kaizen supervisor daemon: isolated per-tab conversations rendered as editor chat panels (opened from the sidebar, the status bar, or `Kaizen: Open Chat`), plus the sidebar's approvals, session timeline, fleet, attach, and orchestration views. The extension holds no authoritative transcript or policy state: control goes through the daemon's owner-only loopback channel, byte-verified model-I/O history comes from the local Kaizen control database, and durable events replay after a renderer or extension-host reload.
 
@@ -35,6 +35,10 @@ npm test        # tsc + node --test (protocol client against a fake daemon, stat
 npm run compile # host + webview TypeScript
 ```
 
+`npm test` discovers every compiled `*.test.js` file dynamically. Its temporary compiler, package, cache, and log output inherits the validated test-run context beneath `AI/work/<run-id>/`; product locks, tokens, provider state, recovery state, and UI caches resolve beneath `AI/runtime/` with the same projection as Python.
+
+The extension scope is opt-in development evidence. When it is not selected its release status is `INAPPLICABLE`; when selected but unavailable or missing a prerequisite it is `NOT_RUN` with an explicit disposition.
+
 The real authenticated Claude leg is always user-launched and consumes subscription capacity. Ollama is a separately reported baseline, never a fallback or substitute for Claude. Tests exercise the normal editor-tab/controller/protocol path; no separate extension product or development-host acceptance path exists.
 
 ## How it maps to the daemon
@@ -56,6 +60,8 @@ The real authenticated Claude leg is always user-launched and consumes subscript
 | Steer / Set Goal | loopback `steer`; `kaizen.py C3` |
 | Orchestrate | loopback `orchestrate {scope, task}` (lease-gated by the daemon) |
 | Fleet & Engines | daemon `status` (engine lanes come from adapter registration — an unregistered lane renders greyed) + the `R0` fleet section |
+
+Hub exchange, coordinator transfer, and epoch-regression recovery are documented in the [Fleet hub runbook](runbooks/hub.md).
 
 Sessions owned by another fleet node render read-only (lock icon); write commands are hidden for them.
 
@@ -204,7 +210,7 @@ Existing-target proposal modify, delete, and rename operations use the verified 
 ## Settings
 
 - `kaizen.pythonPath` — interpreter for `kaizen.py` reads. Machine-scoped: only a User (machine) setting selects it, never a workspace or folder setting. Left empty it resolves the managed `$DEVROOT` kaizen venv and nothing else — there is no fallback to a `python` found on the inherited search path, and an absent managed environment refuses with a setup message instead of launching one.
-- `kaizen.pollSeconds` — refresh interval (0 disables polling; there is no push channel — the loopback is request/response by design).
+- `kaizen.pollSeconds` — refresh interval (0 disables polling; there is no push channel — the loopback is request/response by design). Cold polling is read-only and creates no runtime or database plane.
 - `kaizen.chat.enterBehavior` — choose whether Enter sends or inserts a newline.
 - `kaizen.chat.followUpQueueMode` — queue follow-ups during a running turn or disable follow-ups.
 - `kaizen.chat.autosaveBeforeTurn` — save dirty files before a governed turn when a context feature requests it.

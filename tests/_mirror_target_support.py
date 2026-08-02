@@ -34,6 +34,10 @@ from tests._harness import REPO_ROOT, kaizen  # noqa: E402
 
 from kaizen_components.denials import KaizenDenied  # noqa: E402
 from kaizen_components.fleet import mirror, reducers  # noqa: E402
+from kaizen_components.workspace_allocation import (  # noqa: E402
+    cleanup_test_component,
+    resolve_test_context,
+)
 
 GIT = shutil.which("git")
 
@@ -125,10 +129,15 @@ def runner_for(repo: str):
 
     return _default_git_runner(repo)
 
+def strict_remove(path: str | Path) -> None:
+    """Remove one inherited-run fixture with the shared strict Windows cleanup policy."""
+
+    cleanup_test_component(resolve_test_context(REPO_ROOT), path)
+
 class _TmpBase(unittest.TestCase):
     def tmpdir(self, prefix="kz-m-"):
         d = tempfile.mkdtemp(prefix=prefix)
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(strict_remove, d)
         return d
 
     def assertNoAbsPathInPayloads(self, store, needle):
@@ -159,11 +168,17 @@ class _TmpBase(unittest.TestCase):
 
 _PREAMBLE = r"""
 import json, os, shutil, subprocess, sys, tempfile
+from contextlib import ExitStack
+from pathlib import Path
 from kaizen_components.fleet import identity, reducers, coordination as co, mirror
 from kaizen_components.fleet.store import FleetStore
 from kaizen_components.denials import KaizenDenied
+from kaizen_components.workspace_allocation import cleanup_test_component, resolve_test_context
 
 GIT = shutil.which("git")
+
+def strict_remove(path):
+    cleanup_test_component(resolve_test_context(Path.cwd()), path)
 
 def git(*args):
     result = subprocess.run([GIT, *args], capture_output=True, text=True, timeout=30)
@@ -171,8 +186,9 @@ def git(*args):
         raise RuntimeError(f"scratch git failed: argv={args!r}; rc={result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
     return result
 
-def make_repo():
+def make_repo(resources):
     repo = tempfile.mkdtemp(prefix="kz-m-repo-")
+    resources.callback(strict_remove, repo)
     git("init", "-q", "-b", "main", repo)
     for k, v in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
         git("-C", repo, "config", k, v)
@@ -181,13 +197,16 @@ def make_repo():
     git("-C", repo, "commit", "-qm", "base")
     return repo
 
-def make_bare():
+def make_bare(resources):
     hub = tempfile.mkdtemp(prefix="kz-m-hub-")
+    resources.callback(strict_remove, hub)
     git("init", "--bare", "-q", "-b", "main", hub)
     return hub
 
-def clone_cfg(hub):
-    dst = tempfile.mkdtemp(prefix="kz-m-cl-"); shutil.rmtree(dst)
+def clone_cfg(resources, hub):
+    container = tempfile.mkdtemp(prefix="kz-m-cl-")
+    resources.callback(strict_remove, container)
+    dst = os.path.join(container, "repo")
     git("clone", "-q", hub, dst)
     for k, v in (("user.email", "t@t"), ("user.name", "t"), ("commit.gpgsign", "false")):
         git("-C", dst, "config", k, v)
@@ -197,11 +216,14 @@ def head(repo):
     return git("-C", repo, "rev-parse", "HEAD").stdout.strip()
 
 out = None
+resources = ExitStack()
 try:
     exec(BODY)
     print("RESULT " + json.dumps(out))
 except KaizenDenied as e:
     print("RESULT " + json.dumps({"_denied": e.code, "_exit": e.exit_code}))
+finally:
+    resources.close()
 """
 
 __all__ = tuple(name for name in globals() if not name.startswith('__'))

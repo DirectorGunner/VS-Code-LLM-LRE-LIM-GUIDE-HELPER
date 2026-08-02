@@ -25,10 +25,10 @@ import unittest
 from pathlib import Path
 
 from installer_posix_bundle import assembled_source, part_paths
-from tests._fixture_isolation import temp_test_root
+from tests._fixture_isolation import inherited_test_root, temp_test_root
 
 SETUP = Path(__file__).resolve().parents[1] / "setup"
-WORK_ROOT = SETUP.parent / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 COMMON = SETUP / "installer-common.sh"
 COMMON_PARTS = tuple(
     sorted((SETUP / "installer-common-posix").glob("*.sh"))
@@ -453,6 +453,15 @@ printf 'QUARANTINE:%s:%s\n' "$quarantine" "$AK_EXTENSION_QUARANTINE_ERROR"
         # Isolation contract: local source is staged + cloned; the run is a throwaway instance.
         self.assertIn("--repo-source", text)
         self.assertIn("wsl.exe", text)
+        self.assertEqual(text.lower().count("#requires -version 5.1"), 1)
+        self.assertIn("KAIZEN_TEST_RUN_ID", text)
+        self.assertIn("KAIZEN_TEST_TEMP_ROOT", text)
+        self.assertIn("Assert-RunId", text)
+        self.assertIn("$OuterTestRun", text)
+        self.assertIn("STATUS=NOT_RUN DISPOSITION=retained WSL ownership", text)
+        self.assertIn("} finally {", text)
+        self.assertNotIn("AI\\work\\wsl", text)
+        self.assertNotRegex(text, r"Remove-Item[^\n]+ErrorAction\s+SilentlyContinue")
 
     def test_shipped_posix_scripts_carry_no_carriage_returns(self):
         """A CR in a shipped POSIX script makes bash abort at runtime with ``$'\\r': command not
@@ -465,8 +474,14 @@ printf 'QUARANTINE:%s:%s\n' "$quarantine" "$AK_EXTENSION_QUARANTINE_ERROR"
         so an index-only check would be near-tautological -- and would pass over exactly the tree
         that fails a POSIX run, which is the fault actually being guarded against.
 
-        ``bash -n`` cannot stand in for this. It parses a CRLF script without complaint and exits 0;
-        the CR only surfaces when the script is executed.
+        ``bash -n`` cannot stand in for this, because what it catches depends on the script's SHAPE.
+        A CR inside a compound command breaks the parse: on Ubuntu bash 5.2 the ``for ...; do`` at
+        ``installer-common.sh:37`` fails with ``syntax error near unexpected token $'do\\r'`` and
+        exit 2, by path and on stdin alike. A purely line-oriented script parses clean and exits 0,
+        and its CRs surface only when it runs -- a blank line becomes the command ``$'\\r'``
+        (``command not found``, exit 127) and every other line carries its CR into its last word. So
+        ``bash -n`` answers for some shipped scripts and not for others; a byte-level check is the
+        only one that answers for all of them.
         """
         contaminated = {}
         for p in (COMMON, *COMMON_PARTS, BOOT, *part_paths(), LOCAL):
@@ -479,7 +494,8 @@ printf 'QUARANTINE:%s:%s\n' "$quarantine" "$AK_EXTENSION_QUARANTINE_ERROR"
         )
 
     # Only run on a POSIX host: on Windows CI `bash` resolves to Git Bash / the WSL launcher whose
-    # stdin handling is unreliable, giving false failures. The Ubuntu CI job runs native bash, which
+    # stdin handling is unreliable, giving false failures. The selected Ubuntu development job uses
+    # native bash, which
     # is the meaningful platform for a Linux installer's syntax check. (shellcheck is intentionally
     # not gated here -- at warning level it flags intentional patterns like unquoted $SUDO, and at
     # error level it only duplicates this parse check.)

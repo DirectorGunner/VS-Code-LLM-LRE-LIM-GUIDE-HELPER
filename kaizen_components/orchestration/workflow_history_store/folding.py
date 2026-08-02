@@ -26,6 +26,8 @@ class WorkflowJournalFoldingPart:
         return self._read_retry(lambda conn: list(conn.execute(
             "SELECT id,sequence_no,source_event_id,correlation_id,event_kind,marker,summary,body "
             "FROM agent_events WHERE agent_run_id = ? AND (source_event_id GLOB ? OR source_event_id GLOB ?) "
+            "AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
             "ORDER BY sequence_no,id LIMIT ?",
             (agent_run_id, f"{_EVENT_PREFIX}*", f"{_EXTERNAL_EVENT_PREFIX}*", MAX_WORKFLOW_HISTORY_EVENTS + 1),
         ).fetchall()))

@@ -14,11 +14,12 @@ import unittest
 from pathlib import Path
 
 from tests._harness import REPO_ROOT, kaizen
+from tests._fixture_isolation import inherited_test_root
 from kaizen_components.code_vectors.profiles import _profile_spec
 from kaizen_components.code_vectors.shard_schema import shard_ddl
 
 
-WORK_ROOT = REPO_ROOT / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 # Seeds and reads the workspace's shard DIRECTLY, outside every production path -- the same fixture
 # idiom ``tests/vector_atomicity_cases/support.InProcessFunnel.execute`` uses, moved into a subprocess
 # because this module drives the CLI end to end and the shard has to be the one the CLI resolves.
@@ -120,7 +121,7 @@ class CodeVectorsStorageTest(unittest.TestCase):
             env=self._client_env(),
         )
         pidfile = (
-            self.workspace / "AI" / "work" / "orchestration" / "vector"
+            self.workspace / "AI" / "runtime" / "orchestration" / "vector"
             / "code-vectors" / "funnel.json"
         )
         deadline = time.monotonic() + 10

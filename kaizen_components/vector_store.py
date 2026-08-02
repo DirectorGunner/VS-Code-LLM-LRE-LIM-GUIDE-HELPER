@@ -20,7 +20,7 @@ from pathlib import Path as pathlib_Path
 from typing import Any, Iterator
 
 from .denials import KaizenDenied
-from .code_vectors.shard_schema import encode_blob
+from .code_vectors.shard_schema import decode_blob, encode_blob
 
 _SPAWN_WAIT_SECONDS = 8.0
 _REQUEST_TIMEOUT = 30.0
@@ -33,6 +33,44 @@ _FUNNEL_EXIT_WAIT_SECONDS = 15.0
 # starts; a thread that starts a funnel without entering the block records nothing, which fails in
 # the safe direction (an unclaimed funnel is left running).
 _SPAWN_LEDGER: ContextVar[list[str] | None] = ContextVar("kaizen_funnel_spawn_ledger", default=None)
+
+READ_ONLY_OPS = frozenset(
+    {
+        "vector/status",
+        "vector/search",
+        "vector/id-page",
+        "vector/status-projection",
+        "vector/build-state",
+        "vector/profile-read",
+        "vector/file-status-page",
+        "vector/integrity-facts",
+        "vector/self-smoke",
+        "vector/evidence-chunk-page",
+        "vector/evidence-chunk-read",
+        "vector/pragma",
+        "vector/test-run-read",
+    }
+)
+STARTING_MUTATION_OPS = frozenset(
+    {
+        "vector/upsert",
+        "vector/build-commit",
+        "vector/build-rollback",
+        "vector/build-prepare",
+        "vector/build-transition",
+        "vector/build-expectations",
+        "vector/file-status-write",
+        "vector/calibration-sample",
+        "vector/profile-validate",
+        "vector/profile-counts",
+        "vector/promote",
+        "vector/maintenance-apply",
+        "vector/converge",
+        "vector/evidence-prune",
+        "vector/swap",
+        "vector/test-append",
+    }
+)
 
 
 def _send(corpus_id: str, op: str, args: dict[str, Any], *, timeout: float = _REQUEST_TIMEOUT,
@@ -116,12 +154,45 @@ def _spawn_funnel(corpus_id: str) -> str:
 
 
 def request(corpus_id: str, op: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Confirm/trigger request: reach the live funnel, else spawn it and retry within a bound."""
+    """Use an existing funnel for reads; start only for mutations or an explicit lifecycle."""
     payload = args or {}
-    try:
-        return _send(corpus_id, op, payload)
-    except (ConnectionError, OSError):
-        pass
+    lifecycle_owned_read = op in READ_ONLY_OPS and _SPAWN_LEDGER.get() is not None
+    if op in READ_ONLY_OPS:
+        try:
+            return _send(corpus_id, op, payload)
+        except KaizenDenied as error:
+            return {
+                "status": "NOT_EVALUATED",
+                "code": "VECTOR_FUNNEL_UNAVAILABLE",
+                "available": False,
+                "evaluated": False,
+                "corpus_id": corpus_id,
+                "op": op,
+                "reason": type(error).__name__,
+            }
+        except (ConnectionError, OSError) as error:
+            if not lifecycle_owned_read:
+                return {
+                    "status": "NOT_EVALUATED",
+                    "code": "VECTOR_FUNNEL_UNAVAILABLE",
+                    "available": False,
+                    "evaluated": False,
+                    "corpus_id": corpus_id,
+                    "op": op,
+                    "reason": type(error).__name__,
+                }
+    if op not in STARTING_MUTATION_OPS and not lifecycle_owned_read:
+        return {
+            "status": "DENIED",
+            "code": "DENIED_VECTOR_OP_UNKNOWN",
+            "corpus_id": corpus_id,
+            "op": op,
+        }
+    if op in STARTING_MUTATION_OPS:
+        try:
+            return _send(corpus_id, op, payload)
+        except (ConnectionError, OSError):
+            pass
     _spawn_funnel(corpus_id)
     deadline = time.monotonic() + _SPAWN_WAIT_SECONDS
     last_error: Exception | None = None
@@ -134,7 +205,7 @@ def request(corpus_id: str, op: str, args: dict[str, Any] | None = None) -> dict
     raise KaizenDenied(
         "DENIED_VECTOR_FUNNEL_UNAVAILABLE",
         {"corpus_id": corpus_id, "op": op,
-         "required_action": "the corpus funnel did not come up; check AI/work/orchestration/vector/<corpus>/"},
+         "required_action": "the corpus funnel did not come up; check AI/runtime/orchestration/vector/<corpus>/"},
         exit_code=1,
     ) from last_error
 
@@ -167,11 +238,6 @@ def upsert(corpus_id: str, rows: list[dict[str, Any]], *, mode: str = "replace",
 
 def status(corpus_id: str) -> dict[str, Any]:
     return _ok(request(corpus_id, "vector/status", {}), corpus_id, "vector/status")
-
-
-def purge_test(corpus_id: str) -> int:
-    response = _ok(request(corpus_id, "vector/purge-test", {}), corpus_id, "vector/purge-test")
-    return int(response.get("deleted") or 0)
 
 
 def iter_shard_id_pages(corpus_id: str, *, scope: str, storage: str = "float32",
@@ -349,8 +415,7 @@ def iter_integrity_facts(corpus_id: str, *, fact: str, scope: str | None = None,
         after = [rows[-1][0]] if fact == "capacity_projection" else [rows[-1][0], rows[-1][1]]
 
 
-def self_smoke(corpus_id: str, *, scope: str, profile_key: int,
-               storage: str = "float32") -> dict[str, Any]:
+def self_smoke(corpus_id: str, *, scope: str, profile_key: int, storage: str) -> dict[str, Any]:
     """One native cosine self-distance sample from a profile's payload.
 
     Returns ``{"owner_id": id|None, "self_distance": float|None}``. ``None`` means the op sampled no
@@ -360,6 +425,19 @@ def self_smoke(corpus_id: str, *, scope: str, profile_key: int,
     """
     return _typed_read(corpus_id, "vector/self-smoke", {
         "scope": scope, "storage": storage, "profile_key": int(profile_key)})
+
+
+def read_test_run(corpus_id: str, *, run_id: str) -> list[dict[str, Any]]:
+    """Read one retained vector test run through the fixed internal projection."""
+
+    response = _typed_read(corpus_id, "vector/test-run-read", {"run_id": run_id})
+    rows: list[dict[str, Any]] = []
+    for source in response.get("rows") or []:
+        row = dict(source)
+        tagged = row.pop("payload_blob_b64", None)
+        row["payload_blob"] = None if tagged is None else decode_blob(str(tagged))
+        rows.append(row)
+    return rows
 
 
 def iter_evidence_chunk_pages(corpus_id: str, *, embedding_model: str | None = None,
@@ -428,6 +506,35 @@ def _typed_mutation(corpus_id: str, op: str, args: dict[str, Any]) -> dict[str, 
     from .vector_funnel import MUTATION_SCHEMA_VERSION
 
     return _ok(request(corpus_id, op, {"schema": MUTATION_SCHEMA_VERSION, **args}), corpus_id, op)
+
+
+def append_test_row(
+    corpus_id: str,
+    *,
+    run_id: str,
+    sequence_no: int,
+    record_kind: str,
+    datum_kind: str,
+    datum_key: str,
+    producer: str,
+    payload_json: Any | None = None,
+    payload_blob: bytes | None = None,
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """Append one retained vector test row; callers cannot supply SQL or identifiers."""
+
+    args: dict[str, Any] = {
+        "run_id": run_id,
+        "sequence_no": int(sequence_no),
+        "record_kind": record_kind,
+        "datum_kind": datum_kind,
+        "datum_key": datum_key,
+        "producer": producer,
+        "payload_json": payload_json,
+        "payload_blob_b64": None if payload_blob is None else encode_blob(payload_blob),
+        "created_at": created_at,
+    }
+    return dict(_typed_mutation(corpus_id, "vector/test-append", args).get("row") or {})
 
 
 def build_commit(corpus_id: str, *, scope: str, profile_key: int, revision: int, lease_token: str,
@@ -640,33 +747,16 @@ def funnel_is_live(corpus_id: str) -> bool:
     the funnel's own lifetime lock instead (``database_lifecycle/backup_snapshot.snapshot_shards``).
     This predicate reports; it does not exclude.
     """
-    from .vector_funnel import FUNNEL_PROTOCOL, TOKEN_NAME, identity_agrees, read_identity
-    from .vector_registry import funnel_runtime_dir
+    from .vector_store_lifecycle import funnel_is_live as implementation
 
-    runtime_dir = funnel_runtime_dir(corpus_id)
-    try:
-        response = _send(corpus_id, "ping", {}, timeout=2.0)
-    except (ConnectionError, OSError, KaizenDenied):
-        return False
-    if response.get("status") != "OK":
-        return False
-    identity = read_identity(runtime_dir)
-    if identity is None or response.get("protocol") != FUNNEL_PROTOCOL:
-        return True
-    try:
-        token = (runtime_dir / TOKEN_NAME).read_text(encoding="utf-8").strip()
-    except OSError:
-        token = None
-    return identity_agrees(identity, response, corpus_id, token=token)
+    return implementation(corpus_id, send=_send)
 
 
 def _request_shutdown(corpus_id: str, nonce: str | None) -> dict[str, Any]:
     """One shutdown request; an unreachable funnel becomes a coded answer rather than an exception."""
-    args = {"nonce": nonce} if nonce is not None else {}
-    try:
-        return _send(corpus_id, "shutdown", args, timeout=5.0)
-    except (ConnectionError, OSError) as error:
-        return {"status": "ERROR", "code": "VECTOR_FUNNEL_NOT_LISTENING", "error": str(error)[:200]}
+    from .vector_store_lifecycle import request_shutdown
+
+    return request_shutdown(corpus_id, nonce, send=_send)
 
 
 def shutdown(corpus_id: str, *, nonce: str | None = None) -> bool:
@@ -689,12 +779,9 @@ def _registry_funnel_cleared(corpus_id: str) -> bool | None:
     funnel alive. The cleanup a stopped funnel does guarantee is the process, the identity file, and
     the token, all released under the lifetime lock.
     """
-    from .vector_registry import corpus_row
+    from .vector_store_lifecycle import registry_funnel_cleared
 
-    try:
-        return corpus_row(corpus_id).get("funnel_pid") is None
-    except Exception:  # noqa: BLE001 -- an unreadable registry is "unknown", not a cleanup failure
-        return None
+    return registry_funnel_cleared(corpus_id)
 
 
 def _retire_owned_funnel(corpus_id: str, starts: list[str]) -> dict[str, Any]:
@@ -707,59 +794,11 @@ def _retire_owned_funnel(corpus_id: str, starts: list[str]) -> dict[str, Any]:
     against the winner. The winner publishes its OWN label, so that case resolves correctly here --
     the incumbent is somebody else's and we leave it alone.
     """
-    from .orchestration.children import pid_alive
-    from .vector_funnel import PIDFILE_NAME, TOKEN_NAME, read_identity
-    from .vector_registry import funnel_runtime_dir
+    from .vector_store_lifecycle import retire_owned_funnel
 
-    record: dict[str, Any] = {"corpus_id": corpus_id, "starts": list(starts),
-                              "started": False, "shutdown": "none"}
-    if not starts:
-        return record
-    runtime_dir = funnel_runtime_dir(corpus_id)
-    identity = read_identity(runtime_dir) or {}
-    incumbent = identity.get("start_id")
-    if not incumbent or str(incumbent) not in starts:
-        record.update({"shutdown": "not_owned", "incumbent_start_id": incumbent,
-                       "incumbent_pid": identity.get("pid")})
-        return record
-
-    try:
-        pid = int(identity.get("pid"))
-    except (TypeError, ValueError):
-        pid = None  # an identity with no usable pid leaves the exit unverifiable, never "verified"
-    nonce = str(identity.get("nonce") or "")
-    record.update({"started": True, "pid": pid, "nonce": nonce})
-    response = _request_shutdown(corpus_id, nonce)
-    if response.get("status") == "OK":
-        record["shutdown"] = "authenticated"
-    elif response.get("code") == "VECTOR_FUNNEL_NOT_LISTENING":
-        # Nothing answered: the funnel is already on its way out (idle timeout, orphan guard). Still
-        # verify, because "nobody answered" is not yet "the process is gone and its files are cleaned".
-        record["shutdown"] = "absent"
-    else:
-        # It refused our nonce: a successor holds the corpus now and this scan does not own it.
-        record.update({"shutdown": "refused", "code": response.get("code")})
-        return record
-
-    identity_file = runtime_dir / PIDFILE_NAME
-    token_file = runtime_dir / TOKEN_NAME
-    deadline = time.monotonic() + _FUNNEL_EXIT_WAIT_SECONDS
-    while True:
-        gone = (pid is None or not pid_alive(pid)) and not identity_file.exists() and not token_file.exists()
-        if gone or time.monotonic() >= deadline:
-            break
-        time.sleep(0.2)
-    exited = None if pid is None else not pid_alive(pid)
-    record["exited"] = exited
-    record["cleaned"] = {
-        "identity_file": not identity_file.exists(),
-        "token_file": not token_file.exists(),
-        "registry_row": _registry_funnel_cleared(corpus_id),
-    }
-    record["verified"] = bool(
-        exited and record["cleaned"]["identity_file"] and record["cleaned"]["token_file"]
-    )
-    return record
+    return retire_owned_funnel(
+        corpus_id, starts, request_shutdown_fn=_request_shutdown,
+        registry_check=_registry_funnel_cleared, exit_wait_seconds=_FUNNEL_EXIT_WAIT_SECONDS)
 
 
 @contextlib.contextmanager
@@ -775,19 +814,11 @@ def funnel_lifecycle(corpus_id: str) -> Iterator[dict[str, Any]]:
     The retirement runs in a ``finally`` and never raises: a scan that failed part-way still started
     a daemon, and losing the original failure behind a cleanup error would hide the reason to look.
     """
-    record: dict[str, Any] = {"corpus_id": corpus_id, "starts": [], "started": False,
-                              "shutdown": "none"}
-    token = _SPAWN_LEDGER.set([])
-    try:
+    from .vector_store_lifecycle import funnel_lifecycle as implementation
+
+    with implementation(corpus_id, spawn_ledger=_SPAWN_LEDGER,
+                        retire=_retire_owned_funnel) as record:
         yield record
-    finally:
-        starts = _SPAWN_LEDGER.get() or []
-        _SPAWN_LEDGER.reset(token)
-        try:
-            record.update(_retire_owned_funnel(corpus_id, starts))
-        except Exception as error:  # noqa: BLE001 -- never mask the caller's own outcome
-            record.update({"starts": list(starts), "shutdown": "error",
-                           "error": f"{type(error).__name__}: {error}"[:300]})
 
 
 def decode_read_blob(value: Any) -> Any:

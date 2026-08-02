@@ -156,13 +156,15 @@ class SkillContextTestPart2:
             before,
         )
 
-    def test_test_snapshot_purges_children_before_its_root(self) -> None:
+    def test_snapshot_children_are_production_shaped_in_the_isolated_database(self) -> None:
         self.skill("git")
-        self.apply(test=True)
-        rc, payload = self.kz("K7")
-        self.assertEqual(rc, 0, payload)
-        for table in ("skill_context_surfaces", "skill_context_events", "skill_contexts", "skill_context_syncs"):
-            self.assertEqual(_read_sql(self.db_path, f"SELECT COUNT(*) FROM {table}"), [[0]], table)
+        self.apply()
+        self.assertEqual(
+            _read_sql(self.db_path, "SELECT COUNT(*) FROM skill_context_syncs WHERE is_test <> 0"),
+            [[0]],
+        )
+        for table in ("skill_context_surfaces", "skill_context_events", "skill_contexts"):
+            self.assertGreater(_read_sql(self.db_path, f"SELECT COUNT(*) FROM {table}")[0][0], 0, table)
 
     def test_replayed_apply_is_a_no_op_without_snapshot_or_event_churn(self) -> None:
         self.skill("git")
@@ -292,20 +294,19 @@ class SkillContextTestPart2:
         rc, initialized = self.kz("K1")
         self.assertEqual(rc, 0, initialized)
 
-    def test_test_snapshot_never_replaces_or_deletes_live_current_snapshot(self) -> None:
+    def test_replayed_snapshot_preserves_the_current_production_snapshot(self) -> None:
         self.skill("git")
         live = self.apply()
-        tested = self.apply(test=True)
-        self.assertNotEqual(tested["sync_id"], live["sync_id"])
+        replayed = self.apply()
+        self.assertTrue(replayed["no_op"], replayed)
+        self.assertEqual(replayed["sync_id"], live["sync_id"])
         self.assertEqual(
             _read_sql(self.db_path, "SELECT id FROM skill_context_syncs WHERE is_current = 1"),
             [[live["sync_id"]]],
         )
-        rc, payload = self.kz("K7")
-        self.assertEqual(rc, 0, payload)
         self.assertEqual(
-            _read_sql(self.db_path, "SELECT id FROM skill_context_syncs WHERE is_current = 1"),
-            [[live["sync_id"]]],
+            _read_sql(self.db_path, "SELECT COUNT(*) FROM skill_context_syncs WHERE is_test <> 0"),
+            [[0]],
         )
 
     def test_host_order_is_canonical_and_part_of_the_plan_hash(self) -> None:

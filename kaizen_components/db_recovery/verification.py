@@ -24,11 +24,9 @@ from ..db_schema import MIGRATION_ID, SCHEMA_VERSION, schema_manifest
 from ..denials import KaizenDenied
 from ..hashing import file_sha256, utc_text_hash
 
-# Restated rather than imported from ``database_lifecycle.backup_snapshot``: importing that package
-# runs ``database_lifecycle/__init__`` -> ``queries_and_integrity`` -> ``db_support``, whose module
-# scope calls ``ensure_runtime_dirs()`` and so creates directories in the LIVE data plane and
-# rebinds process-global TEMP. A test guards the two literals against drift by reading the writer as
-# text instead of importing it.
+# Restated rather than imported from ``database_lifecycle.backup_snapshot`` so restore verification
+# remains independent of the write-plane package. A test guards the two literals against drift by
+# reading the writer as text instead of importing it.
 MANIFEST_NAME = "backup-manifest.json"
 SUPPORTED_MANIFEST_VERSION = 2
 

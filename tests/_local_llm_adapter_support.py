@@ -115,7 +115,7 @@ def markers(events, kind):
 
 def tmp_workspace(case: unittest.TestCase) -> Path:
     d = Path(tempfile.mkdtemp(prefix="kaizen-m6-ws-"))
-    case.addCleanup(__import__("shutil").rmtree, d, ignore_errors=True)
+    case.addCleanup(__import__("shutil").rmtree, d)
     return d
 
 def marker_seq(events):

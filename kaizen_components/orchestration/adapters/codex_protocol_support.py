@@ -7,7 +7,7 @@ client requests get id-correlated results, and the server ALSO issues server->cl
 ``item/commandExecution/requestApproval``. This adapter is that answering side, and every
 approval is funneled through :meth:`policy.PolicyEngine.decide` PER ITEM before the reply is sent.
 
-Ground truth is the P-B probe verdict (``AI/work/orchestration-v8/probes/P-B-codex/verdict.md``):
+Ground truth is the validated P-B app-server probe evidence summarized below:
 
 - initialize -> result carries ``userAgent`` (embeds the CLI semver, e.g. ".../0.130.0 ..."),
   ``codexHome``, ``platformFamily``; there is NO ``protocolVersion`` field, so the version floor is
@@ -363,6 +363,34 @@ def sandbox_readiness_probe_exists() -> bool:
     how the descriptor came to promise a mode ``open`` always denies.
     """
     return os.name == "nt"
+
+
+def permission_modes_for_capabilities(
+    capabilities: Mapping[str, Any],
+    *,
+    runtime_readiness: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """Project only permission modes admitted by the same hook/readiness gates used at runtime."""
+
+    if (
+        capabilities.get("pre_tool_command_hook") is not True
+        or capabilities.get("bounded_read_access") is not True
+    ):
+        return []
+    modes = [mode for mode in SUPPORTED_PERMISSION_MODES if mode != "agent"]
+    readiness = None
+    if runtime_readiness is not None:
+        readiness = str(runtime_readiness.get("status") or "unmeasured")
+        if readiness not in {"ready", "unmeasured"}:
+            return []
+    agent_ready = (
+        capabilities.get("post_tool_command_hook") is True
+        and sandbox_readiness_probe_exists()
+        and (runtime_readiness is None or readiness == "ready")
+    )
+    if agent_ready:
+        modes.append("agent")
+    return modes
 
 
 def probe_schema_capabilities(bundle_dir: str | os.PathLike[str]) -> dict[str, Any]:

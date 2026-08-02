@@ -13,8 +13,9 @@ import unittest
 from pathlib import Path
 
 from installer_windows_bundle import assembled_payload
+from tests._fixture_isolation import inherited_test_root
 POWERSHELL = shutil.which("powershell")
-TEST_TEMP_ROOT = Path(__file__).resolve().parents[1] / "AI" / "work" / "claude-runtime-offline-tests" / "windows-installer"
+TEST_TEMP_ROOT = inherited_test_root() / "claude-runtime-offline-tests" / "windows-installer"
 
 
 def _payload() -> str:

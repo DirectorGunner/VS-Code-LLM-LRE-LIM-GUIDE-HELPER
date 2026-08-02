@@ -17,7 +17,7 @@ Nothing here reaches the live plane. ``temp_test_root`` yields a throwaway root 
 platform temp link, every path is put through ``guard_path`` before it is created, and every planning
 entry point takes its roots from ``RestoreTargets.from_repo_root(self.root)`` rather than from
 ``paths.DB_PATH``. Two consequences of that isolation are load-bearing for this lane: the workspace
-has no supervisor pidfile and no ``AI/work/orchestration/vector`` directory, so ``process_absence``
+has no supervisor pidfile and no ``AI/runtime/orchestration/vector`` directory, so ``process_absence``
 answers "absent" from a stat alone and never opens a lock, spawns anything, or reaches the funnel.
 """
 
@@ -230,26 +230,54 @@ class RestoreFixtureMixin:
             start = (page - 1) * page_size
             damaged[start:start + page_size] = bytes(page_size)
             path.write_bytes(bytes(damaged))
-            verdict = self._probe(path, "PRAGMA integrity_check")
+            verdict = self._integrity(path)
             stamp = self._probe(path, "SELECT schema_version FROM schema_version WHERE id = 'current'")
-            if verdict not in (None, "ok") and stamp is not None:
+            if verdict != "ok" and stamp is not None:
                 return verdict
         path.write_bytes(original)
         raise AssertionError("no page of this database damages it while leaving its stamp readable")
 
     @staticmethod
-    def _probe(path: Path, sql: str) -> str | None:
-        """First column of ``sql`` against an immutable open, or ``None`` when SQLite refuses.
+    def _open_immutable(path: Path) -> sqlite3.Connection:
+        """Read-only, non-materialising open.
 
         ``immutable=1`` for the reason ``verification.open_immutable`` documents: a plain read-only
         open of a WAL database creates ``-wal``/``-shm`` beside it, and a fixture that left sidecars
         next to the file it corrupted would change what the test under it is measuring.
         """
+        return sqlite3.connect(
+            f"{path.absolute().as_uri()}?mode=ro&immutable=1",
+            timeout=5.0, isolation_level=None, uri=True,
+        )
+
+    @classmethod
+    def _integrity(cls, path: Path) -> str:
+        """The integrity verdict, in both of the shapes SQLite answers a zeroed page in.
+
+        Which shape arrives is a property of the SQLite build rather than of the damage. Measured on
+        this fixture's own control database, zeroing page 218 makes 3.49.1 RETURN a row reading
+        ``*** in database main *** / tree 218 page 218: btreeinitpage() returns error code 11``,
+        while 3.45.1 RAISES ``database disk image is malformed`` from the identical bytes.
+        ``verification.integrity_of`` already answers both with one string -- ``str(error)[:200]``
+        for the raising shape -- so this restates that rule rather than a narrower one. A fixture
+        that accepted only the returned shape reported "no page damages it" on the older library
+        and corrupted nothing, while the shipped gate it exists to prove was working perfectly.
+        """
         try:
-            conn = sqlite3.connect(
-                f"{path.absolute().as_uri()}?mode=ro&immutable=1",
-                timeout=5.0, isolation_level=None, uri=True,
-            )
+            conn = cls._open_immutable(path)
+            try:
+                row = conn.execute("PRAGMA integrity_check").fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error as error:
+            return str(error)[:200]
+        return str(row[0]).lower() if row else "no integrity_check result"
+
+    @classmethod
+    def _probe(cls, path: Path, sql: str) -> str | None:
+        """First column of ``sql`` against an immutable open, or ``None`` when SQLite refuses."""
+        try:
+            conn = cls._open_immutable(path)
             try:
                 row = conn.execute(sql).fetchone()
             finally:

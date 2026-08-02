@@ -52,7 +52,7 @@ class SupervisorContinuationHistoryPart:
                 "AND p.event_kind = 'profile' AND p.marker = 'point' ORDER BY p.sequence_no LIMIT 1) "
                 "FROM model_io_entries m JOIN agent_events e ON e.id = m.created_event_id "
                 "JOIN agent_runs r ON r.id = m.agent_run_id "
-                "WHERE m.session_id = ? AND m.delivery_state = 'committed' AND ("
+                "WHERE m.session_id = ? AND r.is_test = 0 AND m.delivery_state = 'committed' AND ("
                 "(m.direction = 'outbound' AND m.boundary_kind = 'user_message') OR "
                 "(m.direction = 'inbound' AND m.boundary_kind = 'sdk_message')) "
                 "ORDER BY r.created_at,r.id,e.sequence_no",
@@ -121,7 +121,7 @@ class SupervisorContinuationHistoryPart:
 
         rows = db.fetch_all(
             "SELECT e.body FROM agent_events e JOIN agent_runs r ON e.agent_run_id = r.id "
-            "WHERE r.session_id = ? AND e.event_kind = 'chat_message' "
+            "WHERE r.session_id = ? AND r.is_test = 0 AND e.event_kind = 'chat_message' "
             "ORDER BY r.created_at, r.id, e.sequence_no",
             (session_id,),
         )
@@ -221,7 +221,9 @@ class SupervisorContinuationHistoryPart:
 
         row = db.fetch_one(
             "SELECT body FROM agent_events WHERE agent_run_id = ? AND event_kind = 'profile' "
-            "AND marker = 'point' ORDER BY sequence_no DESC LIMIT 1",
+            "AND marker = 'point' AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
+            "ORDER BY sequence_no DESC LIMIT 1",
             (agent_run_id,),
         )
         try:
@@ -240,7 +242,9 @@ class SupervisorContinuationHistoryPart:
 
         row = db.fetch_one(
             "SELECT body FROM agent_events WHERE agent_run_id = ? AND event_kind = 'profile' "
-            "AND marker = 'point' ORDER BY sequence_no DESC LIMIT 1",
+            "AND marker = 'point' AND EXISTS (SELECT 1 FROM agent_runs r "
+            "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
+            "ORDER BY sequence_no DESC LIMIT 1",
             (agent_run_id,),
         )
         try:
@@ -255,7 +259,10 @@ class SupervisorContinuationHistoryPart:
 
         from ... import db
 
-        row = db.fetch_one("SELECT session_id FROM agent_runs WHERE id = ?", (agent_run_id,))
+        row = db.fetch_one(
+            "SELECT session_id FROM agent_runs WHERE id = ? AND is_test = 0",
+            (agent_run_id,),
+        )
         if row is None or not row[0]:
             return None
         session_id = str(row[0])
@@ -273,7 +280,7 @@ class SupervisorContinuationHistoryPart:
 
         row = db.fetch_one(
             "SELECT s.controller FROM agent_runs r JOIN agent_sessions s ON s.id = r.session_id "
-            "WHERE r.id = ? AND r.session_id = ?",
+            "WHERE r.id = ? AND r.session_id = ? AND r.is_test = 0 AND s.is_test = 0",
             (agent_run_id, session_id),
         )
         if row is None or row[0] != "kaizen":
@@ -282,7 +289,8 @@ class SupervisorContinuationHistoryPart:
                 "required_action": "refresh conversation history and select its latest driven run",
             }
         latest = db.fetch_one(
-            "SELECT id FROM agent_runs WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+            "SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0 "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
             (session_id,),
         )
         if latest is None or str(latest[0]) != agent_run_id:

@@ -146,6 +146,10 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 
 # A long-running VS Code window can retain a stale process environment after an explicitly authorized
 # User PATH repair. Refresh only each generated terminal process from the current persistent values.
+$WorkspaceTerminalCommandTail = @(
+    'if (Test-Path $pythonActivate) { & $pythonActivate } else { Write-Warning ''Python venv not found. Run the setup script.'' }; '
+    'Set-Location $projectRoot'
+) -join ''
 $WorkspaceJson = @'
 {
   "folders": [
@@ -169,7 +173,7 @@ $WorkspaceJson = @'
           "-ExecutionPolicy",
           "Bypass",
           "-Command",
-          "$akMachinePath=[Environment]::GetEnvironmentVariable('Path','Machine'); $akUserPath=[Environment]::GetEnvironmentVariable('Path','User'); $env:Path=(@($akMachinePath,$akUserPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ';'; __AK_DEVSHELL_PREFIX__$projectRoot=(Resolve-Path '${workspaceFolder:__AK_WS_LABEL__}').Path; $pythonActivate='${workspaceFolder:__AK_WS_LABEL__}/../Python/venvs/__AK_VENV_NAME__/Scripts/Activate.ps1'; if (Test-Path $pythonActivate) { & $pythonActivate } else { Write-Warning 'Python venv not found. Run the setup script.' }; Set-Location $projectRoot"
+          "$akMachinePath=[Environment]::GetEnvironmentVariable('Path','Machine'); $akUserPath=[Environment]::GetEnvironmentVariable('Path','User'); $env:Path=(@($akMachinePath,$akUserPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ';'; __AK_DEVSHELL_PREFIX__$projectRoot=(Resolve-Path '${workspaceFolder:__AK_WS_LABEL__}').Path; $pythonActivate='${workspaceFolder:__AK_WS_LABEL__}/../Python/venvs/__AK_VENV_NAME__/Scripts/Activate.ps1'; __AK_TERMINAL_COMMAND_TAIL__"
         ]
       },
       "PowerShell": {
@@ -192,6 +196,7 @@ $WorkspaceJson = @'
   }
 }
 '@
+$WorkspaceJson = $WorkspaceJson.Replace('__AK_TERMINAL_COMMAND_TAIL__', $WorkspaceTerminalCommandTail)
 
 $LauncherCmd = @'
 @echo off

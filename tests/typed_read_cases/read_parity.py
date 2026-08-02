@@ -427,7 +427,9 @@ class TypedSelfSmokeParityTest(_ShardFixture):
     def test_the_sample_matches_the_statement_the_promotion_smoke_used_to_issue(self) -> None:
         expected = self.funnel.rows(OLD_SELF_SMOKE_SQL, (1,))[0]
         with self.funnel.wired():
-            answer = vector_store.self_smoke(CORPUS_ID, scope="file", profile_key=1)
+            answer = vector_store.self_smoke(
+                CORPUS_ID, scope="file", profile_key=1, storage="float32",
+            )
         self.assertEqual(answer["owner_id"], int(expected[0]))
         self.assertAlmostEqual(float(answer["self_distance"]), float(expected[1]), places=12)
 
@@ -436,7 +438,9 @@ class TypedSelfSmokeParityTest(_ShardFixture):
         is a gate that sampled nothing, which is exactly what the blinded op returns.
         """
         with self.funnel.wired():
-            answer = vector_store.self_smoke(CORPUS_ID, scope="file", profile_key=1)
+            answer = vector_store.self_smoke(
+                CORPUS_ID, scope="file", profile_key=1, storage="float32",
+            )
         self.assertIn(answer["owner_id"], (1, 2))
         self.assertIsNotNone(answer["self_distance"])
         self.assertLessEqual(abs(float(answer["self_distance"])), 1e-5)
@@ -445,13 +449,17 @@ class TypedSelfSmokeParityTest(_ShardFixture):
         self.funnel.execute("DELETE FROM code_vector_line_f32 WHERE profile_key=2")
         seed_payload(self.funnel, "line", 2, 44)
         with self.funnel.wired():
-            answer = vector_store.self_smoke(CORPUS_ID, scope="line", profile_key=2)
+            answer = vector_store.self_smoke(
+                CORPUS_ID, scope="line", profile_key=2, storage="float32",
+            )
         self.assertEqual(answer["owner_id"], 44)
 
     def test_a_profile_with_no_payload_answers_none_rather_than_a_number(self) -> None:
         """The documented shape, asserted so the caller's own guard has something to stand on."""
         with self.funnel.wired():
-            answer = vector_store.self_smoke(CORPUS_ID, scope="file", profile_key=99)
+            answer = vector_store.self_smoke(
+                CORPUS_ID, scope="file", profile_key=99, storage="float32",
+            )
         self.assertIsNone(answer["owner_id"])
         self.assertIsNone(answer["self_distance"])
 
@@ -474,7 +482,9 @@ class TypedSelfSmokeParityTest(_ShardFixture):
         self.assertEqual(answer["status"], "ERROR", answer)
         with self.funnel.wired():
             with self.assertRaises(KaizenDenied):
-                vector_store.self_smoke(CORPUS_ID, scope="file", profile_key=3)
+                vector_store.self_smoke(
+                    CORPUS_ID, scope="file", profile_key=3, storage="float32",
+                )
 
 
 class TypedEvidenceReadParityTest(unittest.TestCase):

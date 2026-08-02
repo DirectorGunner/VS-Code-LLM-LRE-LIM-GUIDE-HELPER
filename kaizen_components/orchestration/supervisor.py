@@ -53,7 +53,6 @@ from .supervisor_core import (
     TURN_TERMINAL,
     TurnReservation,
     WIRE_ENGINES,
-    WORK_ROOT,
     WorkflowJournal,
     WorkflowServiceError,
     WorkspacePathAuthority,
@@ -332,7 +331,7 @@ def send_control(*, op: str, args: dict[str, Any], repo_root: Path | None = None
     Resolves the control token + transport under the runtime dir; a clean 'not running' payload when no
     daemon listens (never a traceback) -- the same not-running shape ``status`` returns."""
     root = Path(os.path.abspath(repo_root or REPO_ROOT))
-    runtime = root / "AI" / "work" / "orchestration" / "runtime"
+    runtime = root / "AI" / "runtime" / "orchestration" / "runtime"
     relative = (runtime / "control.token").relative_to(root).as_posix()
     authority = WorkspacePathAuthority(root)
     try:

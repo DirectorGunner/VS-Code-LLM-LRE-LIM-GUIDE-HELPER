@@ -12,6 +12,7 @@ import {
   parseNegotiatedDiff,
 } from "../../extension/src/diffModel";
 import { SecureArtifactStore } from "../../extension/src/artifactStore";
+import { makeTestTempDir } from "./tempRoot";
 
 /** Return matched wire and parsed diff fixtures with a canonical digest for round-trip assertions. */
 function negotiated(text = "proposed", revision = 1): { body: Record<string, unknown>; diff: NegotiatedDiff } {
@@ -85,16 +86,10 @@ test("metadata-only changes require whole-request confirmation", () => {
 });
 
 test("diff reads only verified fixed-digest cache bytes and rejects corruption", async (t) => {
-  const repo = process.env.KAIZEN_REPO_ROOT;
-  assert.ok(repo && path.isAbsolute(repo), "run-tests.mjs must pin an absolute KAIZEN_REPO_ROOT plane");
+  const repo = makeTestTempDir("diff-repo-");
   const content = Buffer.from(`diff-${randomUUID()}`);
   const store = new SecureArtifactStore(repo, "diffs");
   let stored: Awaited<ReturnType<SecureArtifactStore["store"]>> | undefined;
-  t.after(async () => {
-    if (!stored) return;
-    await fs.rm(stored.target, { force: true });
-    await fs.rm(path.join(store.root, `${stored.sha256}.meta.json`), { force: true });
-  });
   stored = await store.store(content, { origin: "test" });
   const side = { artifactRef: stored.artifactRef, sha256: stored.sha256, bytes: content.length, encoding: "utf-8" as const, mediaType: null };
   assert.equal(await new DiffArtifactReader(repo).text(side), content.toString("utf8"));

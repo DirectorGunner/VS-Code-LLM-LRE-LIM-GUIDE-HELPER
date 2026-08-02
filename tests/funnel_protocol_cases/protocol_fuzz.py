@@ -53,6 +53,7 @@ MARKER = "kaizen_fuzz_marker"
 
 # Operations whose caller-supplied identifier is a FILE name, not a table name. Task 6.4 owns them.
 FILE_IDENTIFIER_OPS = ("vector/snapshot", "vector/swap")
+EXACT_FIELD_OPS = frozenset({"vector/test-run-read", "vector/test-append"})
 
 # Fields the removed endpoints used to read, plus the shapes an injection would most plausibly take.
 # ``table``, ``where``, ``sql`` and ``statements`` are the four ARC-064 names in particular: no
@@ -161,17 +162,24 @@ class FuzzNoUnknownTableTest(_FuzzCase):
     """Property 2: no surviving operation reads a caller-chosen table, column or filter."""
 
     def test_no_surviving_operation_reads_a_table_field(self) -> None:
-        """The four ARC-064 field names are dead: supplying one changes nothing that executes."""
+        """The four ARC-064 field names are ignored only by legacy ops; exact APIs deny them."""
 
         for op in self.data_ops():
             for field in ("table", "where", "sql", "statements"):
                 with self.subTest(op=op, field=field):
                     self.send(op, {"schema": READ_SCHEMA_VERSION})
                     baseline = list(self.recorder.sql)
-                    self.send(op, {"schema": READ_SCHEMA_VERSION,
-                                   field: f"code_vector_file_f64 -- {MARKER}"})
-                    self.assertEqual(list(self.recorder.sql), baseline,
-                                     f"{op} changed the statements it ran because of {field}")
+                    answer = self.send(
+                        op,
+                        {"schema": READ_SCHEMA_VERSION, field: f"code_vector_file_f64 -- {MARKER}"},
+                    )
+                    if op in EXACT_FIELD_OPS:
+                        self.assertEqual(answer["status"], "DENIED", answer)
+                        self.assertEqual(answer["code"], "DENIED_VECTOR_TEST_FIELD", answer)
+                        self.assertEqual(self.recorder.sql, [])
+                    else:
+                        self.assertEqual(list(self.recorder.sql), baseline,
+                                         f"{op} changed the statements it ran because of {field}")
 
     def test_an_unknown_scope_or_storage_is_denied_rather_than_interpolated(self) -> None:
         """``scope``/``storage`` DO select a table — on the funnel's side, from its own mapping."""

@@ -24,8 +24,7 @@ MIGRATION_ID = "v1"
 from .db_schema_additive import (
     ADDITIVE_COLUMNS,
     ADDITIVE_INDEX_SQL,
-    TEST_COUNT_SQL,
-    TEST_PURGE_SQL,
+    LEGACY_TEST_GUARD_SQL,
     TEST_ROOT_TABLES,
 )
 from .db_schema_ddl_foundation import DDL_PART as _DDL_FOUNDATION
@@ -33,6 +32,7 @@ from .db_schema_ddl_records import DDL_PART as _DDL_RECORDS
 from .db_schema_ddl_runtime import DDL_PART as _DDL_RUNTIME
 from .db_schema_fleet import FLEET_DDL, FLEET_INDEXES, FLEET_SCHEMA_VERSION
 from .db_schema_indexes import INDEXES
+from .db_schema_test_data import CONTROL_TEST_DATA_DDL
 from .vector_registry import VECTOR_CORPORA_DDL
 
 
@@ -40,6 +40,7 @@ DDL = [*_DDL_FOUNDATION, *_DDL_RECORDS, *_DDL_RUNTIME]
 DDL.extend(CODE_AUDIT_DDL)
 DDL.extend(CODE_VECTOR_DDL)
 DDL.append(VECTOR_CORPORA_DDL)
+DDL.extend(CONTROL_TEST_DATA_DDL)
 
 
 def ddl_sha256() -> str:
@@ -169,6 +170,8 @@ def schema_manifest() -> dict[str, object]:
             *CODE_AUDIT_TABLES,
             *CODE_VECTOR_TABLES,
             "vector_corpora",
+            "tests",
+            "temp",
         ],
     }
 

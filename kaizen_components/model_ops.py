@@ -21,6 +21,7 @@ from .backends import embed_batched, get_embedding_backend, get_embedding_backen
 from .db import fetch_all, get_active_embedding_model, new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import utc_text_hash, validate_text_fields
+from .legacy_test_rows import product_row_flag, reject_legacy_test_write
 from .pii_scan import advisory_pii_scan
 from .redaction import assert_redacted, scan_for_secrets
 from .schemas import validate_record
@@ -61,6 +62,7 @@ def model_doctor(args: Any) -> dict[str, Any]:
 
 def model_run(args: Any) -> dict[str, Any]:
     """B2: require a configured text backend and prompt, enforce redaction, run advisory generation, and persist only a model_call trace plus hashed output reference, never raw output or final authority."""
+    is_test = product_row_flag(args)
     backend = get_text_backend()
     if backend is None:
         raise KaizenDenied(
@@ -78,7 +80,7 @@ def model_run(args: Any) -> dict[str, Any]:
         prompt,
         record_trace=True,
         task_id=getattr(args, "task_id", None),
-        is_test=1 if getattr(args, "test", False) else 0,
+        is_test=is_test,
     )
 
     started = time.monotonic()
@@ -115,7 +117,6 @@ def model_run(args: Any) -> dict[str, Any]:
     # Content hashes cover present logical fields; absent optional columns are omitted by convention.
     content_hash = utc_text_hash({"id": record_id, **{k: v for k, v in payload.items() if v is not None}})
 
-    is_test = 1 if getattr(args, "test", False) else 0
     tags_json = _pii_tags_json(pii_advisory)
 
     def op(conn: Any, _attempt: int) -> None:
@@ -137,7 +138,6 @@ def model_run(args: Any) -> dict[str, Any]:
         "status": "OK",
         "id": record_id,
         "advisory": True,
-        "is_test": bool(is_test),
         "model": payload["model"],
         "provider": payload["provider"],
         "output_ref": output_ref,
@@ -178,6 +178,7 @@ def reembed(args: Any) -> dict[str, Any]:
     active index throughout a rolling upgrade. ``--activate`` then flips retrieval to this model
     (denies unless it fully indexes the corpus) and prunes per retention.
     """
+    is_test = product_row_flag(args)
     requested = getattr(args, "model", None)
     if requested:
         model = requested
@@ -192,20 +193,19 @@ def reembed(args: Any) -> dict[str, Any]:
             )
     backend = get_embedding_backend_for(model)
 
-    # Backfill only the chunks this model does not yet index; carry each chunk's parent-document
-    # is_test so the K7 purge cascade stays exact. The index lives in the evidence corpus shard, so
-    # "already indexed" comes from the funnel and the write serializes through it (ARC-054).
+    # Backfill only normal product chunks this model does not yet index. Legacy is_test documents
+    # stay retained but invisible, and new test data belongs in the retained tests table.
     from . import vector_store
     from .code_vectors.shard_schema import encode_blob, pack_f32
 
     document_id = getattr(args, "id", None)
     indexed_ids = _indexed_chunk_ids(model)
     base = (
-        "SELECT ec.id, ec.text, COALESCE(ed.is_test, 0) FROM evidence_chunks ec "
-        "LEFT JOIN evidence_documents ed ON ec.document_id = ed.id"
+        "SELECT ec.id, ec.text FROM evidence_chunks ec "
+        "JOIN evidence_documents ed ON ec.document_id = ed.id WHERE ed.is_test = 0"
     )
     if document_id:
-        candidates = fetch_all(base + " WHERE ec.document_id = ? ORDER BY ec.chunk_index", (document_id,))
+        candidates = fetch_all(base + " AND ec.document_id = ? ORDER BY ec.chunk_index", (document_id,))
     else:
         candidates = fetch_all(base + " ORDER BY ec.created_at", ())
     rows = [r for r in candidates if r[0] not in indexed_ids]
@@ -228,15 +228,14 @@ def reembed(args: Any) -> dict[str, Any]:
         # per-batch count mismatch (large corpora would blow request-size limits unbatched).
         vectors = embed_batched(
             backend, [r[1] for r in rows], record_trace=True,
-            task_id=getattr(args, "task_id", None), is_test=1 if getattr(args, "test", False) else 0,
+            task_id=getattr(args, "task_id", None), is_test=is_test,
         )
         created = now()
         dimension = next((len(vector) for vector in vectors if vector), 0)
         payload = [
             {"chunk_id": chunk_id, "embedding_model": model, "dim": len(vector),
-             "embedding_b64": encode_blob(pack_f32(vector)), "created_at": created,
-             "is_test": int(chunk_is_test or 0)}
-            for (chunk_id, _text, chunk_is_test), vector in zip(rows, vectors)
+             "embedding_b64": encode_blob(pack_f32(vector)), "created_at": created}
+            for (chunk_id, _text), vector in zip(rows, vectors)
         ]
         # The loopback frame is bounded (1 MiB); ~40 base64 4096-dim vectors fit, so batch by 32.
         for start in range(0, len(payload), 32):
@@ -308,7 +307,8 @@ def _resolve_rubric(args: Any) -> str:
         rubric = read_text_file(args.expected_json_file)
     if not rubric and getattr(args, "eval_case_id", None):
         rows = fetch_all(
-            "SELECT summary, expected_json, body FROM eval_cases WHERE id = ?", (args.eval_case_id,)
+            "SELECT summary, expected_json, body FROM eval_cases WHERE id = ? AND is_test = 0",
+            (args.eval_case_id,),
         )
         if not rows:
             raise KaizenDenied(
@@ -346,9 +346,8 @@ def _judge_candidate(backend: Any, rubric: str, candidate: str) -> dict[str, Any
 
 def _record_judge_trace(provider: str, model: str, judged: dict[str, Any], task_id, trace_id, summary: str,
                         is_test: int = 0, pii_advisory: list[dict[str, Any]] | None = None) -> str:
-    """Insert a kind='judge' trace_event (raw output stored only as a hash ref). Returns its id.
-    is_test marks the row (and its cascade-linked eval_score) for K7 purge-test removal.
-    pii_advisory (label + span_hash, never raw) lands in tags_json when non-empty."""
+    """Insert a normal judge trace (raw output stored only as a hash ref)."""
+    is_test = reject_legacy_test_write(is_test)
     usage = judged["usage"]
     output_ref = utc_text_hash({"text": judged["raw_text"]})
     validate_text_fields({"summary": summary, "body": ""})
@@ -395,6 +394,7 @@ def model_judge(args: Any) -> dict[str, Any]:
     """B4: LLM-as-judge. ADVISORY ONLY -- records a kind='judge' trace + a source='model' eval_score,
     never a verification_events conclusion and never a status change. A human or a deterministic
     verifier remains the acceptance gate."""
+    is_test = product_row_flag(args)
     backend = get_text_backend()
     if backend is None:
         raise KaizenDenied(
@@ -421,7 +421,7 @@ def model_judge(args: Any) -> dict[str, Any]:
         candidate,
         record_trace=True,
         task_id=getattr(args, "task_id", None),
-        is_test=1 if getattr(args, "test", False) else 0,
+        is_test=is_test,
     )
     judged = _judge_candidate(backend, rubric, candidate)
     verdict = judged["verdict"]
@@ -430,7 +430,7 @@ def model_judge(args: Any) -> dict[str, Any]:
     )
     trace_event_id = _record_judge_trace(
         backend.name, judged["model"], judged, getattr(args, "task_id", None), getattr(args, "trace_id", None),
-        summary, 1 if getattr(args, "test", False) else 0, pii_advisory,
+        summary, is_test, pii_advisory,
     )
 
     if verdict["score"] is not None:
@@ -450,8 +450,10 @@ def model_judge(args: Any) -> dict[str, Any]:
     }
     from .trace_records import write_eval_score
 
-    score = write_eval_score({k: v for k, v in score_payload.items() if v is not None},
-                             is_test=1 if getattr(args, "test", False) else 0)
+    score = write_eval_score(
+        {k: v for k, v in score_payload.items() if v is not None},
+        is_test=is_test,
+    )
 
     result = {
         "status": "OK",

@@ -26,6 +26,7 @@ from .comfyui import _endpoint, _insert_artifact, probe
 from .db import get_setting, new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import utc_text_hash, validate_text_fields
+from .legacy_test_rows import product_row_flag
 from .paths import GENERATED_ROOT, repo_relative
 from .redaction import assert_redacted
 from .schemas import validate_record
@@ -240,9 +241,9 @@ def _bakeoff_report_md(endpoint: str, rows: list[dict[str, Any]], winner: str | 
 
 def mcp_bakeoff(args: Any) -> dict[str, Any]:
     """Probe+score ALL candidates, write a markdown report artifact + one source_lock per candidate, and pin the highest-scoring hard-pass winner in `db_settings.active_comfy_mcp[_version]`."""
+    is_test = product_row_flag(args)
     _import_mcp()  # fail fast when the optional client is absent
     endpoint = _endpoint(args)
-    is_test = 1 if getattr(args, "test", False) else 0
     rows: list[dict[str, Any]] = []
     for slug, spec in CANDIDATES.items():
         doctor = _doctor_candidate(
@@ -349,6 +350,7 @@ def _mcp_submit(spec: dict[str, Any], endpoint: str, adapter: dict[str, str], wo
 def mcp_generate(args: Any, workflow: dict[str, Any]) -> dict[str, Any]:
     """Y8 --route mcp: submit via the pinned winner's MCP tool, then wait/fetch via direct HTTP
     against the SAME local runtime (so api-vs-mcp parity compares like for like)."""
+    product_row_flag(args)
     slug = getattr(args, "candidate", None) or get_setting("active_comfy_mcp")
     if not slug:
         raise KaizenDenied(

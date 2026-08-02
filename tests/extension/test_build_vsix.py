@@ -14,6 +14,13 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from kaizen_components.workspace_allocation import (
+    allocate_test_component,
+    cleanup_test_component,
+    cleanup_test_context,
+    resolve_test_context,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXTENSION_ROOT = REPO_ROOT / "extension"
 _SPEC = importlib.util.spec_from_file_location("kaizen_extension_build_vsix", EXTENSION_ROOT / "build_vsix.py")
@@ -23,46 +30,14 @@ build_vsix = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(build_vsix)
 
 
-def guarded_test_temp_root() -> Path:
-    """Threat-model guard: resolves/validates scratch root confined to AI/work, off the Windows system drive, physical (non-symlink/junction) ancestry; raises on escape. Warrants a docstring."""
-    work_root = REPO_ROOT / "AI" / "work"
-    configured = os.environ.get("KAIZEN_TEST_TEMP_ROOT", "").strip()
-    if configured and not Path(configured).is_absolute():
-        raise RuntimeError("KAIZEN_TEST_TEMP_ROOT must be absolute")
-    root = Path(configured) if configured else REPO_ROOT / "AI" / "work" / "test-temp" / f"vsix-direct-{os.getpid()}"
-    root = Path(os.path.abspath(root))
-    try:
-        inside_work = os.path.commonpath((str(work_root), str(root))) == str(work_root)
-    except ValueError:
-        inside_work = False
-    if not inside_work or root == work_root:
-        raise RuntimeError(f"VSIX test temp root escaped AI/work: {root}")
-    if os.name == "nt":
-        system_drive = os.environ.get("SystemDrive", "C:").rstrip("\\/").casefold()
-        if root.drive.rstrip("\\/").casefold() == system_drive:
-            raise unittest.SkipTest(f"VSIX tests must not use the Windows system drive: {root}")
-    probe = root
-    while not os.path.lexists(probe):
-        if probe.parent == probe:
-            raise RuntimeError(f"no existing ancestor for VSIX test temp root: {root}")
-        probe = probe.parent
-    if probe.is_symlink() or getattr(probe, "is_junction", lambda: False)() or probe.resolve(strict=True) != probe:
-        raise RuntimeError(f"VSIX test temp root ancestor must be a physical directory: {probe}")
-    root.mkdir(parents=True, exist_ok=True)
-    if root.is_symlink() or getattr(root, "is_junction", lambda: False)() or root.resolve(strict=True) != root:
-        raise RuntimeError(f"VSIX test temp root must be a physical directory: {root}")
-    return root
-
-
 class BuildVsixEntrypointTest(unittest.TestCase):
     def make_root(self) -> tempfile.TemporaryDirectory[str]:
-        """Thin helper: TemporaryDirectory rooted under guarded AI/work scratch; one line suffices (optional)."""
-        guarded = guarded_test_temp_root()
-        out = guarded / "vsix"
-        out.mkdir(parents=True, exist_ok=True)
-        self.addCleanup(shutil.rmtree, out, ignore_errors=True)
-        if not os.environ.get("KAIZEN_TEST_TEMP_ROOT", "").strip():
-            self.addCleanup(shutil.rmtree, guarded, ignore_errors=True)
+        """Allocate one strict component beneath the inherited run root."""
+        context = resolve_test_context(REPO_ROOT)
+        if context.outer:
+            self.addCleanup(cleanup_test_context, context)
+        out = allocate_test_component(context, "fixtures", "vsix-")
+        self.addCleanup(cleanup_test_component, context, out)
         temporary = tempfile.TemporaryDirectory(prefix="vsix-test-", dir=out)
         return temporary
 
@@ -212,6 +187,8 @@ class BuildVsixEntrypointTest(unittest.TestCase):
 
     def test_actual_production_inputs_build_twice_reproducibly_and_remain_provider_neutral(self) -> None:
         production = EXTENSION_ROOT
+        compiled = Path(os.environ.get("KAIZEN_EXTENSION_COMPILED_ROOT", ""))
+        self.assertTrue(compiled.is_absolute(), "outer extension runner must provide compiled output")
         production_files = [
             "package.json", "README.md", "LICENSE", "media/kaizen.svg",
             "media/webview/chat.html", *(f"media/webview/{name}" for name in build_vsix.CHAT_CSS_FILES),
@@ -223,7 +200,7 @@ class BuildVsixEntrypointTest(unittest.TestCase):
         with self.make_root() as raw:
             root = Path(raw)
             for relative in production_files:
-                source = production / relative
+                source = (compiled if relative.startswith("out/") else production) / relative
                 self.assertTrue(source.is_file(), f"compiled production input is missing: {relative}")
                 target = root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)

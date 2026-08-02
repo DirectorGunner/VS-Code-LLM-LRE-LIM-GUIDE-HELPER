@@ -29,11 +29,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tests._harness import KAIZEN, REPO_ROOT, kaizen  # noqa: E402
+from tests._fixture_isolation import inherited_test_root  # noqa: E402
 from tests._session_drive_support import _rmtree  # noqa: E402
 
 _LIVE = os.environ.get("KAIZEN_RUN_LIVE") == "1"
 _CLAUDE = shutil.which("claude")
-_SCRATCH_PARENT = REPO_ROOT / "AI/work/harness-ui-v1"
+_SCRATCH_PARENT = inherited_test_root()
 
 
 @unittest.skipUnless(

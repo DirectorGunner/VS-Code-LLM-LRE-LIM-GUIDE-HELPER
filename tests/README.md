@@ -2,17 +2,17 @@
 
 Automated tests for the Agent Kaizen harness. Standard-library `unittest` only—no extra dependencies beyond the pinned runtime in `requirements-kaizen.txt`. Some tests skip unless optional PDF backends from `requirements-docs.txt`, sentence-transformers from `requirements-pytorch.txt`, or explicitly enabled live backends and servers are available.
 
-## Isolation (the real DB is never touched)
+## Isolation
 
-Every test that exercises the database runs `kaizen.py` as a subprocess with `KAIZEN_REPO_ROOT` pointed at a fresh temporary directory. `paths.py` anchors the whole data plane (`kaizen.db`, exports, manifests) on that root, so the tests read and write only throwaway temporary databases and never the project's real `AI/db`. Temporary roots are deleted on teardown.
+The outer runner exclusively allocates one `AI/work/<run-id>/` root, exports a complete matching `KAIZEN_TEST_RUN_ID` and absolute `KAIZEN_TEST_TEMP_ROOT`, and supplies child-only environment overlays for temporary files, caches, bytecode, package managers, fixtures, sockets, databases, journals, installers, benchmarks, and logs. Nested runners validate and inherit that pair. They do not allocate another run or set `KAIZEN_REPO_ROOT` globally.
 
-Operator-driven live utilities such as `bench_kaizen.py` and `comfy_live_verify.py` are not unittest-isolated; follow their explicit scratch/test-record and cleanup contracts before running them.
+Protocol, serialization, ownership, and vector-data tests append immutable rows to regular quoted `"tests"` tables. Product operations never see those rows. Production DDL, API, transaction, and native F32/F64 behavior uses throwaway tables in one run-owned scratch database; a separate database file is used only when journaling, corruption, locking, recovery, swap, or file ownership is the behavior under test.
 
-Tests invoke `sys.executable`, so run the canonical wrapper with the shared Kaizen venv (the one that has `pyturso` installed). The wrapper pins `TEMP`, `TMP`, `TMPDIR`, and Python bytecode under repo-local `AI/work` before the child interpreter imports the suite.
+Only the outer runner removes the run root. Cleanup is strict: a remaining child, lock, journal, cache, or deletion failure fails the run. Tests invoke `sys.executable`, so run the canonical wrapper with the shared Kaizen venv that has `pyturso` installed.
 
 ## Run
 
-The no-argument default is the fast `core` lane. It contains deterministic unit, static, schema, and contract tests; it never includes the `slow`, `live`, or `extension` lanes.
+The no-argument default is the fast `core` lane. It contains deterministic unit, static, schema, and contract tests; it never includes the `slow`, `live`, or `extension` lanes. The current supported release scope is genuine Windows `core`, `platform`, and `slow`; `slow` remains an explicit manual selection.
 
 ```powershell
 # Windows
@@ -20,7 +20,7 @@ The no-argument default is the fast `core` lane. It contains deterministic unit,
 ```
 
 ```sh
-# Linux / macOS
+# Linux / macOS development evaluation only
 "$DEVROOT/Python/venvs/kaizen/bin/python" tests/run_tests.py
 ```
 
@@ -43,14 +43,29 @@ Subprocess-heavy, concurrency, timeout, benchmark, and integration tests are exp
 & "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/run_tests.py --lane slow
 ```
 
-Provider/live tests retain their own environment gates and never run implicitly. The canonical runner removes an ambient `KAIZEN_RUN_LIVE` unless `--lane live` is selected, including for raw unittest selectors. The unreleased extension foundation also requires an explicit lane:
+Provider/live tests retain their own environment gates and never run implicitly. The canonical runner removes an ambient `KAIZEN_RUN_LIVE` unless `--lane live` is selected, including for raw unittest selectors. The extension lane also requires an explicit selection; its Node runner discovers every compiled test instead of maintaining a manual allowlist:
 
 ```powershell
 & "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/run_tests.py --lane live
 & "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/run_tests.py --lane extension
 ```
 
-GitHub pull requests and pushes run `core` once on Ubuntu and the bounded `platform` lane on Ubuntu and Windows, alongside a non-required `node-extension` job that runs `npm ci` and `npm test` for the extension on Ubuntu and Windows. That job is for visibility: it is not a public CI gate, and promotion to a required check is an owner declaration. The `slow` lane is available only through a manual `workflow_dispatch` with `run_slow=true`; public CI does not run live/provider tests, and reaches the Python `extension` lane's VSIX tests only through the `node-extension` job's `npm test`, never through `run_tests.py --lane extension`.
+The release driver lists and preflights its deterministic gates without running them, executes the current Windows release scope plus explicitly selected development scopes, validates an existing report, and admits live systems only through explicit provider selections:
+
+```powershell
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/release_validation.py --list
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/release_validation.py --preflight
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/release_validation.py --all-local
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/release_validation.py --preflight --include-extension
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/release_validation.py --preflight --include-linux
+& "$env:DEVROOT\Python\venvs\kaizen\Scripts\python.exe" tests/release_validation.py --check <report.json>
+```
+
+Genuine Linux and the extension are `IN DEVELOPMENT`, not default release blockers. An unselected development scope is `INAPPLICABLE`; after explicit selection, an unavailable host or missing prerequisite is `NOT_RUN` with a disposition. `--include-linux` requires a genuine Linux host; WSL execution is not genuine Linux release evidence.
+
+Network dependency lookup, authentication, downloads, live providers, WSL registration, installer machine changes, and Windows security or Sandbox actions require separate owner approval. An unselected selection-gated external check is `INAPPLICABLE`; a selected check without its approval or prerequisite is `NOT_RUN`, not a pass.
+
+GitHub pull requests and pushes automatically run the current Windows `core` and `platform` scope. `workflow_dispatch` exposes `run_slow` for Windows slow, `run_linux` for genuine Linux development core/platform (and Linux slow when combined with `run_slow`), and `run_extension` for the Windows extension development job. Linux and extension jobs are manual, non-required development evidence until the owner promotes them. The Ubuntu dependency-audit and DCO governance hosts do not establish Linux runtime support. Remote CI exists only after the owner pushes and is not a failed or missing local release gate before that boundary.
 
 ## Dependency audit (CI parity)
 

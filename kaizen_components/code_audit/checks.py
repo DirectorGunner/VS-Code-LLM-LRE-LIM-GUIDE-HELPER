@@ -27,7 +27,7 @@ DEPTH_MAXIMUM = 6
 
 _POSITIONAL = (
     re.compile(r"^(?:part|fragment)[_-]?\d+$", re.I),
-    re.compile(r"parts?$", re.I),
+    re.compile(r"(?:^|[\s_-])parts?$", re.I),
     re.compile(r"(?:^|[_-])(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)$", re.I),
     re.compile(r"(?:^|[_-])\d+$"),
 )
@@ -254,7 +254,7 @@ def evaluate_record(
     )
     if _positional_name(record.absolute_path.name):
         findings.append(make_finding(
-            "positional-name", "ARC-059", "SHOULD", relative, None,
+            "positional-name", "ARC-059", "MUST", relative, None,
             record.absolute_path.name, None, "file name encodes assembly or execution position",
             path_identity,
         ))
@@ -269,7 +269,7 @@ def evaluate_record(
         )
         if _positional_name(part):
             findings.append(make_finding(
-                "positional-name", "ARC-059", "SHOULD", directory_path, None, part, None,
+                "positional-name", "ARC-059", "MUST", directory_path, None, part, None,
                 "directory name encodes assembly or execution position", directory_identity,
             ))
     if record.absolute_path.suffix.casefold() in {".py", ".pyi", ".pyw"}:

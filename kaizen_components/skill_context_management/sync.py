@@ -16,8 +16,10 @@ from .planning import (
     _require_context_tables,
     _verify_current_integrity,
 )
+from ..legacy_test_rows import product_row_flag
 def context_sync(args: Any) -> dict[str, Any]:
     """SK6: build a read-only plan, or atomically apply that exact recomputed plan."""
+    is_test = product_row_flag(args)
     action = str(getattr(args, "action", None) or "plan").strip().lower()
     if action not in {"plan", "apply"}:
         raise KaizenDenied(
@@ -55,7 +57,6 @@ def context_sync(args: Any) -> dict[str, Any]:
 
     sync_id = new_id("sks")
     created = now()
-    is_test = int(bool(getattr(args, "test", False)))
     records = plan["records"]
 
     def persist(conn: Any, _attempt: int) -> dict[str, Any]:
@@ -68,8 +69,7 @@ def context_sync(args: Any) -> dict[str, Any]:
                 raise
             current_integrity_ok = False
         if (
-            not is_test
-            and current_integrity_ok
+            current_integrity_ok
             and current_sync
             and current_sync[4] == plan["plan_sha256"]
             and current_sync[5] == plan["inventory_hash"]
@@ -80,8 +80,7 @@ def context_sync(args: Any) -> dict[str, Any]:
                 "changes": {"added": 0, "updated": 0, "retired": 0},
             }
         old_rows = {row[1]: row[-1] for row in current_contexts}
-        if not is_test:
-            conn.execute("UPDATE skill_context_syncs SET is_current = 0 WHERE is_current = 1 AND is_test = 0")
+        conn.execute("UPDATE skill_context_syncs SET is_current = 0 WHERE is_current = 1 AND is_test = 0")
         sync_hash = utc_text_hash(
             {
                 "status": "complete",
@@ -107,7 +106,7 @@ def context_sync(args: Any) -> dict[str, Any]:
                 plan["skill_count"],
                 plan["surface_count"],
                 json.dumps(plan["hosts"], separators=(",", ":")),
-                0 if is_test else 1,
+                1,
                 "Validated skill context snapshot applied.",
                 sync_hash,
                 is_test,

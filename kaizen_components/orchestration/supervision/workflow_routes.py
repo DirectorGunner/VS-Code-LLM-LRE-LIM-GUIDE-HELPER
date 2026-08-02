@@ -89,7 +89,7 @@ class SupervisorWorkflowRoutesPart:
             "code": "DENIED_WORKFLOW_LIVE_PROBE_REQUIRED",
             "required_action": "run the exact owner-authorized live Workflow probe",
         }
-        if os.environ.get("KAIZEN_RUN_LIVE") != "1" or self._driven_test_records is not True \
+        if os.environ.get("KAIZEN_RUN_LIVE") != "1" or self._live_test_authorized is not True \
                 or not readiness.domain_ready(self, "model_provider_writes"):
             return denied
         session = self._get_driven(agent_run_id)
@@ -160,7 +160,7 @@ class SupervisorWorkflowRoutesPart:
             "required_action": "mint a fresh exact live Workflow probe capability",
         }
         if not isinstance(token, _WorkflowProbeToken) or os.environ.get("KAIZEN_RUN_LIVE") != "1" \
-                or self._driven_test_records is not True \
+                or self._live_test_authorized is not True \
                 or not readiness.domain_ready(self, "model_provider_writes"):
             return denied
         token_sha256 = hashlib.sha256(token._secret.encode("ascii")).hexdigest()

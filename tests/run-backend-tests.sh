@@ -2,8 +2,8 @@
 # Linux/macOS counterpart of run-backend-tests.cmd: run ONLY the backend-model tests (embedder /
 # reranker / PII / Qwen judge -- the plan's model implementations) with the shared Kaizen venv's Python, not
 # the whole harness suite. It runs a preflight, auto-launches the monitor GUI up front, runs the tests
-# (test_model_integration = the live models first, test_purge_test last), holds all four backends
-# resident ~30s so you can WATCH the load in the monitor, then purges any real-DB test rows (K7).
+# (test_model_integration = the live models first), then holds all four backends resident ~30s in a
+# run-owned isolated repository so you can WATCH the load in the monitor. Retained test rows are not purged.
 # Runs in THIS terminal so you see the results. Args pass through, e.g.:
 #   ./tests/run-backend-tests.sh --no-live   |   ./tests/run-backend-tests.sh --no-gui --no-hold   |   ./tests/run-backend-tests.sh -k judge
 #

@@ -11,12 +11,14 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from tests._fixture_isolation import inherited_test_root
+
 import sqlite3
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KAIZEN = REPO_ROOT / "kaizen.py"
-TEST_TEMP_ROOT = REPO_ROOT / "AI" / "work" / "test-temp"
+TEST_TEMP_ROOT = inherited_test_root() / "test-temp"
 
 
 def profile(

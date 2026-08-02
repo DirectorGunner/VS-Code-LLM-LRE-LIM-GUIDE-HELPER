@@ -52,7 +52,7 @@ class SupervisorContinuationResumePart:
         run_row = db.fetch_one(
             "SELECT session_id, engine, auth_mode, permission_mode, model, reasoning_effort, "
             "requested_model, requested_reasoning_effort, profile_hash, policy_snapshot "
-            "FROM agent_runs WHERE id = ?",
+            "FROM agent_runs WHERE id = ? AND is_test = 0",
             (agent_run_id,),
         )
         if run_row is None or not run_row[0]:
@@ -64,13 +64,14 @@ class SupervisorContinuationResumePart:
         session_row = db.fetch_one(
             "SELECT controller, state, vendor_session_root_id, policy_snapshot, auth_mode, "
             "permission_mode, profile_hash, requested_model, requested_reasoning_effort, engine "
-            "FROM agent_sessions WHERE id = ?",
+            "FROM agent_sessions WHERE id = ? AND is_test = 0",
             (session_id,),
         )
         if session_row is None or session_row[0] != "kaizen":
             return None
         latest = db.fetch_one(
-            "SELECT id FROM agent_runs WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+            "SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0 "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
             (session_id,),
         )
         if latest is None or str(latest[0]) != agent_run_id:
@@ -310,7 +311,7 @@ class SupervisorContinuationResumePart:
                     client_request_id=client_request_id,
                     request_sha256=session_receipts.turn_request_sha256(agent_run_id, prompt),
                     daemon_nonce=self.nonce,
-                    is_test=self._driven_test_records,
+                    is_test=False,
                 )
             except Exception as error:  # noqa: BLE001 -- nothing external has started yet
                 released = writer_claim is None or self._release_claim(
@@ -403,7 +404,7 @@ class SupervisorContinuationResumePart:
             run_ns = _Namespace(
                 payload_json=json.dumps(run_payload),
                 summary=f"driven {engine} run (resumed leg)", body="", task_id=None,
-                agent_type="other", surface="app-server", test=self._driven_test_records,
+                agent_type="other", surface="app-server", test=False,
             )
             # ARC-068: rehydrating a restart-orphaned conversation is still one client session/turn, so
             # its receipt claim commits in the SAME transaction as the new linked T5 -- the initial
@@ -422,7 +423,7 @@ class SupervisorContinuationResumePart:
                 client_request_id=client_request_id,
                 request_sha256=session_receipts.turn_request_sha256(agent_run_id, prompt),
                 effect=open_linked_run,
-                is_test=self._driven_test_records,
+                is_test=False,
                 intent_id=intent_id,
             )
             if claimed["disposition"] == "replay":
@@ -628,4 +629,3 @@ class SupervisorContinuationResumePart:
                 "transcript_seeded": transcript_seeded,
                 "resume_fidelity": resume_fidelity,
                 "omitted_message_count": omitted_message_count}
-

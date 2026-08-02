@@ -185,7 +185,13 @@ export const uiText = {
     authenticationUnavailable: "No authentication modes advertised",
   },
   observe: {
-    instruction: (label: string, partial: boolean): string => `Observe mode: prompt in ${label}; Agent Kaizen records provider-visible activity to the local Kaizen database.${label === "Codex CLI" || label === "Codex Extension" ? " Configured shared hook capture is partial; review and trust it in Codex via /hooks. Hook events cannot distinguish Codex CLI from Codex Extension and may omit transient provider-visible content." : partial ? " Partial capture: some provider-visible content may be unavailable." : ""}`,
+    instruction: (label: string, partial: boolean): string =>
+      `Observe mode: prompt in ${label}; Agent Kaizen records provider-visible activity to the local Kaizen database.` +
+      (label === "Codex CLI" || label === "Codex Extension"
+        ? " Configured shared hook capture is partial; review and trust it in Codex via /hooks. Hook events cannot distinguish Codex CLI from Codex Extension and may omit transient provider-visible content."
+        : partial
+          ? " Partial capture: some provider-visible content may be unavailable."
+          : ""),
     promptPlaceholder: (label: string): string => `Prompt in ${label} to capture provider-visible activity`,
     sendDenied: "Observe mode is read-only here [DENIED_PROVIDER_OBSERVE_ONLY]",
   },

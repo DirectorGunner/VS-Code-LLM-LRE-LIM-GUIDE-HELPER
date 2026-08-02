@@ -79,7 +79,15 @@ class SupervisorAttachTest(SupervisorAttachTestPart1, _SupSubprocess):
 class SupervisorDispatchPollTest(SupervisorDispatchPollTestPart1, _SupSubprocess):
     pass
 class TwoPlaneDispatchLabTest(TwoPlaneDispatchLabTestPart1, _KzdbSubprocess):
-    'EXIT (plan §5.3 M14): "a second scratch node runs a dispatched refactor; the laptop approves over\n    the ledger". SINGLE-MACHINE two-plane lab per the owner\'s LOCKED decision (no second physical\n    machine, no real tailnet): plane A (dispatcher/laptop) + plane B (target/worker) are two node\n    identities against ONE shared fleet.db file, opened SEQUENTIALLY in one process. The shared-file\n    two-identity form STANDS IN for the synced two-plane form (the coord ledger is the sync-server\n    stand-in); we do NOT run a tursodb server in unittest. The dispatcher\'s C4 approval that gates the\n    apply is seeded in this test\'s scratch kaizen.db (the laptop\'s local approval).'
+    (
+        'EXIT (plan §5.3 M14): "a second scratch node runs a dispatched refactor; the laptop approves over\n'
+        '    the ledger". SINGLE-MACHINE two-plane lab per the owner\'s LOCKED decision (no second physical\n'
+        '    machine, no real tailnet): plane A (dispatcher/laptop) + plane B (target/worker) are two node\n'
+        '    identities against ONE shared fleet.db file, opened SEQUENTIALLY in one process. The shared-file\n'
+        '    two-identity form STANDS IN for the synced two-plane form (the coord ledger is the sync-server\n'
+        '    stand-in); we do NOT run a tursodb server in unittest. The dispatcher\'s C4 approval that gates the\n'
+        '    apply is seeded in this test\'s scratch kaizen.db (the laptop\'s local approval).'
+    )
 TwoPlaneDispatchLabTest = unittest.skipIf(GIT is None, 'git not available')(TwoPlaneDispatchLabTest)
 
 

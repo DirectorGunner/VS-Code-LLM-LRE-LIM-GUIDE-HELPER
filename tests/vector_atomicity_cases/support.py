@@ -127,6 +127,7 @@ def seed_profile(
     expected: int = 1,
     committed: int = 1,
     activated: bool = False,
+    storage: str = "float32",
 ) -> None:
     from kaizen_components.code_vectors.profiles import _profile_spec
 
@@ -137,17 +138,27 @@ def seed_profile(
         "context_policy,distance_metric,generator_config_json,profile_sha256,state,"
         "expected_vector_count,committed_vector_count,validated_inventory_revision,"
         "created_at,updated_at,validated_at,activated_at) "
-        "VALUES (?,?,?,?,4096,'float32',?,'cosine',?,?,?,?,?,1,?,?,?,?)",
+        "VALUES (?,?,?,?,4096,?,?,'cosine',?,?,?,?,?,1,?,?,?,?)",
         (key, f"{scope}-{key}", spec["generator_id"], spec["generator_revision"],
-         spec["context_policy"], spec["generator_config_json"], profile_sha256, state,
+         storage, spec["context_policy"], spec["generator_config_json"], profile_sha256, state,
          expected, committed, EPOCH, EPOCH, EPOCH, EPOCH if activated else None),
     )
 
 
-def seed_payload(funnel: InProcessFunnel, scope: str, key: int, owner_id: int) -> None:
+def seed_payload(
+    funnel: InProcessFunnel,
+    scope: str,
+    key: int,
+    owner_id: int,
+    *,
+    storage: str = "float32",
+) -> None:
     owner = "file_id" if scope == "file" else "line_id"
+    suffix = {"float32": "f32", "float64": "f64"}[storage]
+    vector_constructor = {"float32": "vector32", "float64": "vector64"}[storage]
     funnel.execute(
-        f"INSERT INTO code_vector_{scope}_f32 (profile_key,{owner},vector) VALUES (?,?,vector32(?))",
+        f"INSERT INTO code_vector_{scope}_{suffix} "
+        f"(profile_key,{owner},vector) VALUES (?,?,{vector_constructor}(?))",
         (key, owner_id, vector_json()),
     )
 

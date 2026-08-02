@@ -21,7 +21,7 @@ class GovernedContextLiveL6Test(_DrivenSubprocess):
             "from pathlib import Path\n"
             "from kaizen_components import db\n"
             "from kaizen_components.orchestration import policy as P\n"
-            "sup=Supervisor(); sup.boot(); sup._driven_test_records=True\n"
+            "sup=Supervisor(); sup.boot(); sup._live_test_authorized=True\n"
             "root=Path(sup.repo_root); src=root/'src'; src.mkdir(parents=True,exist_ok=True)\n"
             "file_marker='D4_FILE_SENTINEL_7A91C2'; selection_marker='D4_SELECTION_SENTINEL_4E83B6'\n"
             "file_path=src/'file.txt'; file_path.write_text(file_marker,encoding='utf-8')\n"

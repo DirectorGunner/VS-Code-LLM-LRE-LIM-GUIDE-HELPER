@@ -24,7 +24,7 @@ ORPHAN_RETENTION = timedelta(hours=24)
 LONG_RETENTION = timedelta(days=30)
 CLEANUP_INTERVAL = timedelta(hours=24)
 _MUTABLE_METADATA_KEYS = frozenset({"approval_id", "state", "resolved_at"})
-_CACHE_RELATIVE = Path("AI") / "work" / "orchestration" / "ui-cache"
+_CACHE_RELATIVE = Path("AI") / "runtime" / "orchestration" / "ui-cache"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 

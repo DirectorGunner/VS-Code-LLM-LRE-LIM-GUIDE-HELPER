@@ -196,9 +196,9 @@ def _peer_is_owner(conn: socket.socket) -> bool:
     except (OSError, AttributeError):
         return True
 def _harden_file(path: Path) -> None:
-    """POSIX chmod 0600; Windows no-op (token secrecy + gitignored AI/work are the gate)."""
+    """POSIX chmod 0600; Windows no-op (token secrecy + gitignored AI/runtime are the gate)."""
     if IS_WINDOWS:
         # Best-effort ACL lockdown; the token's secrecy is the real gate. icacls is
-        # avoided (subprocess in a control path); the file sits under gitignored AI/work.
+        # avoided (subprocess in a control path); the file sits under gitignored AI/runtime.
         return
     os.chmod(path, 0o600)

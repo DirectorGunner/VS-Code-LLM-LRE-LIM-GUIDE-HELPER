@@ -14,6 +14,7 @@ from tests._provider_targets_support import (
     threading,
     unittest,
 )
+from tests._fixture_isolation import inherited_test_root
 class ProviderTargetCatalogTestPart2:
 
     def test_cli_and_extension_exact_catalogs_cannot_cross_contaminate(self) -> None:
@@ -251,7 +252,7 @@ class ProviderTargetCatalogTestPart2:
     @unittest.skipUnless(os.name == "nt", "Windows npm shim resolution")
     def test_windows_codex_shim_resolves_native_binary_for_probe_and_invocation(self) -> None:
         supervisor = _bare_supervisor()
-        temp_root = Path.cwd() / "AI" / "work"
+        temp_root = inherited_test_root()
         with tempfile.TemporaryDirectory(prefix="codex-cli-resolution-", dir=temp_root) as raw_root:
             root = Path(raw_root)
             shim = root / "codex.CMD"

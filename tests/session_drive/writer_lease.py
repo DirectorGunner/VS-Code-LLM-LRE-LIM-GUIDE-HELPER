@@ -169,7 +169,13 @@ class AdditiveSessionPreflightTestPart1:
             "    return {str(path.relative_to(base)):path.read_bytes().hex() for path in base.rglob('*') if path.is_file()} if base.exists() else {}\n"
             "before_start,cache_before=counts(),cache_state(); denied_start=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'bad','profile':{'permission_mode':'ask'},'context_refs':refs}}); after_start,cache_after=counts(),cache_state(); marker_start='__workspace_writer__' in json.loads(S.OWNERSHIP_FILE.read_text(encoding='utf-8'))\n"
             "start=sup._handle_control({'op':'session/start','args':{'engine':'local_llm','prompt':'one','profile':{'permission_mode':'ask'}}}); rid,sid=start['agent_run_id'],start['session_id']; wait_idle(sup,rid); sup._handle_control({'op':'session/close','args':{'agent_run_id':rid}})\n"
-            "before_resume=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; resume_cache_before=cache_state(); denied_resume=sup._handle_control({'op':'session/turn','args':{'agent_run_id':rid,'prompt':'bad resume','context_refs':refs}}); after_resume=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; resume_cache_after=cache_state(); marker_resume='__workspace_writer__' in json.loads(S.OWNERSHIP_FILE.read_text(encoding='utf-8')); sup.shutdown()\n"
+            "before_resume=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; "
+            "resume_cache_before=cache_state(); "
+            "denied_resume=sup._handle_control({'op':'session/turn','args':{'agent_run_id':rid,'prompt':'bad resume','context_refs':refs}}); "
+            "after_resume=db.fetch_one('SELECT COUNT(*) FROM agent_runs WHERE session_id=?',(sid,))[0]; "
+            "resume_cache_after=cache_state(); "
+            "marker_resume='__workspace_writer__' in json.loads(S.OWNERSHIP_FILE.read_text(encoding='utf-8')); "
+            "sup.shutdown()\n"
             "out={'start':denied_start,'start_counts':[before_start,after_start],'start_cache':cache_before==cache_after,'start_marker':marker_start,'resume':denied_resume,'resume_runs':[before_resume,after_resume],'resume_cache':resume_cache_before==resume_cache_after,'resume_marker':marker_resume}\n"
         )
         self.assertEqual(out["start"]["code"], "DENIED_CONTEXT_INVALID")

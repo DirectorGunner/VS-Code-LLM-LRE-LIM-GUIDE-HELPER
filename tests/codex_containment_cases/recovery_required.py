@@ -78,13 +78,13 @@ class CodexRecoveryRequiredTestPart1:
 
     def _tmp(self, prefix: str) -> Path:
         root = Path(tempfile.mkdtemp(prefix=prefix))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         return root
 
     def _lease(self) -> WorkspaceWriterLease:
         """A REAL writer lease over a temp workspace: the durable half must not be faked."""
         root = self._tmp("codex-recover-")
-        runtime = root / "AI" / "work" / "orchestration" / "runtime"
+        runtime = root / "AI" / "runtime" / "orchestration" / "runtime"
         runtime.mkdir(parents=True, exist_ok=True)
         registry = OwnershipRegistry(runtime / "owned_runs.json", workspace_root=root)
         self.addCleanup(registry.close)

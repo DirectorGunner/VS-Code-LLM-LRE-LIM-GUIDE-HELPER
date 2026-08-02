@@ -28,7 +28,7 @@ import turso
 class TursoNativeVectorTest(unittest.TestCase):
     def setUp(self) -> None:
         self._dir = tempfile.mkdtemp(prefix="kaizen-vectest-")
-        self.addCleanup(shutil.rmtree, self._dir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self._dir)
         self.conn = turso.connect(os.path.join(self._dir, "vectors.db"))
         self.addCleanup(self.conn.close)
 

@@ -19,11 +19,10 @@ from .db_schema import (
     ADDITIVE_INDEX_SQL,
     DDL,
     INDEXES,
+    LEGACY_TEST_GUARD_SQL,
     MIGRATION_ID,
     REFERENCES,
     SCHEMA_VERSION,
-    TEST_COUNT_SQL,
-    TEST_PURGE_SQL,
     schema_manifest,
 )
 from .code_audit_migration import (
@@ -32,10 +31,8 @@ from .code_audit_migration import (
 )
 from .denials import KaizenDenied
 from .hashing import file_sha256, utc_text_hash
-from .paths import DB_PATH, DB_ROOT, MANIFEST_ROOT, ensure_runtime_dirs, repo_relative
+from .paths import DB_PATH, DB_ROOT, MANIFEST_ROOT, repo_relative
 from .vector_registry import seed_default_corpora
-
-ensure_runtime_dirs()
 
 _PROVIDER_IO_COLUMNS = (
     "id", "created_at", "session_id", "agent_run_id", "created_event_id", "projected_event_id",

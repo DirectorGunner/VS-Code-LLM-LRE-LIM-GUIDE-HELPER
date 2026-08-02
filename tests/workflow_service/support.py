@@ -9,6 +9,8 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.orchestration.adapters.claude_sdk import ClaudeSdkAdapter, ClaudeSdkAdapterError
 from kaizen_components.orchestration import workflow_service as workflow_module
 from kaizen_components.orchestration.workflow_contract import _bind_durable_revision_route_proof
@@ -36,7 +38,7 @@ from kaizen_components.orchestration.workflow_service import (
     workflow_capabilities,
 )
 
-AI_WORK = Path(__file__).resolve().parents[2] / "AI" / "work"
+AI_WORK = inherited_test_root()
 
 def workflow_probe() -> dict[str, object]:
     return {

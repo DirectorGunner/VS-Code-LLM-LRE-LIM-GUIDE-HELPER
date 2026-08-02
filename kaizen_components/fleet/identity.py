@@ -43,6 +43,11 @@ def _read_identity() -> dict | None:
     return data if isinstance(data, dict) and isinstance(data.get("node_id"), str) and data["node_id"] else None
 
 
+def read_node_identity() -> dict | None:
+    """Read the existing node identity without creating, locking, spawning, or repairing anything."""
+    return _read_identity()
+
+
 def _atomic_write_identity(identity: dict) -> None:
     """Atomically replace the identity file with a flushed same-directory temporary file."""
     NODE_IDENTITY_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -90,14 +95,18 @@ def _identity_lock():
 
 
 def _load_or_mint_locked() -> dict:
-    """Load a valid identity or atomically mint one while the identity lock is held."""
+    """Load or mint an identity and persist its project projection at this write boundary."""
     persisted = _read_identity()
     if persisted is not None:
+        if not valid_project(persisted.get("project")):
+            persisted["project"] = project_id()
+            _atomic_write_identity(persisted)
         return persisted
     identity = {
         "node_id": "n" + uuid.uuid4().hex[:16],
         "created_at": datetime.now(timezone.utc).isoformat(),
         "minted_by_tool_version": TOOL_VERSION,
+        "project": project_id(),
     }
     _atomic_write_identity(identity)
     return identity
@@ -106,7 +115,7 @@ def _load_or_mint_locked() -> dict:
 def load_or_mint_node_identity() -> dict:
     """Read ``node_identity.json``; mint + persist it on first use.
 
-    Minted shape: ``{node_id: "n"+16hex, created_at, minted_by_tool_version}``. Machine-local and
+    Minted shape: ``{node_id: "n"+16hex, created_at, minted_by_tool_version, project}``. Machine-local and
     sync-excluded (only fleet.db syncs), so the node_id never leaves this node except folded into
     coord_event PKs. A corrupt/partial file is re-minted (identity is disposable and re-derivable)."""
     with _identity_lock():
@@ -116,6 +125,21 @@ def load_or_mint_node_identity() -> dict:
 def node_id() -> str:
     """The stable node id (mint-once, reload-thereafter)."""
     return load_or_mint_node_identity()["node_id"]
+
+
+def valid_project(value: object) -> bool:
+    """Return whether an identity carries a bounded persisted project projection."""
+    if not isinstance(value, dict):
+        return False
+    project = value.get("project_id")
+    source = value.get("source")
+    return (
+        isinstance(project, str)
+        and len(project) == 16
+        and all(character in "0123456789abcdef" for character in project)
+        and isinstance(source, str)
+        and bool(source)
+    )
 
 
 def _git(*args: str) -> str | None:

@@ -15,7 +15,7 @@ from .denials import KaizenDenied
 from .paths import DB_ROOT, REPO_ROOT
 
 VECTORS_ROOT = DB_ROOT / "vectors"
-FUNNEL_RUNTIME_ROOT = REPO_ROOT / "AI" / "work" / "orchestration" / "vector"
+FUNNEL_RUNTIME_ROOT = REPO_ROOT / "AI" / "runtime" / "orchestration" / "vector"
 
 VECTOR_CORPORA_DDL = """
     CREATE TABLE IF NOT EXISTS vector_corpora (

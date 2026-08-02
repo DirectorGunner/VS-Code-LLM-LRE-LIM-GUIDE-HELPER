@@ -16,6 +16,22 @@ from ..vendor_env_scrub import SENSITIVE_ENV as _SENSITIVE_ENV
 from .codex_protocol_support import _is_system_drive, _load_schema, probe_schema_capabilities
 
 
+def _retire_owned_empty_directory(path: Path) -> None:
+    """Remove one owned empty runtime directory; nonempty means another owner still uses it."""
+
+    try:
+        path.rmdir()
+    except FileNotFoundError:
+        return
+    except OSError:
+        try:
+            if any(path.iterdir()):
+                return
+        except FileNotFoundError:
+            return
+        raise
+
+
 def _command_prefix(command: str | os.PathLike[str] | list[str] | tuple[str, ...]) -> list[str]:
     if isinstance(command, (list, tuple)):
         if not command:
@@ -40,41 +56,46 @@ def _with_generated_schema(
     parent = parent.resolve()
     if _is_system_drive(parent):
         raise RuntimeError("Codex schema runtime must be off the system drive")
+    parent_created = not parent.exists()
     parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="codex-schema-", dir=str(parent)) as temp:
-        root = Path(temp)
-        out = root / "schema"
-        home = root / "codex-home"
-        temp_root = root / "tmp"
-        out.mkdir()
-        home.mkdir()
-        temp_root.mkdir()
-        child_env = children.compose_child_env()
-        for name in _SENSITIVE_ENV:
-            child_env.pop(name, None)
-        child_env["CODEX_HOME"] = str(home)
-        for name in ("TEMP", "TMP", "TMPDIR"):
-            child_env[name] = str(temp_root)
-        command = [
-            *_command_prefix(codex_cmd),
-            "app-server",
-            "generate-json-schema",
-            "--experimental",
-            "--out",
-            str(out),
-        ]
-        proc = subprocess.run(  # noqa: S603 -- fixed local binary/schema generator; no authenticated turn
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=child_env,
-            timeout=timeout,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"codex schema generation failed with exit code {proc.returncode}")
-        return callback(out)
+    try:
+        with tempfile.TemporaryDirectory(prefix="codex-schema-", dir=str(parent)) as temp:
+            root = Path(temp)
+            out = root / "schema"
+            home = root / "codex-home"
+            temp_root = root / "tmp"
+            out.mkdir()
+            home.mkdir()
+            temp_root.mkdir()
+            child_env = children.compose_child_env()
+            for name in _SENSITIVE_ENV:
+                child_env.pop(name, None)
+            child_env["CODEX_HOME"] = str(home)
+            for name in ("TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR"):
+                child_env[name] = str(temp_root)
+            command = [
+                *_command_prefix(codex_cmd),
+                "app-server",
+                "generate-json-schema",
+                "--experimental",
+                "--out",
+                str(out),
+            ]
+            proc = subprocess.run(  # noqa: S603 -- fixed local binary/schema generator; no authenticated turn
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=child_env,
+                timeout=timeout,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(f"codex schema generation failed with exit code {proc.returncode}")
+            return callback(out)
+    finally:
+        if parent_created:
+            _retire_owned_empty_directory(parent)
 
 
 def schema_from_live_dump(

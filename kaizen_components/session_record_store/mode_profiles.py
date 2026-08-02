@@ -23,6 +23,7 @@ from .session_lifecycle import (
     _payload,
     _text,
 )
+from ..legacy_test_rows import product_row_flag, reject_legacy_test_write
 def _validate_designated_roots(roots: Any) -> list[str]:
     """Validate + normalize a designated_write_roots list (the C6 root rules, applied at set time).
 
@@ -86,7 +87,8 @@ def _seed_default_plan(is_test: bool = False) -> dict[str, Any]:
 def _fetch_mode_profile_row(name: str) -> tuple[Any, ...] | None:
     """Name-keyed single-row fetch; row tuple or None."""
     return fetch_one(
-        "SELECT id, created_at, updated_at, name, profile_json, summary FROM mode_profiles WHERE name = ?",
+        "SELECT id, created_at, updated_at, name, profile_json, summary "
+        "FROM mode_profiles WHERE name = ? AND is_test = 0",
         (name,),
     )
 def _profile_row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -101,19 +103,19 @@ def _profile_row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 def _upsert_mode_profile(name: str, profile: dict[str, Any], *, is_test: bool, summary: str) -> dict[str, Any]:
     """Idempotent name-keyed upsert of a mode_profiles row. profile is stored as profile_json."""
+    test_flag = reject_legacy_test_write(is_test)
     profile_json = json.dumps(profile, sort_keys=True, ensure_ascii=True)
     clean = {"name": name, "profile_json": profile_json, "summary": summary}
     validate_record("mode_profile", clean)
     assert_redacted({"profile_json": profile_json, "summary": summary})
     updated = now()
     content_hash = utc_text_hash(clean)
-    test_flag = 1 if is_test else 0
-
     def op(conn: Any, _attempt: int) -> dict[str, Any]:
-        row = conn.execute("SELECT id FROM mode_profiles WHERE name = ?", (name,)).fetchone()
+        row = conn.execute("SELECT id FROM mode_profiles WHERE name = ? AND is_test = 0", (name,)).fetchone()
         if row is not None:
             conn.execute(
-                "UPDATE mode_profiles SET updated_at = ?, profile_json = ?, summary = ?, content_hash = ? WHERE id = ?",
+                "UPDATE mode_profiles SET updated_at = ?, profile_json = ?, summary = ?, content_hash = ? "
+                "WHERE id = ? AND is_test = 0",
                 (updated, profile_json, summary, content_hash, row[0]),
             )
             return {"id": row[0], "created": False}
@@ -137,10 +139,17 @@ def get_mode_profile(name: str) -> dict[str, Any]:
     that exist) on first read if absent (idempotent). A non-'plan' name with no row returns
     ``permission_mode=None`` + an empty roots list (the caller decides the fallback). designated_write_roots
     is exactly what was stored at ``set`` time (already root-validated + normalized)."""
-    if name == "plan":
-        _seed_default_plan()
     row = _fetch_mode_profile_row(name)
     if row is None:
+        if name == "plan":
+            roots = [root for root in _DEFAULT_PLAN_ROOTS if (REPO_ROOT / root).is_dir()]
+            return {
+                "name": "plan",
+                "permission_mode": "plan",
+                "designated_write_roots": roots,
+                "updated_at": None,
+                "summary": "Default read/plan write roots.",
+            }
         return {"name": name, "permission_mode": None, "designated_write_roots": [], "updated_at": None}
     data = _profile_row_to_dict(row)
     profile = data["profile"]
@@ -159,12 +168,12 @@ def mode_profile(args: Any) -> dict[str, Any]:
     'plan' profile's defaults seed on first list/show if absent (idempotent). set validates the roots (must
     exist under the repo, no traversal/junction escape, never AI/db) then upserts by name."""
     action = (getattr(args, "action", None) or "list").strip().lower()
-    is_test = bool(getattr(args, "test", False))
+    is_test = bool(product_row_flag(args))
 
     if action == "list":
-        _seed_default_plan(is_test=is_test)
         rows = fetch_all(
-            "SELECT id, created_at, updated_at, name, profile_json, summary FROM mode_profiles ORDER BY name"
+            "SELECT id, created_at, updated_at, name, profile_json, summary "
+            "FROM mode_profiles WHERE is_test = 0 ORDER BY name"
         )
         profiles = []
         for row in rows:
@@ -176,6 +185,9 @@ def mode_profile(args: Any) -> dict[str, Any]:
                 "designated_write_roots": roots,
                 "updated_at": data["updated_at"], "summary": data["summary"],
             })
+        if not any(profile["name"] == "plan" for profile in profiles):
+            profiles.append(get_mode_profile("plan"))
+            profiles.sort(key=lambda profile: str(profile["name"]))
         return {"status": "OK", "count": len(profiles), "profiles": profiles}
 
     name = getattr(args, "name", None)
@@ -187,10 +199,10 @@ def mode_profile(args: Any) -> dict[str, Any]:
         )
 
     if action == "show":
-        if name == "plan":
-            _seed_default_plan(is_test=is_test)
         row = _fetch_mode_profile_row(name)
         if row is None:
+            if name == "plan":
+                return {"status": "OK", "profile": get_mode_profile("plan")}
             raise KaizenDenied(
                 "DENIED_MODE_PROFILE_NOT_FOUND",
                 {"name": name, "required_action": "seed it with C6 --action set, or list existing profiles"},

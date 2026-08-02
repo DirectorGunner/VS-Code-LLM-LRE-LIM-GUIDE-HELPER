@@ -62,7 +62,7 @@ except KaizenDenied as e:
 class _ScratchSubprocess(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="kaizen-auth-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
         rc, payload = kaizen(self.root, "K1")
         self.assertEqual(rc, 0, f"K1 init failed: {payload}")
 
@@ -87,7 +87,7 @@ class _ScratchSubprocess(unittest.TestCase):
 class TwoNodeContentionTest(_ScratchSubprocess):
     def test_authoritative_contention_yields_exactly_one_holder(self):
         second = Path(tempfile.mkdtemp(prefix="kaizen-auth-B-"))
-        self.addCleanup(shutil.rmtree, second, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, second)
         self.assertEqual(kaizen(second, "K1")[0], 0)
         out = self.plane(
             "import os\n"

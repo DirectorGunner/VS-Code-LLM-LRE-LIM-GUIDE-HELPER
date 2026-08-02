@@ -7,7 +7,7 @@ Exit criteria proven here:
 - a ../ traversal escape and a nonexistent root are rejected;
 - an empty designated_write_roots list = read-only Plan (accepted);
 - set is an idempotent upsert (a second set overwrites, does not duplicate);
-- a --test profile is purged by K7 (mode_profiles is in the purge SQL).
+- retired test interfaces cannot remove a normal profile from the isolated database.
 """
 
 from __future__ import annotations
@@ -27,7 +27,9 @@ class ModeProfilesTest(IsolatedDBTest):
         (self.root / rel).mkdir(parents=True, exist_ok=True)
 
     def test_list_seeds_default_plan(self):
-        # AI/work + AI/generation exist after K1 (ensure_runtime_dirs), so the plan seed carries both.
+        # K1 creates only the database plane; this test explicitly provides the two structural roots.
+        self._mkdir("AI/work")
+        self._mkdir("AI/generation")
         rc, p = self.kz("C6", "--action", "list")
         self.assertEqual(rc, 0, p)
         names = {prof["name"]: prof for prof in p["profiles"]}
@@ -73,6 +75,8 @@ class ModeProfilesTest(IsolatedDBTest):
         self.assertEqual(p["profile"]["designated_write_roots"], ["AI/work"], p)
 
     def test_set_idempotent_upsert(self):
+        self._mkdir("AI/work")
+        self._mkdir("AI/generation")
         payload1 = self._write_payload({"permission_mode": "plan", "designated_write_roots": ["AI/work"]})
         rc, p1 = self.kz("C6", "--action", "set", "--name", "upserted", "--payload-json-file", payload1)
         self.assertEqual(rc, 0, p1)
@@ -124,13 +128,11 @@ class ModeProfilesTest(IsolatedDBTest):
         self.assertEqual(rc, 2, p)
         self.assertEqual(p.get("code"), "DENIED_MODE_PROFILE_NAME_REQUIRED", p)
 
-    def test_test_flag_purges(self):
+    def test_retired_test_interfaces_cannot_remove_normal_profile(self):
         payload = self._write_payload({"permission_mode": "plan", "designated_write_roots": []})
-        rc, p = self.kz("C6", "--action", "set", "--name", "throwaway", "--payload-json-file", payload, "--test")
+        rc, p = self.kz("C6", "--action", "set", "--name", "throwaway", "--payload-json-file", payload)
         self.assertEqual(rc, 0, p)
-        rc, purged = self.kz("K7")
-        self.assertEqual(rc, 0, purged)
-        self.assertEqual(purged["purged"].get("mode_profiles"), 1, purged)
-        # The default seeded 'plan' (non-test) survives.
+        rc, retired = self.kz("K7")
+        self.assertEqual(rc, 2, retired)
         rc, p = self.kz("C6", "--action", "show", "--name", "throwaway")
-        self.assertEqual(rc, 1, p)
+        self.assertEqual(rc, 0, p)

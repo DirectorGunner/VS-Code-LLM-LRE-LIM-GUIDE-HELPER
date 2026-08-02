@@ -9,11 +9,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests._fixture_isolation import inherited_test_root
+
 from kaizen_components.code_audit import typescript
 from kaizen_components.code_line_audit_scan import audit_file
 
 
-WORK_ROOT = Path(__file__).resolve().parents[1] / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 
 
 class TypeScriptIndependenceTest(unittest.TestCase):

@@ -1,14 +1,14 @@
 """The four schema-difference classes and what each one is allowed to do (ARC-067, plan task 3.9).
 
-Schema drift used to be one undifferentiated fault that denied every write until an operator ran a
-manual restamp. Under ARC-067 it is four classes with four behaviours, and only one of them may stop
-work. These cases pin each behaviour to the class that owns it, and pin the two that are easiest to
-get backwards: an undeclared object must never deny a write, and an identity-only difference must
-reconcile without any manual command at all -- that second one is the live proof Stage 4.1 depends on.
+Schema drift has four classes with separate behavior. Missing declared objects require K1, divergent
+shape and classification failure deny writes, unexpected objects remain warnings, and identity-only
+drift does not masquerade as shape failure. Every write transaction must classify live objects even
+when the stored manifest identity already matches.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -231,12 +231,12 @@ class SchemaDifferencePart:
         direct_sql(
             self._db_path(),
             "CREATE TABLE leftover_operator_table (id TEXT PRIMARY KEY)",
-            f"UPDATE schema_version SET manifest_hash = '{STALE_HASH}' WHERE id = 'current'",
         )
         write_rc, write_payload = self._write("unexpected-table write")
         self.assertEqual(write_rc, 0, write_payload)
         rc, status = self.kz("K2")
         self.assertEqual(rc, 0, status)
+        self.assertTrue(status["schema"]["manifest_match"], status)
         section = status["schema_difference"]
         self.assertIn("unexpected", section["classes"], section)
         self.assertFalse(section["blocking"], section)
@@ -252,14 +252,47 @@ class SchemaDifferencePart:
             self._db_path(),
             "DROP TABLE goals",
             divergent_goals_ddl(),
-            f"UPDATE schema_version SET manifest_hash = '{STALE_HASH}' WHERE id = 'current'",
         )
+        rc, status = self.kz("K2")
+        self.assertEqual(rc, 0, status)
+        self.assertTrue(status["schema"]["manifest_match"], status)
         write_rc, denied = self._write("divergent write")
-        self.assertEqual(write_rc, 1, denied)
+        self.assertEqual(write_rc, 2, denied)
         self.assertEqual(denied.get("code"), "DENIED_SCHEMA_DRIFT", denied)
         self.assertEqual([item["subject"] for item in denied["divergent"]], ["goals.summary"], denied)
         self.assertEqual(denied["divergent"][0]["code"], "schema-shape-divergent", denied)
         self.assertEqual(denied["divergent"][0]["state"], "blocked", denied)
+
+    def test_classifier_failure_denies_before_the_write_operation_runs(self):
+        script = (
+            "import json\n"
+            "from kaizen_components import db\n"
+            "from kaizen_components.database_lifecycle import schema_difference\n"
+            "from kaizen_components.denials import KaizenDenied\n"
+            "schema_difference.classify = lambda conn: (_ for _ in ()).throw(RuntimeError('classifier fault'))\n"
+            "try:\n"
+            "    db.write_tx(lambda conn, attempt: conn.execute(\"INSERT INTO goals "
+            "(id, created_at, title, summary, status, body, content_hash) VALUES "
+            "('forbidden', 'now', 'x', 'x', 'open', 'x', 'x')\"))\n"
+            "except KaizenDenied as error:\n"
+            "    print(json.dumps(error.payload()))\n"
+            "else:\n"
+            "    raise SystemExit(9)\n"
+        )
+        env = dict(os.environ)
+        env["KAIZEN_REPO_ROOT"] = str(self.root)
+        proc = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True,
+            cwd=str(REPO_ROOT), env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["code"], "DENIED_SCHEMA_CLASSIFICATION", payload)
+        conn = sqlite3.connect(str(self._db_path()))
+        try:
+            self.assertIsNone(conn.execute("SELECT id FROM goals WHERE id = 'forbidden'").fetchone())
+        finally:
+            conn.close()
 
     def test_a_manual_restamp_refuses_to_record_a_shape_the_database_does_not_have(self):
         """Otherwise the gate would fail closed and then be opened by the operator's next command."""
@@ -286,7 +319,7 @@ class SchemaDifferencePart:
             f"UPDATE schema_version SET manifest_hash = '{STALE_HASH}' WHERE id = 'current'",
         )
         write_rc, denied = self._write("divergent write")
-        self.assertEqual(write_rc, 1, denied)
+        self.assertEqual(write_rc, 2, denied)
         rc, backup = self.kz("K3")
         self.assertEqual(rc, 0, backup)
         self.assertTrue(backup.get("manifest"), backup)

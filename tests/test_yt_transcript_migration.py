@@ -14,11 +14,20 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = REPO_ROOT / "AI" / "work" / "extension-v6" / "model-research" / "organize_transcripts.py"
-SPEC = importlib.util.spec_from_file_location("organize_transcripts", MODULE_PATH)
-assert SPEC is not None and SPEC.loader is not None
-migration = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = migration
-SPEC.loader.exec_module(migration)
+
+# The subject lives under AI/work, which `AI/.gitignore` excludes in full, so it is present in a
+# working checkout and absent from every clone and every CI runner. Importing it at module scope
+# therefore raised FileNotFoundError during COLLECTION, which aborts the whole lane before a single
+# test runs -- a missing optional fixture took down core and platform on both operating systems.
+# Guarding the import degrades that to a skip, which is what an absent optional subject deserves.
+MIGRATION_AVAILABLE = MODULE_PATH.is_file()
+migration = None
+if MIGRATION_AVAILABLE:
+    SPEC = importlib.util.spec_from_file_location("organize_transcripts", MODULE_PATH)
+    assert SPEC is not None and SPEC.loader is not None
+    migration = importlib.util.module_from_spec(SPEC)
+    sys.modules[SPEC.name] = migration
+    SPEC.loader.exec_module(migration)
 
 
 VIDEO_ID = "abcDEF12345"
@@ -27,6 +36,8 @@ CHANNEL = "Test Channel"
 STEM = "demo-video_{0}".format(VIDEO_ID)
 
 
+@unittest.skipUnless(MIGRATION_AVAILABLE,
+    "organize_transcripts.py lives under gitignored AI/work and is absent from clones")
 class TranscriptMigrationTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()

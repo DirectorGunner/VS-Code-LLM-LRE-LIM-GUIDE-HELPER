@@ -125,12 +125,8 @@ class FleetStoreSyncAndDigest:
             appended, deduped = self._write(op)
         return {"status": "OK", "appended": appended, "deduped": deduped, "refused": refused}
 
-    def digest(self, limit: int | None = None) -> dict[str, Any]:
-        """Fleet digest = fresh pure-reducer projection over coord_events, merged with the nodes table.
-
-        Runs :mod:`fleet.reducers` FRESH every call (never a cached projection). Node rows are merged
-        with the reducer's per-node view and sorted deterministically by node_id; ``heartbeat_age_s``
-        is derived from ``last_heartbeat``. Also records the ``max_seen_epoch`` watermark (below)."""
+    def _digest_projection(self, limit: int | None = None) -> dict[str, Any]:
+        """Return the fresh reducer projection without identity, database, or filesystem writes."""
         from .. import reducers
 
         events = self._coord_event_rows()
@@ -172,12 +168,7 @@ class FleetStoreSyncAndDigest:
         if limit is not None:
             nodes = nodes[: max(0, int(limit))]
 
-        project = identity.project_id()
-        # M10b hub-restore regression REFUSAL, only on a hub-attached store (a fresh bootstrap from a
-        # rewound hub manifests on the first digest; a local/lab store never regresses, never refuses).
-        if self.hub_attached:
-            self._check_epoch_regression(project["project_id"], epoch)
-        self._record_watermark(project["project_id"], epoch)
+        project = self.project
         return {
             "status": "OK",
             "project": project,
@@ -196,6 +187,26 @@ class FleetStoreSyncAndDigest:
             "sync": self.hub_attached,
             "counts": {"coord_events": len(events), "nodes": len(node_ids), "nodes_returned": len(nodes)},
         }
+
+    def digest(self, limit: int | None = None) -> dict[str, Any]:
+        """Return a fresh projection and maintain the writer-owned epoch watermark."""
+        if self._readonly:
+            raise KaizenDenied(
+                "DENIED_FLEET_READ_ONLY",
+                {"required_action": "call digest_readonly on an existing-only fleet store"},
+                exit_code=2,
+            )
+        result = self._digest_projection(limit=limit)
+        project_id = result["project"]["project_id"]
+        epoch = result["max_epoch"]
+        if self.hub_attached:
+            self._check_epoch_regression(project_id, epoch)
+        self._record_watermark(project_id, epoch)
+        return result
+
+    def digest_readonly(self, limit: int | None = None) -> dict[str, Any]:
+        """Return the fleet projection without watermark, identity, schema, or journal mutation."""
+        return self._digest_projection(limit=limit)
 
     # --- watermark (kaizen.db db_settings; un-synced by construction) ---------------------------
 
@@ -275,7 +286,8 @@ class FleetStoreSyncAndDigest:
                 "reduced_epoch": int(epoch),
                 "project_id": project_id,
                 "required_action": (
-                    "hub-restore suspected -- verify the hub, then re-bootstrap per runbooks/hub.md; "
+                    "hub-restore suspected -- verify the hub, then re-bootstrap per "
+                    "extension/runbooks/hub.md; "
                     "set KAIZEN_FLEET_ACCEPT_EPOCH_REGRESSION=1 for ONE deliberate acceptance"
                 ),
             },

@@ -208,7 +208,7 @@ class ClaudeSdkAdapterToolsRuntimePart:
         if self._stderr_bytes:
             self._logger(f"Claude worker stderr suppressed ({min(self._stderr_bytes, 64 * 1024)} bytes)")
 
-    def _session_runtime_root(self) -> Path:
+    def _session_runtime_root(self, *, create: bool = False) -> Path:
         raw = getattr(self, "_kaizen_vendor_runtime", None)
         root = Path(raw).resolve() if raw else None
         if root is None:
@@ -216,8 +216,11 @@ class ClaudeSdkAdapterToolsRuntimePart:
             if workspace is None:
                 raise ClaudeSdkAdapterError(DENIED_WORKER_PROTOCOL, required_action="bind a D-only runtime root")
             runtime = self._runtime_root or workspace
-            root = (runtime / "AI" / "work" / "orchestration" / "runtime" / "claude-worker-test").resolve()
-        root.mkdir(parents=True, exist_ok=True)
+            root = (runtime / "AI" / "runtime" / "orchestration" / "runtime" / "claude-worker-test").resolve()
+        if create:
+            root.mkdir(parents=True, exist_ok=True)
+        elif not root.is_dir() or root.is_symlink():
+            raise WorkerProtocolError(field="reference.path")
         return root
 
     def _stage_binary_artifact(self, category: str, content: bytes, **metadata: Any) -> dict[str, Any]:
@@ -230,7 +233,7 @@ class ClaudeSdkAdapterToolsRuntimePart:
                 required_action="store textual model-I/O in Turso and stage only binary image artifacts",
             )
         digest = hashlib.sha256(content).hexdigest()
-        root = self._session_runtime_root()
+        root = self._session_runtime_root(create=True)
         directory = root / category
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / digest

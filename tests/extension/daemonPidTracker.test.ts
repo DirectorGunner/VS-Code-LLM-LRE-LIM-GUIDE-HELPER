@@ -138,6 +138,11 @@ test("authentication requires status OK plus pid, nonce, and THIS workspace root
 test("workspace-root authentication tolerates separator and (on Windows) case differences", () => {
   // The engine reports `str(Path)` — backslashes on Windows — while VS Code reports uri.fsPath.
   const reply = { status: "OK", pid: 100, nonce: "engine-nonce-1", workspace_root: "D:\\ws\\" };
-  const expected = process.platform === "win32" ? proven : undefined;
-  assert.deepEqual(authenticateEngineIdentity(reply, "D:/ws"), expected);
+  // Separator and trailing-slash normalization is platform-INDEPENDENT in canonicalRoot; only the
+  // `.toLowerCase()` is gated on win32. This fixture differs by separators and a trailing slash and
+  // not by case, so it must authenticate on every platform. Branching the expectation on
+  // process.platform asserted a POSIX refusal that the code correctly never performs, which is why
+  // this passed on Windows and failed on the Ubuntu runner. The case-difference variant is covered
+  // separately by the win32-skipped test above.
+  assert.deepEqual(authenticateEngineIdentity(reply, "D:/ws"), proven);
 });

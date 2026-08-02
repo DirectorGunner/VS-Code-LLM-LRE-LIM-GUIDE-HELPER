@@ -16,6 +16,7 @@ from tests.vendor_supervisor.support import (
     sys,
     tempfile,
 )
+from tests._fixture_isolation import inherited_test_root
 class FutureVendorLifecycleTestPart1:
     def test_boot_capability_build_is_the_first_cached_read(self) -> None:
         out = self.drive(
@@ -280,8 +281,7 @@ class RealClaudeAdapterDrivenLifecycleTestPart1:
         full = dict(os.environ)
         # Scrub any ambient CLAUDE_CONFIG_DIR so subscription-mode env composition is deterministic.
         full.pop("CLAUDE_CONFIG_DIR", None)
-        scratch_parent = REPO_ROOT / "AI/work/harness-ui-v1"
-        scratch_parent.mkdir(parents=True, exist_ok=True)
+        scratch_parent = inherited_test_root()
         root = Path(tempfile.mkdtemp(prefix="h2.4-fake-claude-", dir=str(scratch_parent)))
         try:
             rc, payload = kaizen(root, "K1")
@@ -305,7 +305,7 @@ class RealClaudeAdapterDrivenLifecycleTestPart1:
             "from kaizen_components.orchestration import supervisor as S\n"
             "from kaizen_components.orchestration.adapters.claude_sdk import ClaudeSdkAdapter\n"
             "sup = Supervisor(); sup.boot()\n"
-            "sup._driven_test_records = True\n"
+            "sup._live_test_authorized = True\n"
             "FAKE = " + repr(FAKE_CLAUDE_WORKER) + "\n"
             "spawn_markers = []\n"
             "def factory(run_id, recorder, kwargs):\n"
@@ -340,7 +340,7 @@ class RealClaudeAdapterDrivenLifecycleTestPart1:
             "close = sup._handle_control({'op': 'session/close', 'args': {'agent_run_id': rid}})\n"
             "state = sup._safe_reduce(rid)\n"
             "t8_after = db.fetch_one(\"SELECT COUNT(*) FROM agent_events WHERE agent_run_id = ? AND event_kind = 'finalization' AND marker = 'close_ok'\", (rid,))[0]\n"
-            "runtime_root = Path(str(sup.repo_root)) / 'AI' / 'work' / 'orchestration' / 'runtime' / 'claude-driving'\n"
+            "runtime_root = Path(str(sup.repo_root)) / 'AI' / 'runtime' / 'orchestration' / 'runtime' / 'claude-driving'\n"
             "leftover = sorted(p.name for p in runtime_root.iterdir()) if runtime_root.exists() else []\n"
             "children_after = len(sup._children)\n"
             "sup.shutdown()\n"
@@ -384,7 +384,7 @@ class RealClaudeAdapterDrivenLifecycleTestPart1:
             "from pathlib import Path\n"
             "from kaizen_components import db\n"
             "from kaizen_components.orchestration.adapters.claude_sdk import ClaudeSdkAdapter\n"
-            "sup = Supervisor(); sup.boot(); sup._driven_test_records = True\n"
+            "sup = Supervisor(); sup.boot(); sup._live_test_authorized = True\n"
             "FAKE = " + repr(FAKE_CLAUDE_WORKER) + "\n"
             "def factory(run_id, recorder, kwargs):\n"
             "    return ClaudeSdkAdapter(worker_command=[sys.executable, FAKE], recorder=recorder,\n"

@@ -19,7 +19,7 @@ class ProviderTargetCatalogTestPart1:
         from kaizen_components import capability_snapshots
 
         supervisor = _bare_supervisor()
-        supervisor._driven_test_records = True
+        supervisor._live_test_authorized = True
         descriptors, _commands = _exact_target_descriptors()
         descriptors["codex-cli"]["credential"] = "must-not-persist"
         descriptors["codex-cli"]["warnings"] = ["D:/private/warning.txt"]
@@ -49,7 +49,7 @@ class ProviderTargetCatalogTestPart1:
         with mock.patch.object(capability_snapshots, "upsert_provider_target_snapshot", side_effect=upsert):
             Supervisor._persist_provider_target_capabilities(supervisor, descriptors)
 
-        self.assertTrue(captured["test"])
+        self.assertFalse(captured["test"])
         envelope = captured["snapshot"]
         parsed = capability_snapshots.parse_provider_target_snapshot(envelope)
         self.assertEqual(set(parsed or {}), set(descriptors))
@@ -183,7 +183,7 @@ class ProviderTargetCatalogTestPart1:
         write.assert_called_once()
 
         supervisor = _bare_supervisor()
-        supervisor._driven_test_records = False
+        supervisor._live_test_authorized = False
         with mock.patch.object(capability_snapshots, "upsert_snapshot") as upsert:
             supervisor._persist_capability_snapshots([{
                 "id": capability_snapshots.PROVIDER_TARGET_SNAPSHOT_ID,
@@ -312,7 +312,7 @@ class ProviderTargetCatalogTestPart1:
         supervisor = _bare_supervisor()
         supervisor._codex_hook_capture_configured = lambda: False
         root = Path(tempfile.mkdtemp(prefix="kaizen-provider-registration-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         registrations = []
         commands: dict[str, list[str]] = {}
         for provider_id, transport_id, relative, suffix in (

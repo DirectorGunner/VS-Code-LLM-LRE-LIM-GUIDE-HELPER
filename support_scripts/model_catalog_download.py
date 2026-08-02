@@ -66,7 +66,7 @@ def download(model_id: str, target_root: Path) -> Path:
         partial.replace(final)
         return final
     except Exception:
-        shutil.rmtree(partial, ignore_errors=True)
+        shutil.rmtree(partial)
         raise
 
 

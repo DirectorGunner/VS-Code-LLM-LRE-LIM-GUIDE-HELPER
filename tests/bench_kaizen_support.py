@@ -17,18 +17,16 @@ Four phases, all against an isolated ``KAIZEN_REPO_ROOT`` temp root (the real
    median local agent session transcript (aggregate sizes only — content never leaves
    the machine, and the phase skips gracefully when no transcripts exist).
 
-Outputs: ``docs/benchmarks.json`` + ``docs/BENCHMARKS.md`` (fully regenerated), SVG
-charts under ``docs/images/`` (render everywhere, including previews that cannot draw
-Mermaid), and the ``## Benchmarks`` + ``## Benchmarks Preview`` sections in ``README.md``
-(plus ``readme-section.md`` and ``teaser-section.md`` when ``--out`` is used)
-(located by heading and replaced up to the next heading). Only derived numbers and coarse
+Outputs stay beneath the inherited test run: ``benchmarks.json``, ``BENCHMARKS.md``, SVG
+charts, and standalone README sections are emitted without rewriting tracked docs. Only derived
+numbers and coarse
 machine info are written —
 never op payloads, hostnames, or personal paths.
 
 Usage:
-    python tests/bench_kaizen.py                 # full run, updates docs/ + README
-    python tests/bench_kaizen.py --quick         # tiny run, writes to a temp dir
-    python tests/bench_kaizen.py --out DIR       # redirect all artifacts (dry run)
+    python tests/bench_kaizen.py                 # full run, allocated test output only
+    python tests/bench_kaizen.py --quick         # tiny run, same isolation contract
+    python tests/bench_kaizen.py --out DIR       # DIR must be inside KAIZEN_TEST_TEMP_ROOT
     python tests/bench_kaizen.py --from-json P   # re-render artifacts, no measuring
     python tests/bench_kaizen.py --allow-semantic  # keep embed env vars; time E4 --semantic
 """
@@ -57,8 +55,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from support_scripts.mine_transcripts import default_transcript_dir  # noqa: E402
+from tests._fixture_isolation import inherited_test_root  # noqa: E402
 
-BENCH_WORK_ROOT = REPO_ROOT / "AI" / "work" / "test-bench"
+BENCH_WORK_ROOT = inherited_test_root() / "test-bench"
 
 TEASER_HEADING = "## Benchmarks Preview"
 BENCHMARKS_HEADING = "## Benchmarks"

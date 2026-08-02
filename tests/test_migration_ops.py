@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from tests._harness import IsolatedDBTest
+from kaizen_components.workspace_allocation import parse_run_id
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _STUB_MARKER = "This file is a Kaizen command surface"
@@ -19,6 +20,11 @@ _NO_SKILLS = {"KAIZEN_SKILLS_ROOT": ""}  # pin the allowlist to the isolated roo
 
 
 class MigrationOpsTest(IsolatedDBTest):
+    def setUp(self) -> None:
+        """Materialize the tracked AI/work structure that exists in every real checkout."""
+        super().setUp()
+        (self.root / "AI" / "work").mkdir()
+
     # -- helpers -----------------------------------------------------------
 
     def _snapshot(self) -> dict[str, str]:
@@ -36,7 +42,7 @@ class MigrationOpsTest(IsolatedDBTest):
 
     def _outside_dir(self) -> Path:
         outside = Path(tempfile.mkdtemp(prefix="kaizen-outside-"))
-        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, outside)
         return outside
 
     def _make_skill_project(self, name: str = "proj") -> Path:
@@ -109,7 +115,7 @@ class MigrationOpsTest(IsolatedDBTest):
 
     def test_skills_root_env_extends_allowlist(self):
         skills = Path(tempfile.mkdtemp(prefix="kaizen-skills-"))
-        self.addCleanup(shutil.rmtree, skills, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, skills)
         toolkit = skills / "toolkit"
         toolkit.mkdir()
         (toolkit / "SKILL.md").write_text("# Toolkit skill\n", encoding="utf-8")
@@ -267,13 +273,16 @@ class MigrationOpsTest(IsolatedDBTest):
     # -- M5 migration report ---------------------------------------------------
 
     def test_m5_report_writes_markdown_under_work_dir(self):
+        (self.root / "AI" / "work").mkdir(parents=True, exist_ok=True)
         rc, p = self.kz("M5")
         self.assertEqual(rc, 0, p)
         self.assertEqual(p["status"], "OK")
         self.assertEqual(p["count"], 3, p)
-        self.assertTrue(
-            p["path"].startswith("AI/work/kaizen-v4-migration/reports/migration-report-"), p
-        )
+        relative = Path(p["path"])
+        self.assertEqual(relative.parts[:2], ("AI", "work"), p)
+        parse_run_id(relative.parts[2])
+        self.assertEqual(relative.parts[3:5], ("migration_learning", "reports"), p)
+        self.assertRegex(relative.name, r"^migration-report-\d{8}T\d{6}Z\.md$")
         report = self.root / p["path"]
         self.assertTrue(report.is_file(), report)
         text = report.read_text(encoding="utf-8")

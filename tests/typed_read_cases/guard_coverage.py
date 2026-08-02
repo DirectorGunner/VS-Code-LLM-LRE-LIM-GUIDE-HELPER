@@ -36,19 +36,30 @@ from pathlib import Path
 from kaizen_components.vector_funnel import FunnelService
 from tests._harness import REPO_ROOT
 from tests.typed_read_cases.malformed_fields import (
+    COMMON_READ_OPS,
     EVIDENCE_READ_OPS,
     FILE_SCHEMA_OPS,
     TYPED_READ_OPS,
 )
 
-FUNNEL_SOURCE = Path(REPO_ROOT) / "kaizen_components" / "vector_funnel.py"
+FUNNEL_SOURCES = tuple(
+    Path(REPO_ROOT) / "kaizen_components" / name
+    for name in (
+        "vector_funnel_dispatch.py",
+        "vector_funnel_mutations.py",
+        "vector_funnel_files.py",
+    )
+)
 READ_GUARD = "_require_read_schema"
 MUTATION_GUARD = "_require_mutation_schema"
 
 # Imported rather than restated, so "these ops serve a typed read" is declared once and the
 # behavioural denials and this coverage claim cannot disagree about which ops they mean. Nine:
-# the eight typed reads plus ``vector/snapshot``, a file operation on the same read schema version.
-DECLARED_READ_OPS = frozenset(TYPED_READ_OPS) | frozenset(EVIDENCE_READ_OPS) | FILE_SCHEMA_OPS
+# the typed reads plus ``vector/snapshot``, a file operation on the same read schema version.
+DECLARED_READ_OPS = (
+    frozenset(TYPED_READ_OPS) | frozenset(EVIDENCE_READ_OPS) | frozenset(COMMON_READ_OPS)
+    | FILE_SCHEMA_OPS
+)
 
 # Dispatched operations that reach NEITHER schema guard, each with the reason it is exempt from the
 # read guard. Recorded, not endorsed: two of them are unversioned reads, and versioning them is a
@@ -68,8 +79,6 @@ UNTYPED_LEGACY_OPS: dict[str, str] = {
                      "name is DENIED_VECTOR_PRAGMA_UNKNOWN",
     "vector/upsert": "a mutation, not a read: it brackets its own BEGIN IMMEDIATE..COMMIT. The read "
                      "guard is not the guard it is missing",
-    "vector/purge-test": "a mutation, not a read: it deletes the evidence corpus's test rows inside "
-                         "its own BEGIN IMMEDIATE..COMMIT",
 }
 
 
@@ -85,13 +94,19 @@ def _dispatched_handlers() -> dict[str, str]:
 
 
 def _service_methods() -> dict[str, ast.FunctionDef]:
-    """Every method ``FunnelService`` declares, by name, parsed from source."""
-    tree = ast.parse(FUNNEL_SOURCE.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef) and node.name == FunnelService.__name__:
-            return {child.name: child for child in node.body
-                    if isinstance(child, ast.FunctionDef)}
-    raise AssertionError(f"{FUNNEL_SOURCE.name} declares no class named {FunnelService.__name__}")
+    """Every method composing ``FunnelService``, by name, parsed from its bounded mixins."""
+    methods: dict[str, ast.FunctionDef] = {}
+    for source in FUNNEL_SOURCES:
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name.startswith("Funnel"):
+                methods.update(
+                    (child.name, child) for child in node.body
+                    if isinstance(child, ast.FunctionDef)
+                )
+    if not methods:
+        raise AssertionError("vector funnel implementation declares no service methods")
+    return methods
 
 
 def _callees(node: ast.AST) -> set[str]:
@@ -116,7 +131,7 @@ def _reaches_guard(handler: str, guard: str, methods: Mapping[str, ast.FunctionD
     """
     body = methods.get(handler)
     if body is None:
-        raise AssertionError(f"{FUNNEL_SOURCE.name} declares no handler named {handler}")
+        raise AssertionError(f"vector funnel implementation declares no handler named {handler}")
     calls = _callees(body)
     if guard in calls:
         return True

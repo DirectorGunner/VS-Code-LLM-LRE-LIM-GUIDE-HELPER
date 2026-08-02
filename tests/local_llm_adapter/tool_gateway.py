@@ -58,6 +58,7 @@ class CanonicalToolGatewayTestPart1:
         adapter._chat_provider = provider
         adapter._id_factory = deterministic_ids()
         adapter.bind_session("as_gateway")
+        self.addCleanup(adapter.close)
         return adapter
 
     def test_default_local_gateway_carries_apply_recovery_factory(self):
@@ -71,6 +72,7 @@ class CanonicalToolGatewayTestPart1:
         )
 
         gateway = adapter._make_gateway(snapshot)
+        self.addCleanup(gateway.close)
 
         self.assertIs(gateway._recovery_callback_factory, recovery_factory)
 
@@ -156,7 +158,7 @@ class CanonicalToolGatewayTestPart1:
         })
         self.assertEqual(tool_events[1]["code"], "MODE_CEILING:exec")
         self.assertEqual(tool_events[1]["payload"]["name"], "kaizen_run_process")
-        self.assertFalse((root / "AI" / "work" / "orchestration" / "tool-runtime").exists())
+        self.assertFalse((root / "AI" / "runtime" / "orchestration" / "tool-runtime").exists())
         self.assertTrue(adapter.close()["termination_proven"])
 
     def test_canonical_read_uses_gateway_once_and_returns_raw_text_only_to_model(self):

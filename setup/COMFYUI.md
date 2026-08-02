@@ -84,7 +84,7 @@ python kaizen.py Y6 --action doctor --json      # versions, torch/cuda, GPU, che
 python kaizen.py Y6 --action stop --json        # stop the server + remove the pidfile
 ```
 
-The server pidfile and logs live under `AI/work/comfyui/` (gitignored). On an RTX 5080 (Blackwell) the ComfyUI venv needs a cu128+ torch wheel; `Y6 --action doctor` reports whether CUDA is available inside that venv.
+The server pidfile and logs live under `AI/runtime/comfyui/` (gitignored). On an RTX 5080 (Blackwell) the ComfyUI venv needs a cu128+ torch wheel; `Y6 --action doctor` reports whether CUDA is available inside that venv.
 
 By default the ComfyUI venv sits at `$DEVROOT/ComfyUI/.venv`. To place it elsewhere (e.g. alongside your other venvs at `$DEVROOT/Python/venvs/comfyui`), pass `-VenvPath` to the installer and set `KAIZEN_COMFYUI_VENV` to the same path so the `Y6` ops find it:
 

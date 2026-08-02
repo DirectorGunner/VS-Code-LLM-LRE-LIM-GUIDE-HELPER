@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests._fixture_isolation import inherited_test_root
+
 import torch
 
 from tests._harness import kaizen
@@ -37,7 +39,7 @@ from kaizen_components.code_vectors.reranker_benchmark import (
 from kaizen_components.denials import KaizenDenied
 
 
-WORK_ROOT = Path(__file__).resolve().parents[1] / "AI" / "work"
+WORK_ROOT = inherited_test_root()
 
 
 class _FakeTorchTypes:

@@ -45,16 +45,19 @@ File-based forms include `--payload-json-file`, `--summary-file`, `--body-file`,
 
 ## 3. Work Locations
 
-Agent write destinations:
+Filesystem ownership:
 
 - Durable human-facing deliverables: `user/`.
-- Generated content and plans: `AI/generation/`.
-- Task scratch: `AI/work/<task-slug>/`.
-- Helper-script scratch: `AI/support_scripts_work/`.
-- Kaizen DB and exports: `AI/db/` — keep its contents private/local in public repositories unless explicitly sanitized.
+- Generated deliverables: `AI/generation/`.
+- Allocated test run: `AI/work/<run-id>/`.
+- Allocated ordinary work: `AI/work/<run-id>/<subject>/`.
+- Process-owned temporary state, locks, sockets, pidfiles, provider state, caches, vector-funnel state, and ComfyUI state: `AI/runtime/`.
+- Durable control, fleet, vector, export, manifest, backup, and recovery data: `AI/db/` — keep its contents private/local in public repositories unless explicitly sanitized.
 - Root eval fixtures and learning command stubs: `evals/`.
 
-`AI/work/build-ledger.md` remains a local continuity export during the transition; update it after major milestones until DB-backed ledger reporting fully replaces it. Component identity for the rest of the tree is the design contract's surfaces table (`docs/ARCHITECTURE_main.html`, Part I).
+A run id is exact UTC `yyyyMMddTHHmmssffffffZ`. An ordinary-work subject is one to four lowercase ASCII words joined by single underscores, at most 32 characters, and not a Windows device name. Invalid values are rejected rather than normalized. Allocation uses exclusive directory creation; nested test runners inherit a complete matching `KAIZEN_TEST_RUN_ID` and absolute `KAIZEN_TEST_TEMP_ROOT`, and only the outer runner removes the run root.
+
+`AI/work/build-ledger.md` is the ignored master continuity ledger. Helper scripts allocate beneath `AI/work/`; they do not write to a competing scratch root. `AI/runtime/` is not agent-designated work. Imports, parser construction, help/version/invalid-command handling, polling, and declared reads create nothing and do not mutate the parent environment. Component identity for the rest of the tree is the architecture contract's surfaces table (`docs/ARCHITECTURE_main.html`, Part I).
 
 ## 4. SAVMI In The Harness
 
@@ -139,14 +142,14 @@ python build_vsix.py
 code --install-extension kaizen-controller-0.1.0.vsix --force
 ```
 
-`--force` replaces a same-version installed development build so stale packaged code is not mistaken for current source. The extension's Node/VSIX lane is intentionally absent from public GitHub Actions.
+`--force` replaces a same-version installed development build so stale packaged code is not mistaken for current source. The extension's Node/VSIX lane is an explicit manual development selection in public GitHub Actions and is not a current release gate.
 
 ### What crosses the boundary, and by which mechanism
 
 | Mechanism | Extension side | Python side | What it carries |
 | --- | --- | --- | --- |
 | Loopback JSON-Lines control channel | `extension/src/protocol.ts` | `orchestration/loopback.py` server started at `supervision/boot_control.py:661` | Every mutation and live control op: `session/start`, `session/turn`, `session/close`, `session/rating`, `session/prune`, `session/steer`, `session/interrupt`, `workflow/*`, `fleet/*`, `steer`, `approve`, `cancel`, plus `status` and `ping`. Op table at `supervision/boot_control.py:690-800`. |
-| CLI read path | `extension/src/kaizenCli.ts:82` | `kaizen.py` then `command_dispatch/records.py:277-283` | Zero-process reads that must work with the engine stopped: `session-list`, `session-events-read`, `session-model-io` for C7/C8/C10, plus `K2`, `Q11 --action status`, `Q12 --action status`, `C11 --action check`, `C3`. |
+| Explicit CLI read path | `extension/src/kaizenCli.ts:82` | `kaizen.py` then `command_dispatch/records.py:277-283` | One-shot user-initiated reads that must work with the engine stopped: `session-list`, `session-events-read`, and `session-model-io` for C7/C8/C10, plus `K2`, `Q11 --action status`, `Q12 --action status`, `C11 --action check`, and `C3`. Automatic initialization and polling never use this process-spawning path. |
 | Process spawn | `extension/src/engineSupervisor.ts:255` and `extension/src/startDaemon.ts:45` | `orchestration/daemon_cli.py` | Starting the on-demand engine as a child, or the visible user-stoppable terminal daemon. Argv is exactly `kaizen.py daemon run --workspace-root <root>`. |
 | Stdin bridge | `extension/src/kaizenCli.ts` `kaizenStdinCommand`, called from `composerProfileStoreClient.ts:3` | `composer_profile_store.py` via `records.py:273-276` | One bounded JSON object on stdin, so Profile transfer passphrases never appear in argv, environment, or a temporary file. |
 
@@ -160,7 +163,7 @@ The webview never crosses the process boundary. It has no Node and no VS Code AP
 
 Skills live in the external skills store; `.agents/skills` and `.claude/skills` are optional host-native surfaces. Edit the canonical store, not a copied mirror. The lifecycle axes (publication, host policy, surface validation) are defined in `Kaizen_System.md` section 7.
 
-`SK7` requires one explicit `codex` or `claude` host, searches the latest validated project snapshot, rechecks the live `SKILL.md` and whole-package hashes, and returns full instructions without writing telemetry only when the selected-host surface is correct and its policy is `on`; every other state is excluded with a portable reason. Before bootstrap it returns an explicit unavailable result rather than forcing a write. Bootstrap sequence: `K1` for a fresh database; when upgrading an existing schema-v1 database, run `K1`, inspect `K2`, and use owner-approved `K1 --restamp-manifest` only when `schema_ok` is true and `manifest_match` is false from a known additive update; then `SK6 --action plan` and apply only after reviewing that plan.
+`SK7` requires one explicit `codex` or `claude` host, searches the latest validated project snapshot, rechecks the live `SKILL.md` and whole-package hashes, and returns full instructions without writing telemetry only when the selected-host surface is correct and its policy is `on`; every other state is excluded with a portable reason. Before bootstrap it returns an explicit unavailable result rather than forcing a write. Bootstrap sequence: `K1` for a fresh database; on an existing database, run `K1` to apply missing declared objects and reconcile identity-only drift in one transaction, then inspect `K2`. Use owner-approved `K1 --restamp-manifest` only for an explicitly reviewed identity repair after live objects classify with no missing or divergent shape; then run `SK6 --action plan` and apply only after reviewing that plan.
 
 The management surface:
 
@@ -197,7 +200,7 @@ The one-file installers and their helper scripts all live in this `setup/` folde
 - Skills are optional and ship empty: `setup/link-skills.ps1` / `setup/link-skills.sh` clone a skills store you choose and link it into `.agents/skills` + `.claude/skills`.
 - `setup/SetDevRoot.cmd` sets only the `DEVROOT` user environment variable.
 
-Duplicated projects choose extension source ownership during installation: Windows uses `-ExtensionMode link|copy` with `-ExtensionId` and `-ExtensionDisplayName` for copy mode; POSIX uses `--extension-mode`, `--extension-id`, and `--extension-display-name`. The action-free plan reports project state (`ABSENT`, `MANAGED`, or `FOREIGN`), extension state, and the exact create/no-op/convert/deny action; without an explicit plan-JSON path it performs zero writes beneath `DEVROOT`. Duplicate apply on either platform shows the resolved topology and requires interactive confirmation or explicit `-AssumeYes` / `--assume-yes`; no-prompt/no-input alone cannot authorize mutation. Source discovery prefers the explicitly named project, otherwise accepts one eligible renamed direct child including a dot-prefixed child, and denies ambiguity. A matching managed rerun preserves copied docs/setup, wrappers, DB, skills, workspace files, copied extension customization, and the retained recovery link described below. Link-to-copy builds and validates a filtered sibling stage, exclusively renames the active master link to a random sibling quarantine, verifies the moved object, and only then commits the copy; an occupied destination preserves both the racer and quarantine and reports `RECOVERY REQUIRED`. After success the installer retains exactly one dot-prefixed inactive `.extension.ak-link-*` exact-master recovery link, prints its path and purpose, and creates no additional artifact on a warm `NOOP_COPY` rerun. Portable handle-bound deletion is unavailable across supported Windows, Linux, and macOS paths, so automatic pathname deletion would reopen a swap race; cleanup of this inactive recovery artifact is therefore an explicit owner-controlled filesystem action. Copy-to-link is denied. Copy mode requires an ID and display name distinct from the master and every valid visible or dot-prefixed direct-child `DEVROOT/<project>/extension/package.json`; a present manifest in an enumerated direct-child project fails closed when malformed, unreadable, or colliding, and foreign/reparse target topology also fails closed. This bounded direct-child manifest scan is the portable preflight authority: installers never inspect or write VS Code profiles, so confirm the copied `publisher.name` at VSIX install time because an already-installed identical ID is a replacement, not a side-by-side extension. The installer writes only the exact flat master pointer `{"version":1,"masterProject":"$DEVROOT/<folder>"}` beneath `DEVROOT/agent-kaizen-setup/`. The resolved `kaizenRoot` owns the toolkit, database, provider runtime, protocol, and daemon terminal; the open `workspaceRoot` remains authoritative for source/context/diff targets, process working directory, and workspace policy.
+Duplicated projects choose extension source ownership during installation: Windows uses `-ExtensionMode link|copy` with `-ExtensionId` and `-ExtensionDisplayName` for copy mode; POSIX uses `--extension-mode`, `--extension-id`, and `--extension-display-name`. The action-free plan reports project state (`ABSENT`, `MANAGED`, or `FOREIGN`), extension state, and the exact create/no-op/convert/deny action; without an explicit plan-JSON path it performs zero writes beneath `DEVROOT`. Duplicate apply on either platform shows the resolved topology and requires interactive confirmation or explicit `-AssumeYes` / `--assume-yes`; no-prompt/no-input alone cannot authorize mutation. Source discovery prefers the explicitly named project, otherwise accepts one eligible renamed direct child including a dot-prefixed child, and denies ambiguity. A matching managed rerun preserves copied docs/setup, wrappers, DB, skills, workspace files, copied extension customization, and the retained recovery link described below. Link-to-copy builds and validates a filtered sibling stage, exclusively renames the active master link to a random sibling quarantine, verifies the moved object, and only then commits the copy; an occupied destination preserves both the racer and quarantine and reports `RECOVERY REQUIRED`. After success the installer retains exactly one dot-prefixed inactive `.extension.ak-link-*` exact-master recovery link, prints its path and purpose, and creates no additional artifact on a warm `NOOP_COPY` rerun. Portable handle-bound deletion is unavailable across the implemented Windows, Linux, and macOS installer paths, so automatic pathname deletion would reopen a swap race; cleanup of this inactive recovery artifact is therefore an explicit owner-controlled filesystem action. Copy-to-link is denied. Copy mode requires an ID and display name distinct from the master and every valid visible or dot-prefixed direct-child `DEVROOT/<project>/extension/package.json`; a present manifest in an enumerated direct-child project fails closed when malformed, unreadable, or colliding, and foreign/reparse target topology also fails closed. This bounded direct-child manifest scan is the portable preflight authority: installers never inspect or write VS Code profiles, so confirm the copied `publisher.name` at VSIX install time because an already-installed identical ID is a replacement, not a side-by-side extension. The installer writes only the exact flat master pointer `{"version":1,"masterProject":"$DEVROOT/<folder>"}` beneath `DEVROOT/agent-kaizen-setup/`. The resolved `kaizenRoot` owns the toolkit, database, provider runtime, protocol, and daemon terminal; the open `workspaceRoot` remains authoritative for source/context/diff targets, process working directory, and workspace policy.
 
 Installer UX contract:
 
@@ -220,7 +223,7 @@ Windows flags:
 
 ```powershell
 setup\Install-Agent-Kaizen.cmd X:\dev -ListSteps -NoPause
-setup\Install-Agent-Kaizen.cmd X:\dev -PlanOnly -NoNetwork -NoExternalActions -NoUserEnvWrites -EmitPlanJson X:\dev\agent-kaizen\AI\work\installer-plan.json -NoPause
+setup\Install-Agent-Kaizen.cmd X:\dev -PlanOnly -NoNetwork -NoExternalActions -NoUserEnvWrites -EmitPlanJson X:\dev\agent-kaizen\AI\work\<run-id>\installer\installer-plan.json -NoPause
 setup\Install-Agent-Kaizen.cmd X:\dev -SelfTest -NoNetwork -NoExternalActions -NoUserEnvWrites -NoPause
 setup\Install-Agent-Kaizen.cmd X:\dev -WithClaudeRuntime
 setup\Install-Agent-Kaizen.cmd X:\dev -NoPrompt -GitMode managed -GhMode managed
@@ -236,7 +239,7 @@ Linux/macOS flags:
 
 ```sh
 bash setup/install-agent-kaizen.sh "$HOME/dev" --list-steps
-bash setup/install-agent-kaizen.sh "$HOME/dev" --plan-only --no-network --no-external-actions --no-user-env-writes --emit-plan-json "$HOME/dev/agent-kaizen/AI/work/installer-plan.json"
+bash setup/install-agent-kaizen.sh "$HOME/dev" --plan-only --no-network --no-external-actions --no-user-env-writes --emit-plan-json "$HOME/dev/agent-kaizen/AI/work/<run-id>/installer/installer-plan.json"
 bash setup/install-agent-kaizen.sh "$HOME/dev" --self-test --no-network --no-external-actions --no-user-env-writes --no-input
 bash setup/install-agent-kaizen.sh "$HOME/dev" --with-claude-runtime
 bash setup/setup.sh "$HOME/dev" --pyturso-wheel-url <https-wheel-url> --pyturso-wheel-sha256 <64-hex-sha256>

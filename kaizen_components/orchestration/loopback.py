@@ -15,9 +15,8 @@ request must carry the shared ``token`` (minted at daemon start, stored owner-on
 the runtime dir) or it is rejected with ``DENIED_LOOPBACK_AUTH`` -- this is the auth teeth
 the exit criteria (6) assert.
 
-The token file MUST NOT land in a redirected TEMP: ``paths.ensure_runtime_dirs`` rewrites
-TEMP/TMP/TMPDIR at import time, so we anchor everything under the repo's own
-``AI/work/orchestration/runtime/`` (inside gitignored ``AI/work``), never ``tempfile``.
+The token file MUST NOT follow ambient TEMP/TMP/TMPDIR, so every endpoint is anchored under the
+repo's process-owned ``AI/runtime/orchestration/runtime/`` plane, never ``tempfile``.
 """
 
 from __future__ import annotations

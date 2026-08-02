@@ -7,6 +7,7 @@ from tests._supervisor_support import (
     REPO_ROOT,
     ThreadingHTTPServer,
     _LocalPlatformHandler,
+    _allocate_supervisor_fixture,
     json,
     kaizen,
     mock,
@@ -20,8 +21,7 @@ from tests._supervisor_support import (
 class LocalPlatformBackendTestPart1:
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="kaizen-local-platform-"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.root = _allocate_supervisor_fixture(self, "supervisor_local_platform")
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _LocalPlatformHandler)
         self.server.daemon_threads = True
         self.server.requests = []
@@ -34,6 +34,7 @@ class LocalPlatformBackendTestPart1:
         self.addCleanup(self._stop_server)
         self.base_url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
         self.supervisor = supervisor_module.Supervisor(self.root)
+        self.addCleanup(self.supervisor.shutdown)
 
     def _stop_server(self) -> None:
         self.server.shutdown()
@@ -65,6 +66,7 @@ class LocalPlatformBackendTestPart1:
             ])
             self.supervisor._capabilities_built_at = supervisor_module.time.monotonic()
             self.supervisor._loopback = mock.sentinel.loopback
+            self.addCleanup(setattr, self.supervisor, "_loopback", None)
             response = self.supervisor._handle_session_capabilities({})
 
             local = response["engines"][0]
@@ -357,7 +359,7 @@ class EngineRegistrationTestPart1:
         import subprocess
 
         root = Path(tempfile.mkdtemp(prefix="kaizen-m8-"))
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, root)
         self.assertEqual(kaizen(root, "K1")[0], 0)
         body = (
             "sup = Supervisor(); sup.boot()\n"

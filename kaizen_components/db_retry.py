@@ -45,7 +45,14 @@ def rollback_quietly(conn: Any) -> None:
 
 
 def with_retry(connect: Callable[[], Any], operation: Callable[[Any, int], Any]) -> Any:
-    """Public contract: opens a FRESH conn per attempt via `connect`, runs `operation(conn, attempt)` inside BEGIN IMMEDIATE/COMMIT, rolls back + closes on failure, retries only when `is_retryable`, sleeps `retry_delay` between non-final attempts, and on exhaustion (ATTEMPTS) raises `KaizenDenied("DENIED_DB_WRITE_RETRY_EXHAUSTED", ...)` chained from the last error. Note `operation` may run up to ATTEMPTS times and must be safe to re-run (attempt index is provided for idempotency). Currently documented only at the caller `db.py:write_tx`."""
+    (
+        """Public contract: opens a FRESH conn per attempt via `connect`, runs `operation(conn, attempt)` """
+        """inside BEGIN IMMEDIATE/COMMIT, rolls back + closes on failure, retries only when `is_retryable`, """
+        """sleeps `retry_delay` between non-final attempts, and on exhaustion (ATTEMPTS) raises """
+        """`KaizenDenied("DENIED_DB_WRITE_RETRY_EXHAUSTED", ...)` chained from the last error. Note `operation` """
+        """may run up to ATTEMPTS times and must be safe to re-run (attempt index is provided for """
+        """idempotency). Currently documented only at the caller `db.py:write_tx`."""
+    )
     started = time.monotonic()
     errors: list[str] = []
     for attempt in range(1, ATTEMPTS + 1):

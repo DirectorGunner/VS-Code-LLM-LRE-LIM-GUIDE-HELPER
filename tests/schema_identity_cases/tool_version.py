@@ -332,16 +332,8 @@ class SchemaIdentityPart:
 
     # --- the quiet failure mode this change must not be mistaken for ------------------------------
 
-    def test_a_declared_object_k1_cannot_apply_leaves_the_stamp_stale_with_writes_open(self):
-        """Pinned, not fixed: only ``blocking`` denies, and ``missing`` is not blocking.
-
-        The MISSING class is the one place where the two verdicts disagree in the quiet direction.
-        ``reconcilable`` is false, so ``K1`` skips the restamp; ``blocking`` is false, so
-        ``ensure_schema`` lets every write through. The stamp then stays stale indefinitely with the
-        database open for business, and nothing in the K1 payload says so out loud. That is a real
-        state, reachable independently of task 4.1, and this case exists so it cannot change -- in
-        either direction -- without a test saying so.
-        """
+    def test_a_declared_object_k1_cannot_apply_leaves_the_stamp_stale_and_writes_denied(self):
+        """A missing declared object remains a K1-required write denial after K1 cannot apply it."""
 
         table, column = UNREPAIRABLE_COLUMN
         direct_sql(
@@ -363,7 +355,9 @@ class SchemaIdentityPart:
         self.assertIn(UNREPAIRABLE_COLUMN, classify_file(self._db_path()).missing_columns)
 
         write_rc, write_payload = self._write("stale-stamp write")
-        self.assertEqual(write_rc, 0, write_payload)
+        self.assertEqual(write_rc, 2, write_payload)
+        self.assertEqual(write_payload.get("code"), "DENIED_SCHEMA_STATUS", write_payload)
+        self.assertIn("run K1", write_payload.get("required_action", ""), write_payload)
         self.assertEqual(stored_manifest_hash(self._db_path()), STALE_HASH)
 
         rc, k2 = self.kz("K2")

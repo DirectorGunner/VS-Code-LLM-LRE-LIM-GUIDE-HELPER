@@ -199,7 +199,7 @@ MATRIX: tuple[Row, ...] = (
             "tests.recovery_drill_cases.schema_and_source:SchemaAndSourceDrills",
             "tests.recovery_drill_cases.shards_and_process:ShardAndProcessDrills",
             "tests.recovery_drill_cases.interruption_and_rollback:InterruptionAndRollbackDrills",
-            "tests.test_db_backup:RestoreApplyInterruptionTest",
+            "tests.db_backup_cases.restore_apply_cases:RestoreApplyInterruptionCases",
             "tests.db_recovery.plan_determinism:RestorePlanDeterminismPart",
             "tests.db_recovery.path_refusal:RestorePlanPathRefusalPart",
             "tests.db_recovery.hash_and_schema_refusal:RestorePlanHashAndSchemaRefusalPart",
@@ -401,6 +401,40 @@ def module_level_imports(dotted: str) -> dict[str, tuple[str, str]]:
     return bindings
 
 
+def module_aliases(dotted: str) -> dict[str, str]:
+    """Map imported local module aliases to their exact ``tests`` module."""
+    parsed = tree(dotted)
+    bindings: dict[str, str] = {}
+    if parsed is None:
+        return bindings
+    for node in parsed.body:
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").startswith("tests"):
+            for alias in node.names:
+                candidate = f"{node.module}.{alias.name}"
+                if tree(candidate) is not None:
+                    bindings[alias.asname or alias.name] = candidate
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("tests.") and alias.asname and tree(alias.name) is not None:
+                    bindings[alias.asname] = alias.name
+    return bindings
+
+
+def _base_reference(dotted: str, base: ast.expr) -> tuple[str, str] | None:
+    """Resolve one local or imported class base without importing test modules."""
+    if isinstance(base, ast.Name):
+        if class_node(dotted, base.id) is not None:
+            return dotted, base.id
+        origin = module_level_imports(dotted).get(base.id)
+        if origin is not None and class_node(*origin) is not None:
+            return origin
+    if isinstance(base, ast.Attribute) and isinstance(base.value, ast.Name):
+        origin_module = module_aliases(dotted).get(base.value.id)
+        if origin_module is not None and class_node(origin_module, base.attr) is not None:
+            return origin_module, base.attr
+    return None
+
+
 def is_test_case(dotted: str, name: str, seen: frozenset[str] = frozenset()) -> bool:
     """Report whether a class is a ``unittest.TestCase``, following bases across tests modules."""
     key = f"{dotted}:{name}"
@@ -414,16 +448,35 @@ def is_test_case(dotted: str, name: str, seen: frozenset[str] = frozenset()) -> 
         spelled = _base_name(base)
         if spelled == "TestCase":
             return True
-        if spelled is None:
-            continue
-        if class_node(dotted, spelled) is not None:
-            if is_test_case(dotted, spelled, seen):
-                return True
-            continue
-        origin = module_level_imports(dotted).get(spelled)
+        origin = _base_reference(dotted, base)
         if origin is not None and is_test_case(origin[0], origin[1], seen):
             return True
     return False
+
+
+def inherits_from(
+    dotted: str,
+    name: str,
+    target_dotted: str,
+    target_name: str,
+    seen: frozenset[str] = frozenset(),
+) -> bool:
+    """Report whether one statically declared class derives from another."""
+    key = f"{dotted}:{name}"
+    target = f"{target_dotted}:{target_name}"
+    if key == target:
+        return True
+    if key in seen:
+        return False
+    node = class_node(dotted, name)
+    if node is None:
+        return False
+    seen = seen | {key}
+    return any(
+        origin is not None
+        and inherits_from(origin[0], origin[1], target_dotted, target_name, seen)
+        for origin in (_base_reference(dotted, base) for base in node.bases)
+    )
 
 
 def root_lane_modules() -> tuple[str, ...]:
@@ -453,17 +506,17 @@ def mounts(selector: str) -> tuple[Mount, ...]:
             for local, origin in module_level_imports(lane_module).items()
             if origin == (dotted, class_name)
         ]
-        if not bound:
-            continue
         lane = LANE_OF_MODULE[lane_module.split(".", 1)[1]]
-        if is_test_case(dotted, class_name):
+        if bound and is_test_case(dotted, class_name):
             found.append(Mount(lane, lane_module, "imported"))
             continue
         parsed = tree(lane_module)
         composed = [
             node.name
             for node in (parsed.body if parsed else [])
-            if isinstance(node, ast.ClassDef) and any(_base_name(base) in bound for base in node.bases)
+            if isinstance(node, ast.ClassDef)
+            and is_test_case(lane_module, node.name)
+            and inherits_from(lane_module, node.name, dotted, class_name)
         ]
         if composed:
             found.append(Mount(lane, lane_module, f"composed into {composed[0]}"))
