@@ -1,9 +1,10 @@
 #!/usr/bin/env python
-"""Seed the model-candidate registry (evals/model-candidates.json) into source_locks via S1.
+"""Seed a private model-candidate research manifest into source_locks via S1.
 
 Idempotent: skips candidates whose exact source_id already exists (checked with S2). Use --dry-run
 to print planned actions without writing; it still performs read-only S2 existence probes. Respects
-KAIZEN_REPO_ROOT (inherited by the kaizen.py subprocesses)."""
+KAIZEN_REPO_ROOT (inherited by the kaizen.py subprocesses). The default manifest is the ignored
+user/files/model-candidates.json; --manifest supports explicit scratch fixtures."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = REPO_ROOT / "evals" / "model-candidates.json"
+DEFAULT_MANIFEST = REPO_ROOT / "user" / "files" / "model-candidates.json"
 KAIZEN = REPO_ROOT / "kaizen.py"
 
 
@@ -45,15 +46,16 @@ def main(argv: list[str] | None = None) -> int:
     """Seed missing candidates via S1, honoring dry-run; return 1 on failure or 2 on bad input."""
     parser = argparse.ArgumentParser(description="Seed the model-candidate registry into source_locks.")
     parser.add_argument("--dry-run", action="store_true", help="print planned actions without writing")
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST, help="private research manifest")
     args = parser.parse_args(argv)
 
     try:
-        data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        data = json.loads(args.manifest.read_text(encoding="utf-8"))
         candidates = data["candidates"]
         if not isinstance(candidates, list):
             raise TypeError("'candidates' must be a list")
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
-        print(f"manifest error: {MANIFEST}: {exc}", file=sys.stderr)
+        print(f"manifest error: {args.manifest}: {exc}", file=sys.stderr)
         return 2
     created = skipped = failed = 0
     for cand in candidates:

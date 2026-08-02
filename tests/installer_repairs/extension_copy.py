@@ -142,12 +142,12 @@ for ($index = 0; $index -lt $sentinels.Count; $index++) {
     New-Item -ItemType Directory -Path (Split-Path -Parent $sentinels[$index]) -Force | Out-Null
     Write-Utf8NoBom -Path $sentinels[$index] -Content ("sentinel-{0}`n" -f $index)
 }
-$before = @($sentinels | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash })
+$before = @($sentinels | ForEach-Object { Get-AkFileSha256 -Path $_ })
 $script:SourceProject = $warm.Master
 $script:DuplicateName = Split-Path -Leaf $warm.Target
 $script:ExtensionMode = 'link'
 Invoke-AkDuplication
-$after = @($sentinels | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash })
+$after = @($sentinels | ForEach-Object { Get-AkFileSha256 -Path $_ })
 $warmPreserved = (($before -join ',') -eq ($after -join ','))
 
 $failure = New-AkManagedFixture -Name 'stagefail' -WithExtensionLink

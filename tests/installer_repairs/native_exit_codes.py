@@ -376,7 +376,7 @@ exit 0
         artifact.write_bytes(b"MZ" + (b"\0" * 4096))
         body = r'''
 $uri = 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe'
-$digest = (Get-FileHash -LiteralPath $env:AK_TEST_ARTIFACT -Algorithm SHA256).Hash.ToLowerInvariant()
+$digest = Get-AkFileSha256 -Path $env:AK_TEST_ARTIFACT
 Write-AkDownloadRecord -OutFile $env:AK_TEST_ARTIFACT -Uri $uri -Sha256 $digest
 $roundTrip = Read-AkDownloadRecordDigest -OutFile $env:AK_TEST_ARTIFACT -Uri $uri
 if ($roundTrip -ne $digest) { Write-Output ('__AK_ROUNDTRIP_FAILED__:' + $roundTrip); exit 60 }
@@ -401,7 +401,7 @@ exit 0
         record = download.index("Write-AkDownloadRecord")
         # Declared after promotion, so the record only ever describes bytes that reached the cache.
         self.assertLess(promote, record, "the digest must be declared for the promoted artifact")
-        self.assertIn("Get-FileHash -LiteralPath $OutFile -Algorithm SHA256", download)
+        self.assertIn("Get-AkFileSha256 -Path $OutFile", download)
         # And the cache branch consults that declaration before it can print "already downloaded".
         self.assertLess(download.index("Read-AkDownloadRecordDigest"), download.index("already downloaded"))
 

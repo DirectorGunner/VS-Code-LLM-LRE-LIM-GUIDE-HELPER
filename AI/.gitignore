@@ -1,10 +1,14 @@
 *
 !.gitignore
+!db/
 !generation/
-!work/
 !runtime/
+!support_scripts_work/
+!work/
+!db/.gitignore
 !generation/.gitignore
-!work/.gitignore
 !runtime/.gitignore
+!support_scripts_work/.gitignore
+!work/.gitignore
 # AI/vc is a local-only staging area for skill content (verbatim third-party docs + scratch).
 # It stays on disk but is never tracked or published — the `*` rule above ignores it.

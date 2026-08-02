@@ -53,8 +53,10 @@ function Get-AkExternalGhCandidates {
 }
 
 function Select-AkGitAndGhSources {
-    $gitCandidates = @(Get-AkExternalGitCandidates)
-    if (-not $script:GitModeExplicit -and [string]::IsNullOrWhiteSpace($script:GitPath) -and (Test-AkCanPrompt)) {
+    $canPrompt = Test-AkCanPrompt
+    $gitCandidates = @()
+    if ($canPrompt -or $script:GitMode -eq 'external') { $gitCandidates = @(Get-AkExternalGitCandidates) }
+    if (-not $script:GitModeExplicit -and [string]::IsNullOrWhiteSpace($script:GitPath) -and $canPrompt) {
         Write-Host ''
         Write-Host 'Git is the required version-control CLI Agent Kaizen uses to clone and update repositories.'
         Write-Host ("The default is an Agent Kaizen-managed PortableGit copy under: {0}" -f $script:GitRoot)
@@ -90,8 +92,9 @@ function Select-AkGitAndGhSources {
         $script:GitProvenance = 'Agent Kaizen-managed PortableGit'
     }
 
-    $ghCandidates = @(Get-AkExternalGhCandidates)
-    if (-not $script:GhModeExplicit -and [string]::IsNullOrWhiteSpace($script:GhPath) -and (Test-AkCanPrompt)) {
+    $ghCandidates = @()
+    if ($canPrompt -or $script:GhMode -eq 'external') { $ghCandidates = @(Get-AkExternalGhCandidates) }
+    if (-not $script:GhModeExplicit -and [string]::IsNullOrWhiteSpace($script:GhPath) -and $canPrompt) {
         Write-Host ''
         Write-Host 'GitHub CLI (gh) is separate from Git and GitHub Desktop. It supports GitHub authentication, pull requests, issues, Actions, and APIs.'
         Write-Host 'Installing gh does not sign you in. GitHub Desktop never satisfies this component.'

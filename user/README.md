@@ -6,7 +6,7 @@ Save durable user-facing artifacts here, **never** in `AI/work/`, which is reser
 
 ## Layout
 
-- **`user/files/`** — durable user-provided or user-facing files that do not belong in generated output or task scratch.
-- **`user/plans/`** — implementation plans and specs you want to keep (e.g. the plan behind a multi-step build).
+- **`files/`** — durable user-provided or user-facing files that do not belong in generated output or task scratch.
+- **`plans/`** — implementation plans and specs you want to keep (e.g. the plan behind a multi-step build).
 
 Each present subfolder carries its own `.gitignore` (ignore contents, keep the folder + its `.gitignore`). Retired prompt-builder output directories are not part of the current layout. The full operating model is in [`SETUP.md`](../setup/SETUP.md).

@@ -43,9 +43,10 @@ class ClaudeRuntimeSelectorTest(unittest.TestCase):
         env["DEVROOT"] = str(self.root / "environment-devroot")
         return subprocess.run(
             [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(self.payload), *args],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=60,
             env=env,
         )
 
@@ -153,7 +154,14 @@ try {
         ]
         if no_network:
             args.append("-NoNetwork")
-        return subprocess.run(args, capture_output=True, text=True, timeout=30, env=env)
+        return subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
 
     def _calls(self) -> list[str]:
         return self.calls.read_text(encoding="utf-8").splitlines() if self.calls.exists() else []

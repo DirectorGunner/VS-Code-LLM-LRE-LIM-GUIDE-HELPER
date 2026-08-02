@@ -134,7 +134,7 @@ function Get-AkDuplicateProjectState {
             if (-not (Test-AkExactLink -LinkPath $targetItemPath -Target $sourceItemPath)) { return 'FOREIGN' }
         } elseif ($sourceItem.PSIsContainer -or $candidate.PSIsContainer) {
             return 'FOREIGN'
-        } elseif ((Get-FileHash -LiteralPath $sourceItemPath -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $targetItemPath -Algorithm SHA256).Hash) {
+        } elseif ((Get-AkFileSha256 -Path $sourceItemPath) -ne (Get-AkFileSha256 -Path $targetItemPath)) {
             return 'FOREIGN'
         }
     }

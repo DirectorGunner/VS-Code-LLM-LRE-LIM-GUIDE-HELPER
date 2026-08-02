@@ -243,6 +243,24 @@ function Move-AkRejectedDownload {
     return $rejected
 }
 
+function Get-AkFileSha256 {
+    # Do not depend on Get-FileHash module discovery: Windows PowerShell child processes can inherit
+    # a module path from another host that does not expose that command.
+    param([Parameter(Mandatory)][string] $Path)
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        if ($null -eq $hasher) { throw 'The platform could not create a SHA-256 implementation.' }
+        try {
+            return ([BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $hasher.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 function Assert-AkFileSha256 {
     param(
         [Parameter(Mandatory)][string] $Path,
@@ -250,7 +268,7 @@ function Assert-AkFileSha256 {
         [string] $Label = 'download'
     )
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "$Label was not downloaded: $Path" }
-    $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actual = Get-AkFileSha256 -Path $Path
     $expected = $ExpectedSha256.ToLowerInvariant()
     if ($actual -ne $expected) {
         $reason = "SHA-256 mismatch for $Label (expected $expected, actual $actual)"
@@ -478,7 +496,7 @@ function Invoke-AkDownload {
     }
     # Reporting the digest is what makes an unpinnable artifact pinnable: an operator who wants a
     # reproducible install pins the value this run observed rather than hunting for one upstream.
-    $promotedSha = (Get-FileHash -LiteralPath $OutFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    $promotedSha = Get-AkFileSha256 -Path $OutFile
     Write-AkDownloadRecord -OutFile $OutFile -Uri $Uri -Sha256 $promotedSha
     Add-Content -LiteralPath $downloadLog -Value ("RECORDED SHA256: {0}" -f $promotedSha) -Encoding UTF8
     Write-Ok "$Label downloaded and validated: $OutFile (sha256 $promotedSha)"

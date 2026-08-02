@@ -1,11 +1,7 @@
 *
 !.gitignore
 !README.md
+!files/
 !plans/
-!prompts-given/
-!prompt-results-logs/
-!user-generated-prompts/
+!files/.gitignore
 !plans/.gitignore
-!prompts-given/.gitignore
-!prompt-results-logs/.gitignore
-!user-generated-prompts/.gitignore

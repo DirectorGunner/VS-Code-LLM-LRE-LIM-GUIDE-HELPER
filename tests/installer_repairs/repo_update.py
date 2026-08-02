@@ -353,6 +353,27 @@ exit 0
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("__AK_INTERACTIVE_SELECTION_OK__", result.stdout)
 
+    def test_noninteractive_managed_defaults_do_not_scan_external_tool_sources(self) -> None:
+        body = r'''
+$script:GitModeExplicit = $false
+$script:GhModeExplicit = $false
+$script:GitMode = 'managed'
+$script:GhMode = 'managed'
+$script:GitPath = $null
+$script:GhPath = $null
+function Test-AkCanPrompt { return $false }
+function Get-AkExternalGitCandidates { throw '__AK_GIT_SCAN__' }
+function Get-AkExternalGhCandidates { throw '__AK_GH_SCAN__' }
+try { Select-AkGitAndGhSources } catch { Write-Output ('__AK_SELECTION_ERROR__:' + $_.Exception.Message); exit 97 }
+if ($script:GitProvenance -ne 'Agent Kaizen-managed PortableGit') { exit 98 }
+if ($script:GhProvenance -ne 'Agent Kaizen-managed GitHub CLI') { exit 99 }
+Write-Output '__AK_MANAGED_SELECTION_NO_SCAN__'
+exit 0
+'''
+        result = self._run_harness(body)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("__AK_MANAGED_SELECTION_NO_SCAN__", result.stdout)
+
     def test_process_path_keeps_managed_git_and_gh_ahead_of_external_tools(self) -> None:
         devroot = self.root / "path-devroot"
         managed_git_dir = devroot / "Git" / "cmd"

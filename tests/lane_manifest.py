@@ -52,6 +52,7 @@ CORE_MODULES = {
     "test_provider_io",
     "test_retired_product_absence",
     "test_redaction",
+    "test_repository_structure",
     "test_release_cleanup",
     "test_release_validation",
     "test_schema",

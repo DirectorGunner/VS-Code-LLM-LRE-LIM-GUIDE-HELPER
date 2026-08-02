@@ -1,5 +1,23 @@
 # Shared bounded download implementation.
 
+function Get-AkFileSha256 {
+    # Keep hashing available even when Windows PowerShell inherits a module path that omits
+    # Get-FileHash. The .NET cryptography API is part of the PowerShell 5.1 runtime contract.
+    param([Parameter(Mandatory=$true)][string]$Path)
+    $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+    try {
+        $hasher = [System.Security.Cryptography.SHA256]::Create()
+        if ($null -eq $hasher) { throw 'The platform could not create a SHA-256 implementation.' }
+        try {
+            return ([System.BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $hasher.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 function Invoke-AkDownload {
     # Stream through a partial file, validate supplied length/hash and server length, then atomically promote; cached files are reused unless Force.
     param(
@@ -18,7 +36,7 @@ function Invoke-AkDownload {
             throw "Cached download length mismatch for ${OutFile}: expected $ExpectedLength, observed $($existing.Length)."
         }
         if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
-            $existingHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $OutFile -ErrorAction Stop).Hash
+            $existingHash = Get-AkFileSha256 -Path $OutFile
             if ($existingHash -ine $ExpectedSha256) { throw "Cached download SHA-256 mismatch for ${OutFile}." }
         }
         Write-Host ("Already downloaded: {0}" -f $OutFile) -ForegroundColor Green
@@ -88,7 +106,7 @@ function Invoke-AkDownload {
             throw "Download length mismatch for ${Uri}: expected $ExpectedLength bytes, received $($download.Length)."
         }
         if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
-            $observedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $partial -ErrorAction Stop).Hash
+            $observedHash = Get-AkFileSha256 -Path $partial
             if ($observedHash -ine $ExpectedSha256) { throw "Download SHA-256 mismatch for ${Uri}." }
         }
         Move-Item -LiteralPath $partial -Destination $OutFile -Force

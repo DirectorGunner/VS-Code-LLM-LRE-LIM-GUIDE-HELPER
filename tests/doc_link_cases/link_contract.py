@@ -70,7 +70,7 @@ FILE_SUFFIXES = frozenset({
 # Targets under a root that is gitignored or generated: legitimately absent on a fresh clone, so their
 # absence proves nothing. One line of justification each, as required of every exemption in this module.
 IGNORED_ROOTS = (
-    "AI/",            # agent working tree; `AI/.gitignore` ignores everything but three placeholder files
+    "AI/",            # agent state roots; only their structural `.gitignore` files are published
     ".claude/",       # local agent state; `.claude/skills/*` are directory junctions into the external store
     ".agents/",       # same store, second mirror; `.agents/skills/*` are junctions and are gitignored
     ".vscode/",       # local editor settings, gitignored
