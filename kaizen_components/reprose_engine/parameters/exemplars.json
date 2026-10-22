@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "kind": "reprose-exemplars",
+  "accepted_rewrites": [
+    {
+      "category": "one-sentence description",
+      "source": "Returns the Move Request ID for the current move",
+      "replacement": "Returns the Move Request ID for the active move",
+      "technique": "Swap one modifier synonym and keep the verb and the API noun phrase verbatim."
+    },
+    {
+      "category": "one-sentence description",
+      "source": "Gets the additional pin that was created at this index",
+      "replacement": "Retrieves the extra pin created at this index",
+      "technique": "Swap verb and adjective synonyms and drop the relative-clause scaffolding."
+    },
+    {
+      "category": "one-sentence description",
+      "source": "Returns the localized description as a string, for faster sorting",
+      "replacement": "Provides the localized description in string form to speed sorting",
+      "technique": "Recast the prepositional frames and never touch the noun phrase."
+    },
+    {
+      "category": "one-sentence description",
+      "source": "Returns the FText to use for a given schema category",
+      "replacement": "Gets the FText used for the specified schema category",
+      "technique": "Rotate verbs and determiners while the API type and the domain noun stay verbatim."
+    },
+    {
+      "category": "imperative command",
+      "source": "Remove all delegates",
+      "replacement": "Removes every delegate",
+      "technique": "Even a three-word cell changes: verb inflection plus a quantifier swap."
+    },
+    {
+      "category": "imperative command",
+      "source": "Set the position that controller should be looking at.",
+      "replacement": "Sets the position that the controller should look at.",
+      "technique": "Normalize to third person and simplify the progressive; the modality word stays verbatim."
+    },
+    {
+      "category": "imperative command",
+      "source": "Clears Focus, will also clear FocalPoint as a result",
+      "replacement": "Clears Focus and consequently clears FocalPoint.",
+      "technique": "Replace the comma splice with a conjunction; both identifiers stay untouched."
+    },
+    {
+      "category": "imperative command",
+      "source": "Switch task into continuous tracking mode: keep restarting move toward goal actor.",
+      "replacement": "Sets the task to continuous tracking, repeatedly restarting movement toward the goal actor.",
+      "technique": "Fold a colon-appended gloss into a participial clause and keep the iterative semantics."
+    },
+    {
+      "category": "advisory note",
+      "source": "Calculates raw, core value of decorator's condition. Should not include calling IsInversed",
+      "replacement": "Calculates the decorator condition's raw core value. Do not call IsInversed",
+      "technique": "Reorder the possessive around the fixed identifier; the prohibition stays a prohibition."
+    },
+    {
+      "category": "advisory note",
+      "source": "This function is intended to be overridden; sub-classes may return a pre-existing node, instead of a newly allocated one (for cases where only one instance of the node type can exist)",
+      "replacement": "This function is designed for subclass overrides; a subclass may return an existing node rather than allocate a new one, such as when only one instance of that node type can exist.",
+      "technique": "Recast passive intent as a design statement, keep the permission modal, and turn the parenthetical into a clause."
+    },
+    {
+      "category": "advisory note",
+      "source": "Trimmed the face with its natural limit curves (Iso UMin, ...). This function is called to trim untrimmed topological face. This function should not be called if the topological face already has a loop.",
+      "replacement": "Trims an untrimmed topological face with its natural limit curves (Iso UMin, ...). Do not call this function if the topological face already has a loop.",
+      "technique": "Merge the redundant middle sentence, preserve the parenthetical literal exactly, and keep the prohibition and its condition."
+    },
+    {
+      "category": "multi-sentence remarks",
+      "source": "Adds elements indicated by InOutDescriptor to the entity indicated by EntityHandle. The function also figures out which elements in InOutDescriptor are missing from the current composition of the given entity and then returns the resulting delta via InOutDescriptor. If InOutDescriptor indicates shared fragments to be added the caller is required to provide matching values for the indicated shared fragment types, via AddedSharedFragmentValues.",
+      "replacement": "Adds the elements in InOutDescriptor to EntityHandle. It identifies the elements in InOutDescriptor absent from that entity's current composition, then returns that delta through InOutDescriptor. When InOutDescriptor specifies shared fragments to add, the caller must supply matching values for those shared fragment types through AddedSharedFragmentValues.",
+      "technique": "Rewrite every verb and connective sentence by sentence; all four identifiers keep their count and role, and the obligation keeps its strength."
+    },
+    {
+      "category": "multi-sentence remarks",
+      "source": "Function called every frame on this ActorComponent. Override this function to implement custom logic to be executed every frame. Only executes if the component is registered, and also PrimaryComponentTick.bCanEverTick must be set to true.",
+      "replacement": "Function invoked each frame for this ActorComponent. Override it to implement custom logic that executes every frame. It runs only when the component is registered and PrimaryComponentTick.bCanEverTick is set to true.",
+      "technique": "Rotate verbs and preposition frames; the compound precondition keeps both conjuncts and the dotted identifier verbatim."
+    },
+    {
+      "category": "multi-sentence remarks",
+      "source": "Updates a cached set of blend samples according to internal parameters, blendspace position and a delta time. Used internally to GetAnimationPose(). Note that this function does not perform any filtering internally.",
+      "replacement": "Updates cached blend samples using internal parameters, blendspace position, and delta time. Used internally by GetAnimationPose(). It performs no internal filtering.",
+      "technique": "Compress the negated scaffolding into a direct negative; the negation is preserved exactly."
+    },
+    {
+      "category": "table cell",
+      "source": "Timeout (when looping infinitely, when we finish a loop we will check whether we have spent this time looping, if we have we will stop looping).",
+      "replacement": "Timeout (during infinite looping, each completed loop checks whether this duration has elapsed and stops when it has).",
+      "technique": "The rewrite stays inside the cell: the leading label word and the enclosing parentheses survive and the rambling chain becomes one conditional."
+    },
+    {
+      "category": "table cell",
+      "source": "True if we are adding to any existing duration, false if we are setting the duration (potentially invalidating an existing end time).",
+      "replacement": "True adds to any existing duration; false sets the duration, potentially invalidating an existing end time.",
+      "technique": "Keep the true/false contrast and both branches' consequences; no cell overflow and no new pipe characters."
+    },
+    {
+      "category": "negation and condition",
+      "source": "If true, the RootComponent's transform will not be updated when SetControlRotation() is called.",
+      "replacement": "When true, the RootComponent transform remains unchanged when SetControlRotation() runs.",
+      "technique": "Flip explicit negation to a semantically identical negative-state verb; the call identifier keeps its parentheses."
+    },
+    {
+      "category": "thread safety",
+      "source": "Rejects actions that would spawn nodes with thread safety characteristics that are incompatible with the specification of the containing graph",
+      "replacement": "Filters out actions that would spawn nodes whose thread-safety characteristics conflict with the containing graph's specification",
+      "technique": "Reorder the possessive chain and swap the incompatibility verb; the thread-safety qualifier is never dropped or softened."
+    },
+    {
+      "category": "split span",
+      "source": "Effectively adds | UAIResource_Logic | to the set of Claimed resources",
+      "replacement": "In effect, adds | UAIResource_Logic | to the collection of Claimed resources",
+      "technique": "The immutable token separates two spans. Write both halves as one sentence, then split at the token: the left half ends expecting its object and the right half begins with the preposition. Neither half restates the token."
+    }
+  ],
+  "moves_that_pass": [
+    {
+      "move": "verb rotation, noun preservation",
+      "detail": "Synonyms swap for verbs, adverbs, and connectives. API nouns, type names, member names, and dotted paths appear verbatim, the same number of times, in the same role."
+    },
+    {
+      "move": "modality survives verbatim or maps to an equal-strength equivalent",
+      "detail": "\"should\" stays \"should\"; \"is required to\" becomes \"must\"; a prohibition stays imperative. Never strengthen, weaken, or turn a directive into a description."
+    },
+    {
+      "move": "recast the grammar frame, not the content",
+      "detail": "Passive to active, \"If X\" to \"When X\", relative clause to participle, comma splice to conjunction. The set of facts stated stays bijective with the source."
+    },
+    {
+      "move": "negation changes surface form but never polarity or scope",
+      "detail": "\"will not be updated\" becomes \"remains unchanged\"; \"does not perform any filtering\" becomes \"performs no filtering\"."
+    },
+    {
+      "move": "compress filler, keep every condition",
+      "detail": "Scaffolding such as \"Note that this function\" collapses, but every precondition, branch, and consequence reappears, including both conjuncts of a compound precondition."
+    },
+    {
+      "move": "repair broken source grammar and merge redundant sentences",
+      "detail": "A malformed or repeated source sentence may become one clean sentence, as long as no fact is added or lost."
+    },
+    {
+      "move": "cell-bounded rewrites",
+      "detail": "A cell replacement is a drop-in cell: no pipes, no newlines, leading label words and enclosing parentheses preserved, length in the same range."
+    },
+    {
+      "move": "split spans authored as one sentence, then divided",
+      "detail": "The left fragment ends grammatically open and the right fragment continues from the immutable token. The token appears in neither half."
+    }
+  ],
+  "moves_that_fail": [
+    {
+      "move": "modality drift",
+      "detail": "\"Should return\" to \"Expected to return\", \"should have\" to \"must use\", an imperative to a declarative, or an instruction to a capability claim."
+    },
+    {
+      "move": "split-join defect",
+      "detail": "A half restates the immutable token and duplicates it after render, or the halves join without spacing around the token. Render left, token, right before submitting."
+    },
+    {
+      "move": "invented characterization",
+      "detail": "Adding a plausible but unsupported qualifier, such as describing endpoints as covering a standard range."
+    },
+    {
+      "move": "literal damage",
+      "detail": "A doubled space inside an all-caps literal, or a dropped keyword from a code declaration. Code spans and declarations are copied character-exact."
+    },
+    {
+      "move": "off-span claim",
+      "detail": "Stating a fact about a different function than the row describes."
+    }
+  ]
+}

@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Mapping, TYPE_CHECKING
+
 from ..claude_cli_support import ClaudeCliAdapterError
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters import ApprovalBrokerCallback, MutationGuard
+    from kaizen_components.orchestration.adapters.claude_cli_shared import ClaudeCliAdapterShared
+else:
+    ClaudeCliAdapterShared = object
 
-class ClaudeCliAdapterControlPart:
+
+class ClaudeCliAdapterControlPart(ClaudeCliAdapterShared):
 
     def steer(self, text: str) -> Mapping[str, Any]:
         del text
@@ -114,13 +122,5 @@ class ClaudeCliAdapterControlPart:
 
 
 __all__ = [
-    "CLAUDE_CLI_CANCELED",
-    "CLAUDE_CLI_CHILD_EXITED",
-    "DENIED_PROVIDER_IO_PERSISTENCE",
-    "MAX_LINE_BYTES",
-    "MAX_PROMPT_BYTES",
-    "MAX_STDERR_PAYLOAD_BYTES",
-    "MAX_TURN_PAYLOAD_BYTES",
-    "ClaudeCliAdapter",
-    "ClaudeCliAdapterError",
+    "ClaudeCliAdapterControlPart",
 ]

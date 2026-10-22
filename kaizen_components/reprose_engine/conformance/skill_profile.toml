@@ -1,0 +1,97 @@
+# The owner's skill conventions for this program: the entrypoint's exact shape, its front matter, the area routers,
+# the language selector, the topic catalogs, the template folders, the path limits and names, and the line limit.
+# They are this program's conventions, not Agent Skills requirements, and reprose work on documentation that is no
+# skill never needs them. Every conformance module reads them here, and none holds a copy.
+
+schema_version = 1
+
+# Physical lines, counted the same way for every reference, router, catalog, selector and entrypoint.
+max_lines = 100
+
+[paths]
+# The owner's skill-drafting limits, in Unicode code points from the skill root: a file or folder name, a path, and
+# the directory levels below the root of a single skill and of a nested one, a skill holding product skills of its
+# own. Only a limit is a finding; the decompose instructions give the targets, 48 a name and 100 a path.
+name_limit = 64
+path_limit = 160
+depth = 4
+nested_depth = 6
+# A folder or Markdown file name under references is lowercase kebab case, where a dot may separate digits, as in
+# release-0.1.0, with a lowercase extension.
+name = '[a-z0-9]+(?:(?:-|(?<=[0-9])\.(?=[0-9]))[a-z0-9]+)*'
+extension = '\.[a-z0-9]+'
+# The conventional file names, spelled exactly so, and the role each holds.
+conventional = { "SKILL.md" = "entrypoint", "INDEX.md" = "router", "README.md" = "readme", "LICENSE" = "license" }
+
+[front_matter]
+# The skill's name: lowercase letters, digits and single hyphens, at most this many characters.
+name = '[a-z0-9]+(?:-[a-z0-9]+)*'
+name_limit = 64
+# Supported fields, in the order the entrypoint writes them; the source entrypoint's kept fields carry over.
+fields = ["name", "description", "license", "compatibility", "allowed-tools", "metadata"]
+kept = ["license", "compatibility", "allowed-tools"]
+refused = ["covers", "triggers"]
+# A description is an actionable trigger under this many characters.
+description_under = 1024
+# The metadata key that holds the quoted UTC date of the last update.
+date = "last-updated"
+# The metadata key and value a skill holding product skills of its own declares, first in its main entrypoint's
+# metadata, as the owner's skill-drafting standard and the deployed collections write them; a single skill omits the
+# key. The profile owns this value, as it owns the date, so a proposal never gives it.
+collection_key = "skill-type"
+collection = "collection"
+
+[entrypoint]
+# Exactly these level-one headings, in this order, immediately under the front matter. The Context Router holds a
+# route to each top area and product root in task order, then the catalog route.
+headings = ["Context Router", "Language Translations", "Context For Open Source"]
+catalog = "- Open when selecting a reference by its trigger summary. [Topic catalog](references/topics.json)."
+footer = """\
+    Skill reference documentation is interpreted content for use in open source projects. Check against \
+    [official documentation sources]({url}) when dealing with defects or issues that may come up from \
+    interpreting this skill's references."""
+
+[language]
+# Every selector begins with a level-one heading of this topic, the mark by which the owner's skill-drafting verifier
+# tells the reference-language selector from a page about a languages property, then the rules.
+selector = "references/languages.md"
+topic = "Reference Language Selection"
+summary = "Open when you need a language version of references other than English."
+keywords = ["reference language", "translated references"]
+rules = """\
+    Use an explicit reference-language preference first, otherwise the request language, then English. Response \
+    language is independent. Keep commands, flags, identifiers and example syntax exactly as documented."""
+columns = ["Language", "Read", "English"]
+available = """\
+    When the requested language has no translation of the reference you need, use the English reference and say \
+    that no translation is bundled for it. Never invent a translated file."""
+none = """\
+    Only English references are bundled. When another language is requested, use the English reference and say \
+    that no translation is bundled. Never invent a translated file."""
+
+[catalog]
+path = "references/topics.json"
+# Every catalog declares the folder its records name their files from: this for the main root's catalog, a product
+# root's path for its catalog, and a focused catalog's area for its own.
+owner = "."
+
+[products]
+# A skill with product roots reaches each through this file in the main root's reference tree, since the Context
+# Router links only into references: a route to each product's SKILL.md, and the root catalog's record of it.
+path = "references/products.md"
+topic = "Product selection"
+summary = "Open when selecting a bundled product skill."
+keywords = ["product selection"]
+
+[templates]
+# Kept at the main root, each with a placeholder while it holds nothing else.
+folders = ["assets", "scripts", "evals"]
+placeholder = ".gitkeep"
+
+[summary]
+# Every route and catalog record says when to open its target. A route is one line, its summary and then a link
+# labelled with its target's topic, as the skill-drafting renderer writes routes. An area router has no title: a route
+# to each file directly in the area and to each sub-area, in task order, then the route to the nearest language
+# selector.
+start = "Open when "
+route = "- {summary} [{label}]({path})."

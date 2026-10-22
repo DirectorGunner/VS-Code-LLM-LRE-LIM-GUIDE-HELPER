@@ -1,7 +1,7 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions DisableDelayedExpansion
 REM ============================================================================
-REM  SetDevRoot.cmd  --  Set the DEVROOT user environment variable
+REM  SetDevRoot.cmd: Set the DEVROOT user environment variable
 REM ----------------------------------------------------------------------------
 REM  PURPOSE
 REM    DEVROOT names the parent folder that holds this repo (and, in a full
@@ -55,6 +55,9 @@ set "FINAL_DEVROOT="
 REM  Snapshot this script's own folder BEFORE arg parsing. A plain shift moves
 REM  %0, so %~dp0 read after the parse loop would be wrong; capture it now.
 set "SCRIPT_DIR=%~dp0"
+set "AK_LANGUAGE_LOADER=%~dp0installer-language.cmd"
+set "AK_LANGUAGE_REQUEST="
+set "SHOWHELP="
 
 REM --- Parse arguments: optional [path], flags, and help ----------------------
 set "ARGPATH="
@@ -65,11 +68,11 @@ set "NOUSERENV="
 set "ASSUMEYES="
 :parse_args
 if "%~1"=="" goto args_done
-if /i "%~1"=="/?"       goto usage
-if /i "%~1"=="/help"    goto usage
-if /i "%~1"=="-h"       goto usage
-if /i "%~1"=="--help"   goto usage
-if /i "%~1"=="help"     goto usage
+if /i "%~1"=="/?" ( set "SHOWHELP=1" & shift /1 & goto parse_args )
+if /i "%~1"=="/help" ( set "SHOWHELP=1" & shift /1 & goto parse_args )
+if /i "%~1"=="-h" ( set "SHOWHELP=1" & shift /1 & goto parse_args )
+if /i "%~1"=="--help" ( set "SHOWHELP=1" & shift /1 & goto parse_args )
+if /i "%~1"=="help" ( set "SHOWHELP=1" & shift /1 & goto parse_args )
 if /i "%~1"=="/nopause" ( set "NOPAUSE=1" & shift /1 & goto parse_args )
 if /i "%~1"=="-q"       ( set "NOPAUSE=1" & shift /1 & goto parse_args )
 if /i "%~1"=="/planonly"  ( set "PLANONLY=1" & shift /1 & goto parse_args )
@@ -80,22 +83,51 @@ if /i "%~1"=="/no-user-env-writes" ( set "NOUSERENV=1" & shift /1 & goto parse_a
 if /i "%~1"=="-no-user-env-writes" ( set "NOUSERENV=1" & shift /1 & goto parse_args )
 if /i "%~1"=="/assumeyes" ( set "ASSUMEYES=1" & shift /1 & goto parse_args )
 if /i "%~1"=="-assumeyes" ( set "ASSUMEYES=1" & shift /1 & goto parse_args )
+if /i "%~1"=="/ayuda" ( set "SHOWHELP=1" & shift /1 & goto parse_args )
+if /i "%~1"=="/sinpausa" ( set "NOPAUSE=1" & shift /1 & goto parse_args )
+if /i "%~1"=="/soloplan" ( set "PLANONLY=1" & shift /1 & goto parse_args )
+if /i "%~1"=="/listarpasos" ( set "LISTSTEPS=1" & shift /1 & goto parse_args )
+if /i "%~1"=="/sin-escrituras-entorno-usuario" ( set "NOUSERENV=1" & shift /1 & goto parse_args )
+if /i "%~1"=="/asumirsi" ( set "ASSUMEYES=1" & shift /1 & goto parse_args )
+if /i "%~1"=="/language-pack" goto language_value
+if /i "%~1"=="/idioma" goto language_value
 if not defined ARGPATH  ( for %%I in ("%~1") do set "ARGPATH=%%~fI" )
 shift /1
 goto parse_args
+goto args_done
+:language_value
+if "%~2"=="" goto language_incomplete
+set "AK_LANGUAGE_REQUEST=%~2"
+shift /1
+shift /1
+goto parse_args
+:language_incomplete
+echo AK_LANGUAGE_NAME: use -LanguagePack english or -LanguagePack spanish; SetDevRoot uses /language-pack.
+echo AK_LANGUAGE_NAME: use -Idioma english o -Idioma spanish; SetDevRoot usa /idioma.
+endlocal & exit /b 78
 :args_done
+if not exist "%AK_LANGUAGE_LOADER%" goto language_missing
+call "%AK_LANGUAGE_LOADER%" init
+if errorlevel 1 ( endlocal & exit /b 78 )
+if defined SHOWHELP goto usage
+goto language_loaded
+:language_missing
+echo AK_LANGUAGE_BUNDLE: keep the complete setup folder and its languages folder together.
+echo AK_LANGUAGE_BUNDLE: conserve juntas la carpeta setup completa y su carpeta languages.
+endlocal & exit /b 78
+:language_loaded
 
 echo.
-echo === Set DEVROOT ============================================================
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.devroot_heading
 
 REM --- Auto-detect devroot = the grandparent of this setup folder -------------
 REM  %~dp0 is  <devroot>\<repo>\setup\ ; its grandparent "..\.." (fully
 REM  qualified by %%~fI) is <devroot>. Using %%~fI avoids a manual trailing-
 REM  backslash strip, which would corrupt a drive-root devroot ("D:\" -> "D:").
 for %%I in ("%SCRIPT_DIR%..\..") do set "DETECTED=%%~fI"
-echo Detecting devroot from this script's location:
-echo   setup folder : "%SCRIPT_DIR%"
-echo   detected     : "%DETECTED%"
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.detecting
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.setup_folder SCRIPT_DIR
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.detected DETECTED
 
 REM --- Read the currently persisted user-scope value, if any ------------------
 REM  Read HKCU\Environment directly (the persisted value), not the merged
@@ -103,10 +135,10 @@ REM  process value. tokens=2,* -> %%A=type (REG_SZ), %%B=the value.
 set "CURRENT="
 for /f "tokens=2,*" %%A in ('reg query "HKCU\Environment" /v DEVROOT 2^>nul ^| find /i "DEVROOT"') do set "CURRENT=%%B"
 if defined CURRENT (
-  echo Current persisted DEVROOT: "%CURRENT%"
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.current CURRENT
   for %%I in ("%CURRENT%") do set "CURRENT_N=%%~fI"
 ) else (
-  echo Current persisted DEVROOT: ^(not set^)
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.unset
 )
 
 if defined LISTSTEPS goto liststeps
@@ -114,7 +146,7 @@ if defined LISTSTEPS goto liststeps
 REM --- Choose the target folder ------------------------------------------------
 if defined ARGPATH (
   set "TARGET=%ARGPATH%"
-  echo Using path from argument: "%ARGPATH%"
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.argument_path ARGPATH
   goto have_target
 )
 if defined NOPAUSE (
@@ -123,8 +155,8 @@ if defined NOPAUSE (
     goto have_target
   )
   echo.
-  echo ERROR: DEVROOT is required in non-interactive mode.
-  echo Pass a path, e.g.  SetDevRoot.cmd D:\dev /nopause
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.required
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.path_example
   set "FINAL_RC=1"
   set "FINAL_DEVROOT=%CURRENT%"
   goto end
@@ -139,8 +171,8 @@ if defined ASSUMEYES (
     goto have_target
   )
   echo.
-  echo ERROR: D:\ is not available and /assumeyes will not silently choose C:\dev.
-  echo Pass a path explicitly, e.g.  SetDevRoot.cmd X:\your\devroot /assumeyes
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.no_d
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.explicit_path
   set "FINAL_RC=1"
   set "FINAL_DEVROOT=%CURRENT%"
   goto end
@@ -157,7 +189,7 @@ REM --- Already correct? -------------------------------------------------------
 if not defined CURRENT goto check_conflict
 if /i "%CURRENT_N%"=="%TARGET%" (
   echo.
-  echo DEVROOT is already set to "%CURRENT%".  No change needed.
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.unchanged CURRENT
   set "FINAL_RC=0"
   set "FINAL_DEVROOT=%CURRENT%"
   goto siblings
@@ -170,32 +202,34 @@ if defined NOPAUSE     goto do_set
 if defined PLANONLY    goto do_set
 if defined ASSUMEYES   goto do_set
 echo.
-echo DEVROOT is currently: "%CURRENT%"
-echo New value would be:    "%TARGET%"
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.previous CURRENT
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.proposed TARGET
 set "ANS="
-set /p "ANS=Overwrite DEVROOT? [y/N] "
+call "%AK_LANGUAGE_LOADER%" prompt bootstrap.cmd.overwrite
+set /p "ANS="
 set "ANS=%ANS:"=%"
-if /i not "%ANS%"=="Y" goto user_declined
+call "%AK_LANGUAGE_LOADER%" yes ANS
+if errorlevel 1 goto user_declined
 
 :do_set
 REM --- Persist via setx (user scope; never touches PATH) ----------------------
 echo.
 if defined PLANONLY (
-  echo Plan-only: would set DEVROOT = "%TARGET%" but no user environment write was made.
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.preview TARGET
   set "FINAL_RC=0"
   set "FINAL_DEVROOT=%TARGET%"
   goto siblings
 )
 if defined NOUSERENV (
-  echo No user environment write requested. This cmd session will use DEVROOT = "%TARGET%"; HKCU\Environment is unchanged.
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.session_only TARGET
   set "FINAL_RC=0"
   set "FINAL_DEVROOT=%TARGET%"
   goto siblings
 )
-echo Setting DEVROOT = "%TARGET%"  ^(user scope, via setx^) ...
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.setting TARGET
 setx DEVROOT "%TARGET%" >nul
 if errorlevel 1 (
-  echo ERROR: setx failed; DEVROOT was not changed.
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.setx_failed
   set "FINAL_RC=1"
   set "FINAL_DEVROOT=%CURRENT%"
   goto end
@@ -205,44 +239,46 @@ REM --- Verify by re-reading the persisted value -------------------------------
 set "VERIFY="
 for /f "tokens=2,*" %%A in ('reg query "HKCU\Environment" /v DEVROOT 2^>nul ^| find /i "DEVROOT"') do set "VERIFY=%%B"
 if /i not "%VERIFY%"=="%TARGET%" (
-  echo ERROR: verification failed. Registry now reads "%VERIFY%".
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.verification_failed VERIFY
   set "FINAL_RC=1"
   set "FINAL_DEVROOT=%VERIFY%"
   goto end
 )
-echo Verified: HKCU\Environment\DEVROOT = "%VERIFY%"
-echo This persists for NEW terminals and apps; already-open ones need a restart.
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.verified VERIFY
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.new_terminals
 echo.
-echo To use it in THIS shell now ^(no restart^):
-echo   cmd         set "DEVROOT=%TARGET%"
-echo   PowerShell  $env:DEVROOT='%TARGET%'
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.current_shell
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.cmd_example TARGET
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.ps_example TARGET
 set "FINAL_RC=0"
 set "FINAL_DEVROOT=%TARGET%"
 
 :siblings
 REM --- Non-fatal diagnostic: which expected siblings exist under the devroot? -
 echo.
-echo Expected siblings under "%FINAL_DEVROOT%":
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.siblings FINAL_DEVROOT
 set "ANYSIB="
 for %%S in ("SKILLS" "agent-kaizen" "Python\venvs\kaizen") do (
-  if exist "%FINAL_DEVROOT%\%%~S\" ( echo   [found]   %%~S & set "ANYSIB=1" ) else ( echo   [missing] %%~S )
+  set "AK_SIBLING=%%~S"
+  if exist "%FINAL_DEVROOT%\%%~S\" ( call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.found AK_SIBLING & set "ANYSIB=1" ) else ( call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.missing_sibling AK_SIBLING )
 )
-if not defined ANYSIB echo   WARNING: none of the expected siblings were found here; double-check this devroot.
+if not defined ANYSIB call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.no_siblings
 goto end
 
 :choose_target_menu
 REM Sets a validated TARGET from D:\dev, C:\dev, or a custom path; Cancel returns 1.
 echo.
-echo Choose where Agent Kaizen should keep repos, tools, and setup logs:
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.choose
 if exist "D:\" (
-  echo   1^) D:\dev  ^(recommended^)
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.d_recommended
 ) else (
-  echo   1^) D:\dev  ^(D: drive not available^)
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.d_missing
 )
-echo   2^) C:\dev
-echo   3^) Custom path
-echo   C^) Cancel
-choice /C 123C /N /M "DEVROOT [1/2/3/C]: "
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.c
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.custom
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.cancel
+call "%AK_LANGUAGE_LOADER%" prompt bootstrap.cmd.menu_prompt
+choice /C 123C /N
 if errorlevel 4 exit /b 1
 if errorlevel 3 goto choose_custom_target
 if errorlevel 2 (
@@ -251,8 +287,8 @@ if errorlevel 2 (
 )
 if not exist "D:\" (
   echo.
-  echo ERROR: D:\ is not available in this Windows session.
-  echo Choose another location.
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.d_unavailable
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.another_location
   goto choose_target_menu
 )
 set "TARGET=D:\dev"
@@ -261,44 +297,47 @@ goto confirm_target_choice
 :choose_custom_target
 echo.
 set "TARGET="
-set /p "TARGET=Custom DEVROOT path: "
+call "%AK_LANGUAGE_LOADER%" prompt bootstrap.cmd.custom_prompt
+set /p "TARGET="
 set "TARGET=%TARGET:"=%"
 if not defined TARGET (
-  echo ERROR: custom DEVROOT cannot be blank.
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.custom_blank
   goto choose_target_menu
 )
 
 :confirm_target_choice
 call :validate_target
 if errorlevel 1 (
-  echo Choose another location.
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.another_location
   goto choose_target_menu
 )
 echo.
-echo Selected DEVROOT: "%TARGET%"
-choice /C YN /N /M "Use this location? Y/N: "
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.selected TARGET
+call "%AK_LANGUAGE_LOADER%" prompt bootstrap.cmd.confirm_location
+choice /C %AK_CHOICE_CONFIRM_KEYS% /N
+if "%ERRORLEVEL%"=="3" exit /b 0
 if errorlevel 2 goto choose_target_menu
 exit /b 0
 
 :validate_target
 REM Fully qualify TARGET; require a non-root drive path outside Windows and Program Files.
 if not defined TARGET (
-  call :target_invalid "DEVROOT cannot be blank."
+  call :target_invalid bootstrap.cmd.blank
   exit /b 1
 )
 set "TARGET=%TARGET:"=%"
 for %%I in ("%TARGET%") do set "TARGET=%%~fI"
 for %%I in ("%TARGET%") do set "TARGET_DRIVE=%%~dI"
 if not defined TARGET_DRIVE (
-  call :target_invalid "DEVROOT must include a drive, for example D:\dev."
+  call :target_invalid bootstrap.cmd.drive_required
   exit /b 1
 )
 if not exist "%TARGET_DRIVE%\" (
-  call :target_invalid "DEVROOT drive/root does not exist: %TARGET_DRIVE%\"
+  call :target_invalid bootstrap.cmd.drive_missing TARGET_DRIVE
   exit /b 1
 )
 if /i "%TARGET%"=="%TARGET_DRIVE%\" (
-  call :target_invalid "DEVROOT must be a folder path, not only a drive root."
+  call :target_invalid bootstrap.cmd.folder_required
   exit /b 1
 )
 call :reject_if_under_env "WINDIR" "Windows"
@@ -311,8 +350,9 @@ exit /b 0
 
 :target_invalid
 echo.
-echo ERROR: %~1
-echo Nothing was changed. Choose D:\dev, C:\dev, or pass a custom folder path.
+call "%AK_LANGUAGE_LOADER%" prompt bootstrap.cmd.error_prefix
+call "%AK_LANGUAGE_LOADER%" print %~1 %~2
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.nothing_changed
 set "FINAL_RC=1"
 set "FINAL_DEVROOT=%CURRENT%"
 exit /b 1
@@ -326,7 +366,7 @@ call set "PROTECTED_ROOT=%%%ENV_NAME%%%"
 if not defined PROTECTED_ROOT ( endlocal & exit /b 0 )
 call :is_under "%TARGET%" "%PROTECTED_ROOT%"
 if not errorlevel 1 (
-  endlocal & call :target_invalid "DEVROOT must not be inside %DISPLAY_NAME%."
+  endlocal & set "AK_PROTECTED_LABEL=%DISPLAY_NAME%" & call :target_invalid bootstrap.cmd.protected AK_PROTECTED_LABEL
   exit /b 1
 )
 endlocal & exit /b 0
@@ -343,45 +383,48 @@ endlocal & exit /b %AK_UNDER_RC%
 
 :usage
 echo.
-echo SetDevRoot.cmd  --  set the DEVROOT user environment variable
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_title
 echo.
-echo Usage:
-echo   SetDevRoot.cmd [path] [/nopause] [/planonly] [/liststeps] [/no-user-env-writes] [/assumeyes]
-echo   SetDevRoot.cmd /?
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_usage
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_invocation
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_help
 echo.
-echo   (no path)  choose DEVROOT interactively:
-echo              1^) D:\dev  2^) C:\dev  3^) Custom path
-echo   path       use that folder instead (skips the confirm prompt), e.g.
-echo              SetDevRoot.cmd X:\your\devroot
-echo   /nopause   non-interactive: no prompts, no final pause (alias -q).
-echo              Requires a path unless DEVROOT is already set.
-echo   /planonly  show what would be set; do not write HKCU\Environment.
-echo   /liststeps show the setup plan; do not write HKCU\Environment.
-echo   /no-user-env-writes  update this cmd session only; skip persistent writes.
-echo   /assumeyes accept D:\dev when D: exists or explicit paths without prompting.
-echo              It never silently chooses C:\dev.
-echo   help        show this help. Aliases: /?  /help  -h  --help
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_no_path
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_menu
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_path
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_example
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_nopause
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_requires_path
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_plan
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_steps
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_session
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_yes
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_never_c
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_aliases
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_language
 echo.
-echo Sets ONLY the DEVROOT user variable (via setx); never touches PATH. No admin
-echo needed. Exit codes: 0 set/already-correct, 1 error, 2 declined.
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_effects
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.help_codes
+call "%AK_LANGUAGE_LOADER%" restore
 endlocal & exit /b 0
 
 :liststeps
 REM /liststeps is static and exits before target selection; /planonly selects and validates.
 echo.
-echo Planned SetDevRoot steps:
-echo   1. Choose DEVROOT from explicit path, current DEVROOT, D:\dev, or the menu.
-echo   2. Read the currently persisted HKCU\Environment\DEVROOT value.
-echo   3. Validate the drive exists and the target is not a drive root or system path.
-echo   4. Persist DEVROOT unless /planonly or /no-user-env-writes is set.
-echo   5. Report expected sibling folders under DEVROOT.
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.steps
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.step_one
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.step_two
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.step_three
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.step_four
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.step_five
 echo.
-echo Plan only: no user environment writes were made.
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.plan_only
+call "%AK_LANGUAGE_LOADER%" restore
 endlocal & exit /b 0
 
 :user_declined
 echo.
-echo Cancelled. DEVROOT left unchanged.
+call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.cancelled
 set "FINAL_RC=2"
 set "FINAL_DEVROOT=%CURRENT%"
 goto end
@@ -391,15 +434,17 @@ REM --- Single exit point: summarise, pause (unless /nopause), export, exit ----
 if not defined FINAL_RC set "FINAL_RC=1"
 echo.
 if "%FINAL_RC%"=="0" (
-  echo Done.
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.done
 ) else (
-  echo Finished with issues ^(exit %FINAL_RC%^).
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.issues FINAL_RC
 )
 if not defined NOPAUSE (
   echo.
-  pause
+  call "%AK_LANGUAGE_LOADER%" print bootstrap.cmd.pause
+  pause >nul
 )
 REM  Export DEVROOT to the calling session too (survives endlocal). %FINAL_*%
 REM  are expanded on this line BEFORE endlocal runs, so the values persist.
+call "%AK_LANGUAGE_LOADER%" restore
 if defined FINAL_DEVROOT ( endlocal & set "DEVROOT=%FINAL_DEVROOT%" & exit /b %FINAL_RC% )
 endlocal & exit /b %FINAL_RC%

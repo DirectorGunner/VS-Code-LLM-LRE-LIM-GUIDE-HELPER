@@ -46,7 +46,7 @@ def find_repo_root(start: Path) -> Path:
     return start
 
 
-REPO_ROOT = find_repo_root(SCRIPT_DIR)
+TOOL_ROOT = find_repo_root(SCRIPT_DIR)
 
 SETTINGS_MARKER = "# ==== SETTINGS (current defaults; rewritten in place by the script) ===="
 HISTORY_MARKER = "# ==== RUN HISTORY (append-only; newest last) ===="
@@ -73,9 +73,9 @@ SETTING_KEYS = (
 DEFAULT_SETTINGS = OrderedDict(
     (
         ("mode", "new panel"),
-        ("output_folder", str(REPO_ROOT / "AI" / "generation")),
-        ("results_log_folder", str(REPO_ROOT / "user" / "prompt-results-logs")),
-        ("prompts_given_folder", str(REPO_ROOT / "user" / "prompts-given")),
+        ("output_folder", str(TOOL_ROOT / "generation")),
+        ("results_log_folder", str(TOOL_ROOT / "user" / "prompt-results-logs")),
+        ("prompts_given_folder", str(TOOL_ROOT / "user" / "prompts-given")),
         ("copy_to_clipboard", "yes"),
         ("backup_mode", "ask"),
         ("backup_folder", "user/user-generated-prompts"),
@@ -206,21 +206,21 @@ LAYER_RECIPES = OrderedDict(
             "the farthest scenery plane: pale, hazy, low-detail silhouettes of "
             "distant mountains and a faint treeline, desaturated as if seen from "
             "far away, floating as a horizontal band on the flat matte, with empty "
-            "matte filling everything above and below the silhouettes — no painted "
+            "matte filling everything above and below the silhouettes, with no painted "
             "sky, no sharp detail, no near objects",
         ),
         (
             "BACKGROUND",
             "a mid-distance scenery band: forested hills, cliff faces, far ruins "
             "at moderate detail and slightly muted color, standing on the flat "
-            "matte with empty matte above and below — no painted sky behind it, "
+            "matte with empty matte above and below, with no painted sky behind it, "
             "no near-ground detail",
         ),
         (
             "MIDDLE GROUND",
             "the main terrain band of the level: ground, stone platforms, trees, "
             "ruins at full detail and full saturation, standing on the flat matte, "
-            "with empty matte above the treetops and below the terrain base — a "
+            "with empty matte above the treetops and below the terrain base, as a "
             "single cut-out layer like a sprite sheet, NOT a full scene: no sky, "
             "no horizon, no distant mountains behind the artwork",
         ),
@@ -261,7 +261,7 @@ BRIEF
 COMPOSITION
 {composition_block}
 {composition_extra}
-EXCLUDE (hard): text, lettering, numbers, watermark, signature, frame or
+EXCLUDE (hard): text, lettering, numbers, overlaid marks, signature, frame or
 border, checkerboard pattern, people, creatures, UI elements{exclude_extra}.
 
 Before rendering, confirm to yourself: {final_check}"""
@@ -298,7 +298,7 @@ below. Reuse the BRIEF's World, Mood, Art style, Palette, Light, Canvas, and
 layer-specific matte or transparency rules exactly as stated below, so the
 layers stack into one scene."""
 
-OPENING_MARKER = "==== CUSTOMIZED PROMPT — paste to your image model ===="
+OPENING_MARKER = "==== CUSTOMIZED PROMPT: paste to your image model ===="
 CLOSING_MARKER = "==== END CUSTOMIZED PROMPT ===="
 FOLLOW_UP_LABEL = "FOLLOW-UP (use after accepting panel 1; attach that panel)"
 

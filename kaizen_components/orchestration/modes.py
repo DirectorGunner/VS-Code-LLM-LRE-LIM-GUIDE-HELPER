@@ -1,22 +1,20 @@
-"""Distribution and session mode seams (v8 M0).
+"""Distribution and session mode seams.
 
 Config seams only: nothing in the shipped data plane consumes these values yet,
 so ``KAIZEN_DIST_MODE=off`` (the default) leaves every existing code path
-byte-identical. Runtime consumers arrive at M1+ (supervisor) and M9+ (fleet).
+byte-identical. The runtime consumers are the supervisor and the fleet plane.
 """
 
 from __future__ import annotations
 
 import os
 
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
 
 DIST_MODES: tuple[str, ...] = ("off", "observe", "active")
-CONTROLLERS: tuple[str, ...] = ("observed", "kaizen")
-# "hooked" is reserved for the deferred M-CLAUDE milestone (governor over official
-# Claude Code extension sessions). It parses so config and records can carry the
-# value, but no runtime handler exists before M-CLAUDE.
-SESSION_MODES: tuple[str, ...] = ("observe", "hooked", "orchestrate", "strict")
+CONTROLLERS: tuple[str, ...] = ("kaizen_controlled", "externally_controlled")
+SESSION_MODES: tuple[str, ...] = ("observe", "orchestrate")
 
 DIST_MODE_ENV = "KAIZEN_DIST_MODE"
 
@@ -35,7 +33,7 @@ def _parse(value: str | None, allowed: tuple[str, ...], field: str, default: str
                 "field": field,
                 "value": repr(value),
                 "allowed": list(allowed),
-                "required_action": f"set {field} to one of: {'|'.join(allowed)}",
+                "required_action": word('runtime.orchestration.required_action.set_to_one_of', field=field, allowed='|'.join(allowed)),
             },
             exit_code=2,
         )
@@ -47,7 +45,7 @@ def _parse(value: str | None, allowed: tuple[str, ...], field: str, default: str
                 "field": field,
                 "value": raw,
                 "allowed": list(allowed),
-                "required_action": f"set {field} to one of: {'|'.join(allowed)}",
+                "required_action": word('runtime.orchestration.required_action.set_to_one_of', field=field, allowed='|'.join(allowed)),
             },
             exit_code=2,
         )
@@ -59,7 +57,8 @@ def parse_dist_mode(value: str | None) -> str:
 
 
 def parse_controller(value: str | None) -> str:
-    return _parse(value, CONTROLLERS, "controller", "observed")
+    # The canonical controller classification, independent of engine, access, or billing.
+    return _parse(value, CONTROLLERS, "controller", "externally_controlled")
 
 
 def parse_session_mode(value: str | None) -> str:

@@ -1,8 +1,8 @@
-"""Execute a confirmed restore plan (plan task 2.3; CLAUDE F-18 second half, CODEX R-03).
+"""Execute a confirmed restore plan.
 
 Apply is sequencing and nothing else. The filesystem mechanics live in ``staging``, the rollback
 source and the terminal state live in ``rescue``, and the read-only checks live in ``verification``,
-so this module can be read as the order of events -- which is the thing that has to be right.
+so this module can be read as the order of events, which is the thing that has to be right.
 
 The order is chosen so that every interruption lands in one of exactly three states: the old control
 database still in place and valid, the restored database in place and valid, or a set of preserved
@@ -12,19 +12,26 @@ once and stopped; and a rollback that fails is the end of the automated road, wi
 left exactly where it fell.
 
 One asymmetry is deliberate. A control-database failure is fatal to the operation, because the
-record plane is the workspace. A shard failure is not, because shard content is derived (ARC-051):
+record plane is the workspace. A shard failure is not, because shard content is derived:
 it is quarantined, the corpus is marked for rebuild, and the restore continues.
 """
 
 from __future__ import annotations
 
-import json
+from kaizen_components.json_text import json_text
+from kaizen_components import message_display as display
+from kaizen_components.denial_display import attach_denial
+from kaizen_components.payload_display import capture_field
+
+from kaizen_components.language_text import word, command, flag
+
 import os
 from pathlib import Path
 from typing import Any
 
 from ..denials import KaizenDenied
-from . import planning, rescue as rescue_support, staging, verification
+from ..paths import shown_error
+from . import planning, rescue as rescue_support, staging, verification, spec_bundles
 from .backup_root import rooted
 
 RESULT_NAME = "restore-result.json"
@@ -37,11 +44,9 @@ def _deny(code: str, **fields: Any) -> KaizenDenied:
 def _absolute(repo_root: Path, value: str) -> Path:
     """Turn a plan's rendering of a path back into a path.
 
-    The plan renders root-relative where it can and absolute where the path lies outside the root,
-    so both spellings have to survive the round trip.
+    The plan renders every path relative to the root, with leading parent segments outside it.
     """
-    candidate = Path(value)
-    return candidate if candidate.is_absolute() else repo_root / candidate
+    return repo_root / value
 
 
 class _Attempt:
@@ -74,8 +79,8 @@ def _write_result(rescue_dir: Path, payload: dict[str, Any]) -> None:
     the rescue directory rather than the backup because a backup is immutable evidence.
     """
     path = rescue_dir / RESULT_NAME
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json_text(payload, indent=2, sort_keys=True))
         handle.write("\n")
         handle.flush()
         os.fsync(handle.fileno())
@@ -86,7 +91,7 @@ def _restore_one_shard(disposition: dict[str, Any], targets: planning.RestoreTar
                        attempt: _Attempt, rescue_dir: Path) -> dict[str, Any]:
     """Install one verified shard. Any failure quarantines and marks; none of them propagate.
 
-    Shard content is derived (ARC-051), so losing a shard costs a rebuild while failing the control
+    Shard content is derived, so losing a shard costs a rebuild while failing the control
     restore over one would cost the workspace its record plane. The two failures are therefore not
     permitted to be the same failure.
     """
@@ -109,7 +114,7 @@ def _restore_one_shard(disposition: dict[str, Any], targets: planning.RestoreTar
                         stage="installed", reason=str(installed.get("reason", "")))
         staging.discard_retired(swap["retired"])
         return {"outcome": "restored", "sha256": expected, "reason": ""}
-    except Exception as error:  # noqa: BLE001 -- containment is the contract, see below
+    except Exception as error:  # noqa: BLE001 (containment is the contract, see below)
         # Every ordinary failure is caught, including one raised while handling another. A shard
         # defect that escaped here would fail an apply whose control database is already restored
         # and validated, which is precisely the outcome the stop condition forbids. Crash markers
@@ -120,7 +125,7 @@ def _restore_one_shard(disposition: dict[str, Any], targets: planning.RestoreTar
         except OSError as quarantine_error:
             error = quarantine_error
         attempt.keep(aside)
-        reason = error.code if isinstance(error, KaizenDenied) else str(error)[:200]
+        reason = error.code if isinstance(error, KaizenDenied) else shown_error(error)[:200]
         return {
             "outcome": "quarantined",
             "rebuild_required": True,
@@ -151,7 +156,7 @@ def _restore_shards(plan: dict[str, Any], targets: planning.RestoreTargets,
 
 
 def _roll_back(attempt: _Attempt, snapshot: rescue_support.Rescue, rescue_dir: Path,
-               targets: planning.RestoreTargets, reason: str) -> KaizenDenied:
+               targets: planning.RestoreTargets, reason: str | display.Message | display.Capture) -> KaizenDenied:
     """The failure ladder. Every rung preserves; none of them deletes.
 
     The database that failed validation is moved aside rather than overwritten, because it is the
@@ -162,34 +167,34 @@ def _roll_back(attempt: _Attempt, snapshot: rescue_support.Rescue, rescue_dir: P
     attempt.keep(staging.quarantine(target_db, kind="failed-validation"))
     staging.clear_exact_sidecars(target_db, preserve_into=rescue_dir)
 
-    def terminal(detail: str) -> KaizenDenied:
+    def terminal(detail: display.Message) -> KaizenDenied:
         attempt.keep(target_db)
         return rescue_support.terminal_denial(
             target_db=target_db, rescue=snapshot, reason=detail,
             preserved=attempt.preserved(), render=attempt.render)
 
+    reason = reason if isinstance(reason, display.Capture) else display.capture(reason, conversion='s')
     if not snapshot.available:
-        return terminal(f"{reason}; no rescue copy was available to restore")
+        return terminal(display.text('core.manage.restore_display.no_rescue', reason=reason))
     try:
         check = rescue_support.restore_rescue(snapshot, target_db)
     except (KaizenDenied, OSError) as error:
         code = error.code if isinstance(error, KaizenDenied) else type(error).__name__
-        return terminal(f"{reason}; restoring the rescue copy failed with {code}")
+        return terminal(display.text('core.manage.restore_display.rescue_failed', reason=reason, code=display.capture(code)))
     if not check["valid"]:
-        return terminal(f"{reason}; the restored rescue copy failed validation")
-    return _deny(
+        return terminal(display.text('core.manage.restore_display.rescue_invalid', reason=reason))
+    return attach_denial(_deny(
         "DENIED_RESTORE_VALIDATION_FAILED",
         target_db=attempt.render(target_db),
-        reason=reason,
+        reason=reason.canonical,
         rolled_back=True,
         rescue=snapshot.record(attempt.render),
         rescue_validation=check,
         preserved=attempt.preserved(),
         required_action=(
-            "the pre-restore database is back in place and validated; investigate the preserved "
-            "artefacts before attempting another restore from this backup"
+            word('core.manage.restore.apply.rolled_back')
         ),
-    )
+    ), reason=reason)
 
 
 def apply_restore(raw_backup: object, *, targets: planning.RestoreTargets,
@@ -198,12 +203,12 @@ def apply_restore(raw_backup: object, *, targets: planning.RestoreTargets,
 
     The plan is recomputed here rather than accepted from the caller. That is what makes the
     confirmation hash mean something: it proves the operator authorised *these* bytes, this schema
-    classification, this shard disposition, and this quiescent workspace -- and a funnel that
+    classification, this shard disposition, and this quiescent workspace, and a funnel that
     started since planning changes the recomputed hash, so it cannot be applied past.
 
     ``accept_missing_rescue`` is the second confirmation, and it exists because the first one cannot
-    cover this. The plan is assembled without opening the target at all -- being unreadable is the
-    usual reason a restore is happening -- so whether a rollback copy can be taken is not knowable
+    cover this. The plan is assembled without opening the target at all (being unreadable is the
+    usual reason a restore is happening) so whether a rollback copy can be taken is not knowable
     until the moment it is attempted, which is after the operator has already confirmed. A restore
     that replaced a live control database with no rollback copy in existence and reported that only
     in a nested boolean would be reporting the loss, not asking about it. So the default is a
@@ -214,7 +219,7 @@ def apply_restore(raw_backup: object, *, targets: planning.RestoreTargets,
         raise _deny(
             "DENIED_RESTORE_CONFIRM_REQUIRED",
             required_action=(
-                "run K4 --action plan first and pass its plan_sha256 back as --confirm-plan"
+                word('core.manage.restore.apply.confirmation', command_restore=command('manage', 'database', 'restore'), field_action=word('field.action'), choice_plan=word('choice.plan_action.plan'), field_confirm_plan=word('field.confirm_plan'))
             ),
         )
     plan = planning.plan_restore(raw_backup, targets=targets)
@@ -226,8 +231,7 @@ def apply_restore(raw_backup: object, *, targets: planning.RestoreTargets,
             applicable=plan["applicable"],
             blockers=plan["blockers"],
             required_action=(
-                "something changed since the plan was taken; re-run K4 --action plan, read it, and "
-                "confirm the hash it reports now"
+                word('core.manage.restore.apply.stale', command_restore=command('manage', 'database', 'restore'), field_action=word('field.action'), choice_plan=word('choice.plan_action.plan'))
             ),
         )
     if not plan["applicable"]:
@@ -235,7 +239,7 @@ def apply_restore(raw_backup: object, *, targets: planning.RestoreTargets,
             "DENIED_RESTORE_NOT_APPLICABLE",
             blockers=plan["blockers"],
             backup_dir=plan["backup_dir"],
-            required_action="clear every blocker above, then re-plan and confirm the new hash",
+            required_action=word('core.manage.restore.apply.blocked'),
         )
 
     attempt = _Attempt(targets)
@@ -253,45 +257,52 @@ def apply_restore(raw_backup: object, *, targets: planning.RestoreTargets,
             rescue=snapshot.record(attempt.render),
             rescue_dir=attempt.render(rescue_dir),
             required_action=(
-                "a control database exists at the target and no rollback copy of it could be "
-                "taken, so this restore would be one-way. Clear the fault the rescue reports and "
-                "re-plan, or pass --accept-missing-rescue to replace the live database knowing "
-                "there is nothing to roll back to"
+                word('core.manage.restore.apply.no_rescue', field_accept_missing_rescue=word('field.accept_missing_rescue'), flag_input_json=flag('--input_json'))
             ),
         )
 
-    sidecars = staging.clear_exact_sidecars(target_db, preserve_into=rescue_dir)
-    expected = plan["control"]["sha256"]
-    staged = staging.stage_sibling(
-        _absolute(targets.repo_root, str(plan["control"]["source"])), target_db)
-    attempt.keep(staged)
-    staged_check = verification.validate_database(staged, expected_sha256=expected, control=True)
-    if not staged_check["valid"]:
-        # Nothing has moved yet, so this is a refusal rather than a rollback. The staged copy stays
-        # where it is: it is the evidence of what the backup produced on this filesystem.
-        raise _deny(
-            "DENIED_RESTORE_STAGING_INVALID",
-            staged=attempt.render(staged),
-            validation=staged_check,
-            rescue=snapshot.record(attempt.render),
-            required_action=(
-                "the staged copy of the backup is not what the plan verified; the target database "
-                "is untouched. Re-plan and investigate the backup before retrying"
-            ),
-        )
-    try:
-        swap = staging.swap_into_place(staged, target_db)
-    except KaizenDenied as denial:
-        if denial.code != "DENIED_RESTORE_SWAP_UNWIND_FAILED":
-            raise
-        raise _roll_back(attempt, snapshot, rescue_dir, targets,
-                         f"the cutover could not be undone: {denial.code}") from denial
-    attempt.keep(swap["retired"])
+    for item in plan.get("specifications", []):
+        attempt.keep(_absolute(targets.repo_root, item["target"]))
+    with spec_bundles.installed_spec_bundles(plan.get("specifications", []), targets) as specification_state:
+        sidecars = staging.clear_exact_sidecars(target_db, preserve_into=rescue_dir)
+        expected = plan["control"]["sha256"]
+        staged = staging.stage_sibling(
+            _absolute(targets.repo_root, str(plan["control"]["source"])), target_db)
+        attempt.keep(staged)
+        staged_check = verification.validate_database(staged, expected_sha256=expected, control=True)
+        if not staged_check["valid"]:
+            # Nothing has moved yet, so this is a refusal rather than a rollback. The staged copy stays
+            # where it is: it is the evidence of what the backup produced on this filesystem.
+            raise _deny(
+                "DENIED_RESTORE_STAGING_INVALID",
+                staged=attempt.render(staged),
+                validation=staged_check,
+                rescue=snapshot.record(attempt.render),
+                required_action=(
+                    word('core.manage.restore.apply.staging_invalid')
+                ),
+            )
+        try:
+            specification_state["control_may_reference"] = True
+            swap = staging.swap_into_place(staged, target_db)
+        except KaizenDenied as denial:
+            if denial.code == "DENIED_RESTORE_SWAP_FAILED":
+                specification_state["control_may_reference"] = not (
+                    denial.fields.get("rolled_back") or not target_db.exists())
+            if denial.code != "DENIED_RESTORE_SWAP_UNWIND_FAILED":
+                raise
+            failure = _roll_back(attempt, snapshot, rescue_dir, targets,
+                                 display.text('core.manage.restore_display.cutover', code=display.capture(denial.code)))
+            specification_state["control_may_reference"] = not failure.fields.get("rolled_back", False)
+            raise failure from denial
+        attempt.keep(swap["retired"])
 
-    installed = verification.validate_database(target_db, expected_sha256=expected, control=True)
-    if not installed["valid"]:
-        raise _roll_back(attempt, snapshot, rescue_dir, targets,
-                         str(installed.get("reason", "the restored database failed validation")))
+        installed = verification.validate_database(target_db, expected_sha256=expected, control=True)
+        if not installed["valid"]:
+            failure = _roll_back(attempt, snapshot, rescue_dir, targets,
+                                 capture_field(installed, 'reason', display.text('core.manage.restore_display.invalid')))
+            specification_state["control_may_reference"] = not failure.fields.get("rolled_back", False)
+            raise failure
 
     shards, rebuild_required = _restore_shards(plan, targets, attempt, rescue_dir)
     result: dict[str, Any] = {
@@ -312,6 +323,7 @@ def apply_restore(raw_backup: object, *, targets: planning.RestoreTargets,
             "validation": installed,
         },
         "shards": shards,
+        "specifications": plan.get("specifications", []),
         "rebuild_required": rebuild_required,
         "retired_removed": staging.discard_retired(swap["retired"]),
         "restored": True,

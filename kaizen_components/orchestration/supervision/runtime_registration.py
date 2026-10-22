@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..supervisor_core import (
     KaizenDenied,
     Mapping,
@@ -16,8 +19,13 @@ from ..supervisor_core import (
     validate_window_id,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorRuntimeRegistrationPart:
+
+class SupervisorRuntimeRegistrationPart(SupervisorShared):
     def _validate_extension_runtime_registration(
         self,
         value: Mapping[str, Any],
@@ -25,7 +33,7 @@ class SupervisorRuntimeRegistrationPart:
         """Validate one allowlisted physical extension executable without executing it."""
 
         transport_id = value.get("transport_id")
-        allowed = _EXTENSION_RUNTIME_ALLOWLIST.get(transport_id)
+        allowed = _EXTENSION_RUNTIME_ALLOWLIST.get(transport_id) if isinstance(transport_id, str) else None
         if allowed is None:
             return None, "DENIED_EXTENSION_RUNTIME_UNSUPPORTED"
         expected_provider, expected_extension, expected_relative, protocol = allowed
@@ -111,20 +119,20 @@ class SupervisorRuntimeRegistrationPart:
             return {
                 "status": "DENIED",
                 "code": "DENIED_ENGINE_KEEPALIVE_FIELDS_REQUIRED",
-                "required_action": "provide window_id and optional runtime_registrations only",
+                "required_action": word('runtime.orchestration.supervision.required_action.provide_window_id_optional'),
             }
         raw_entries = args.get("runtime_registrations", [])
         if not isinstance(raw_entries, list) or len(raw_entries) > 4 \
                 or any(not isinstance(item, Mapping) or set(item) != _EXTENSION_RUNTIME_FIELDS for item in raw_entries):
             return {
                 "status": "DENIED", "code": "DENIED_EXTENSION_RUNTIME_FIELDS",
-                "required_action": "runtime_registrations must contain at most four exact registration objects",
+                "required_action": word('runtime.orchestration.supervision.required_action.runtime_registrations_contain_most'),
             }
         transport_ids = [item.get("transport_id") for item in raw_entries]
         if len(set(transport_ids)) != len(transport_ids):
             return {
                 "status": "DENIED", "code": "DENIED_EXTENSION_RUNTIME_DUPLICATE",
-                "required_action": "register each extension transport at most once per window",
+                "required_action": word('runtime.orchestration.supervision.required_action.register_each_extension_transport'),
             }
         accepted: list[_ExtensionRuntimeRegistration] = []
         rejected: list[dict[str, Any]] = []
@@ -185,16 +193,16 @@ class SupervisorRuntimeRegistrationPart:
                     self._runtime_registrations.pop(window_id, None)
 
     def _model_io_gate_evidence(self) -> dict[str, Any]:
-        """What the write gate measured, and what a client may do about it (CLAUDE F-02, D-06).
+        """What the write gate measured, and what a client may do about it.
 
         ``domain`` and ``invariants`` are the boot gate's own verdict, forwarded rather than re-derived:
         the gate already named the plane it closed and the checks that closed it, and a bare code left a
-        caller unable to tell a dark provider plane from any other refusal. Names and counts only -- this
+        caller unable to tell a dark provider plane from any other refusal. Names and counts only, this
         envelope travels the same way the boot report and the daemon status payload do, and a scanner
         ``sample`` carries row content.
 
-        ``fallback_eligible`` publishes engine-side the classification the zero-process C8 read already
-        performs (``session_read_model/session_queries.py:145-150``): a gate denial answers the PLANE, so
+        ``fallback_eligible`` publishes engine-side the classification a zero-process history
+        read needs: a gate denial answers the PLANE, so
         a read of already-committed history may be retried through a path that does not consult this gate,
         while a per-request read fault may not. The extension's read client keyed that decision on a
         hand-maintained list of gate codes, which a gate code added later would silently fall out of.
@@ -203,70 +211,18 @@ class SupervisorRuntimeRegistrationPart:
         """
 
         return {
-            "domain": self._model_io_status.get("domain"),
-            "invariants": [dict(entry) for entry in self._model_io_status.get("invariants") or ()],
+            "domain": None,
+            "invariants": [],
             "fallback_eligible": True,
         }
 
-    def _model_io_unavailable(self) -> dict[str, Any]:
-        """Return the current payload-free provider gate when D15 is not writable and verified."""
-
-        return {
-            "status": "DENIED",
-            "code": str(self._model_io_status.get("code") or "DENIED_MODEL_IO_PERSISTENCE"),
-            **self._model_io_gate_evidence(),
-            "required_action": "run K1 integrity and reconcile only the authorized additive manifest drift before provider use",
-        }
-
     def _provider_io_unavailable(self) -> dict[str, Any]:
-        """Return the payload-free provider-capture gate when the shared exact-I/O plane is unavailable."""
+        """The exact provider-capture plane is retired outright."""
 
         return {
             "status": "DENIED",
-            "code": "DENIED_PROVIDER_IO_PERSISTENCE",
-            "persistence_code": str(
-                self._model_io_status.get("code") or "DENIED_PROVIDER_IO_PERSISTENCE"
-            ),
+            "code": "DENIED_LEGACY_EXECUTION_STREAM_RETIRED",
             **self._model_io_gate_evidence(),
-            "required_action": "run K1 integrity and reconcile the additive provider-I/O manifest before capture",
+            "required_action": word('runtime.orchestration.supervision.required_action.use_normalized_session_import'),
         }
-
-    def _handle_session_model_io(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Serve authoritative exact-byte history as validated base64, never the disposable delta ring.
-
-        Deliberately ungated: the model/provider write-readiness gate guards durable *writes*, and history
-        already committed stays readable through the zero-process C8 path whatever that gate says. Gating
-        this read would only make a live-but-gated daemon darken history the CLI still serves. Genuine
-        per-request read faults keep their own codes through the ``KaizenDenied`` branch below.
-        """
-
-        try:
-            return self._history_service.list_model_io(args)
-        except KaizenDenied as denied:
-            # Labelled not fallback-eligible (D-06): this denial answers THIS request, and every path
-            # reading the same store reproduces it, so a client that retried elsewhere would spend a
-            # process to receive the identical payload.
-            return {**denied.payload(), "fallback_eligible": False}
-        except Exception as error:  # noqa: BLE001 -- model payloads never enter logs or errors
-            self.log(f"model-I/O history failed: {type(error).__name__}")
-            return {"status": "ERROR", "code": "ERROR_MODEL_IO_HISTORY",
-                    "required_action": "repair model-I/O integrity before replay"}
-
-    def _handle_session_provider_io(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Serve chronological provider-visible capture metadata or one exact payload chunk.
-
-        Ungated for the same reason as ``_handle_session_model_io``: the write gate must never mask a
-        read fault such as ``DENIED_PROVIDER_IO_NOT_FOUND`` behind ``DENIED_PROVIDER_IO_PERSISTENCE``.
-        """
-
-        try:
-            return self._provider_io_store.list_entries(args)
-        except KaizenDenied as denied:
-            return {**denied.payload(), "fallback_eligible": False}
-        except Exception as error:  # noqa: BLE001 -- exact provider payloads never enter errors/logs
-            self.log(f"provider-I/O history failed: {type(error).__name__}")
-            return {
-                "status": "ERROR", "code": "ERROR_PROVIDER_IO_HISTORY",
-                "required_action": "repair provider-I/O integrity before replay",
-            }
 

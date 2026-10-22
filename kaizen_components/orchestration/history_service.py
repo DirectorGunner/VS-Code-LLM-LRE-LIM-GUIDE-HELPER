@@ -1,38 +1,21 @@
-"""Authoritative model-I/O history and immutable user-revision wire services."""
+"""Session-list projection facade.
+
+The facade carries only the shared session/list projection.
+"""
 
 from __future__ import annotations
 
 from .history_service_support import (
     Any,
-    CHUNK_BYTES,
     Callable,
-    HistoryService,
-    KaizenDenied,
-    MAX_CHUNKS,
-    MAX_PAYLOAD_BYTES,
     Mapping,
-    ModelIOStore,
     TURN_IDLE,
     TURN_TERMINAL,
     _CLAUDE_CAPABILITY_PROBE_SUMMARY,
-    _LOCAL_PLATFORM_IDS,
-    _SESSION_LIST_RUN_LIMIT,
-    _deny,
-    _identifier,
     __all__,
-    agent_runs,
     annotations,
-    base64,
-    binascii,
-    canonical_json_bytes,
     canonical_snippet,
-    hashlib,
-    is_sha256,
     json,
-    read_resume_metadata,
-    threading,
-    time,
-    uuid,
 )
 from .history_queries.session_list import (
     _response_bytes,
@@ -41,28 +24,12 @@ from .history_queries.session_list import (
 
 __all__ = [
     "Any",
-    "CHUNK_BYTES",
     "Callable",
-    "HistoryService",
-    "KaizenDenied",
-    "MAX_CHUNKS",
-    "MAX_PAYLOAD_BYTES",
     "Mapping",
-    "ModelIOStore",
     "TURN_IDLE",
     "TURN_TERMINAL",
-    "agent_runs",
     "annotations",
-    "base64",
-    "binascii",
     "build_session_list",
-    "canonical_json_bytes",
     "canonical_snippet",
-    "hashlib",
-    "is_sha256",
     "json",
-    "read_resume_metadata",
-    "threading",
-    "time",
-    "uuid",
 ]

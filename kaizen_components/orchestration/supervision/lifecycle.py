@@ -2,38 +2,41 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..supervisor_core import (
     ApprovalBroker,
     ArtifactCache,
+    DATA_ROOT,
     DiffSnapshotManager,
-    HistoryService,
     KeepaliveRegistry,
     Mapping,
-    ModelIOStore,
     OwnershipRegistry,
     OwnershipStateError,
     Path,
-    ProviderChunkAssembler,
-    ProviderIOStore,
-    ProviderPairAssembler,
-    REPO_ROOT,
+    SOURCE_ROOT,
     SessionArtifactMaterializer,
     SingleInstanceError,
     WorkflowJournal,
     WorkspacePathAuthority,
     WorkspacePathError,
     WorkspaceWriterLease,
+    _ExtensionRuntimeRegistration,
     _LOGFILE_MAX_BYTES,
     _LOG_TRUNCATION_MARKER,
     _PIDFILE_MAX_BYTES,
     _SOURCE_WRITER_MODES,
     _TOKENFILE_MAX_BYTES,
+    _WorkflowProbeStopBinding,
     _public_value,
-    agent_runs,
     children,
     deque,
+    ensure_data_folder,
     hashlib,
     json,
+    now,
     os,
     secrets,
     sys,
@@ -41,24 +44,31 @@ from ..supervisor_core import (
     time,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.session_drive_support import DrivenSession, WriterClaimBinding
+    from kaizen_components.orchestration.engine import EngineExitPolicy
+    from kaizen_components.orchestration.writer_lease_support import WriterClaim
+    from kaizen_components.orchestration import loopback, policy
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorLifecyclePart:
+
+class SupervisorLifecyclePart(SupervisorShared):
     def __init__(self, repo_root: Path | None = None, *, workspace_root: Path | None = None) -> None:
         """Enumerate injectable test seams (`_adapter_factory`, `_dispatch_runner`, `_clock`, `_sleep`, `_live_test_authorized`)."""
-        from ...database_lifecycle import integrity_report
-
-        self.repo_root = Path(os.path.abspath(repo_root or REPO_ROOT)).resolve()
-        workspace_candidate = Path(os.path.abspath(workspace_root or self.repo_root))
+        self.repo_root = Path(os.path.abspath(repo_root or DATA_ROOT)).resolve()
+        workspace_candidate = Path(os.path.abspath(workspace_root or SOURCE_ROOT))
         workspace_preflight = WorkspacePathAuthority(workspace_candidate)
         try:
             self.workspace_root = workspace_candidate.resolve(strict=True)
         finally:
             workspace_preflight.close()
-        self.runtime_dir = self.repo_root / "AI" / "runtime" / "orchestration" / "runtime"
+        self.runtime_dir = self.repo_root / "runtime" / "orchestration" / "runtime"
         self.nonce = secrets.token_hex(16)
         self.token = secrets.token_hex(32)
         self._log_lock = threading.RLock()
-        # UIX-035/016: bounded status-feed ring. Every _stage_start/_stage_finish appends one
+        # Bounded status-feed ring. Every _stage_start/_stage_finish appends one
         # sanitized {seq, scope, stage, state, code, elapsed_ms, at} entry under its own light lock,
         # monotonically increasing seq. The status op returns only entries newer than the caller's
         # since cursor so replies stay small; maxlen caps memory (older entries drop silently).
@@ -72,24 +82,24 @@ class SupervisorLifecyclePart:
         self._stop = threading.Event()
         self._shutdown_lock = threading.RLock()
         self._parent_ppid = os.getppid()
-        # fix daemon-lifecycle: the OWNING extension-host pid the parent-death watch tracks when supplied
+        # The OWNING extension-host pid the parent-death watch tracks when supplied
         # via --parent-watch <pid>. None => fall back to the construction-time ppid poll (manual runs).
         self._owner_pid: int | None = None
         self._booted = False
         self.policy: policy.PolicyEngine | None = None
-        # v8 M9 fleet: the daemon-exclusive fleet.db handle, constructed at boot ONLY when distribution
+        # fleet: the daemon-exclusive fleet.db handle, constructed at boot ONLY when distribution
         # is on. Off mode => stays None and no fleet.db file is ever created (off-unchanged invariant).
         self._fleet: Any = None
         self._dist_mode = "off"
-        # v8 M11 HTTP control service (plan §C.2). Constructed at boot ONLY when the fleet is up AND
+        # HTTP control service. Constructed at boot ONLY when the fleet is up AND
         # KAIZEN_CONTROL_BIND is set; otherwise stays None (no server, no listening socket).
         self._control: Any = None
-        # v8 M14 dispatch executor runner (plan §B.5). DEFAULT None ⇒ the executor skips execution and
+        # dispatch executor runner. DEFAULT None ⇒ the executor skips execution and
         # fail_dispatch("no runner configured") TRUTHFULLY. A real deployment wires an adapter runner
         # here (task, workdir) -> {artifact_text, branch?}; tests inject one. NO background thread: the
         # poll is loopback/CLI-driven (deterministic).
         self._dispatch_runner: Any = None
-        # H0 driven-session spine. _driven maps agent_run_id -> DrivenSession (the live turn thread +
+        # Driven-session spine. _driven maps agent_run_id -> DrivenSession (the live turn thread +
         # approval waiters). _driven_lock guards the registry across the loopback handler threads and the
         # turn threads. _adapter_factory is a test seam mirroring _dispatch_runner: DEFAULT None ⇒ a REAL
         # LocalLLMAdapter (default_chat_provider, lazy real Ollama); tests inject a factory returning an
@@ -97,7 +107,7 @@ class SupervisorLifecyclePart:
         # deterministic under test (default: real time).
         self._driven: dict[str, Any] = {}
         self._driven_lock = threading.RLock()
-        # P1R on-demand engine (D21). parent_watch marks a silent extension-owned engine (owner
+        # On-demand engine. parent_watch marks a silent extension-owned engine (owner
         # provenance "extension-silent"); the fleet daemon leaves it False ("visible-terminal"). The
         # keepalive registry tracks connected windows for the exit rule; _control_in_flight blocks
         # teardown while a control request is being served so a keepalive drop during a parked long-poll
@@ -124,30 +134,27 @@ class SupervisorLifecyclePart:
         self._clock: Any = None
         self._sleep: Any = None
         self._approval_before_park: Callable[[dict[str, Any]], None] | None = None
-        # H2.5 observed Claude lane. A vendor session id maps to one durable C1 envelope and the active
-        # linked T5 host lifecycle. SessionEnd finalizes that T5; a later SessionStart/resume opens a new
-        # linked T5 while reusing C1. DB lookup reconstructs both maps after daemon restart. The lock spans
+        # Observed Claude lane. A vendor session id maps to one durable session envelope and the active
+        # linked run host lifecycle. SessionEnd finalizes that run; a later SessionStart/resume opens a
+        # new linked run while reusing the session. DB lookup reconstructs both maps after daemon restart. The lock spans
         # lookup, dedupe, and append so concurrent loopback hook deliveries retain one total order.
-        self._hook_sessions: dict[str, str] = {}
-        self._hook_runs: dict[str, str] = {}
-        self._hook_runs_lock = threading.RLock()
-        # H2.1 session/capabilities cache. Boot publishes local truth plus inert vendor placeholders;
+        # session/capabilities cache. Boot publishes local truth plus inert vendor placeholders;
         # explicit refresh coalesces slow discovery without holding the cache lock.
         self._capabilities: list[dict[str, Any]] | None = None
         self._capabilities_built_at = 0.0
         self._capabilities_lock = threading.RLock()
         self._capabilities_refresh_lock = threading.RLock()
         self._capabilities_refresh_event: threading.Event | None = None
-        # fix F3 #2 force-bit carry: whether the in-flight pass is itself forced, and whether a forced
+        # Force-bit carry: whether the in-flight pass is itself forced, and whether a forced
         # request coalesced into an unforced in-flight pass and still owes one forced re-probe after it.
         self._capabilities_refresh_force = False
         self._capabilities_refresh_force_pending = False
-        # fix F3 #1 per-engine incremental publish: a monotonically increasing probe-pass sequence plus the
+        # Per-engine incremental publish: a monotonically increasing probe-pass sequence plus the
         # last pass that published each engine, so a LATE result from an abandoned probe merges honestly but
         # can never overwrite a newer pass's fresher result for the same engine.
         self._capability_publish_seq = 0
         self._capability_engine_publish_seq: dict[str, int] = {}
-        # fix F3 #4 dead-endpoint reuse: single-flight + short memo for the bounded local catalog probe,
+        # Dead-endpoint reuse: single-flight + short memo for the bounded local catalog probe,
         # keyed by endpoint identity (endpoint_config_hash).
         self._local_catalog_probe_lock = threading.Lock()
         self._local_catalog_probe_memo: dict[str, tuple[int, Any]] = {}
@@ -156,28 +163,19 @@ class SupervisorLifecyclePart:
         self._provider_target_capabilities_lock = threading.RLock()
         self._local_capabilities_refresh_lock = threading.RLock()
         self._local_capabilities_refresh_event: threading.Event | None = None
-        # fix glue-shutdown / PART A #2: monotonic ceiling for the widened refresh:false self-heal that
+        # Monotonic ceiling for the refresh:false self-heal that
         # re-probes a persisted-UNAVAILABLE local descriptor. Rate-limits it to one such re-probe per window
         # so an idle poll heals the catalog seconds after a local runtime comes up, without click and without
         # hammering a down endpoint. 0.0 means no unavailable self-heal has run yet.
         self._local_self_heal_reprobe_at = 0.0
         self._local_self_heal_reprobe_lock = threading.Lock()
-        self._claude_provider_target: _ClaudeProviderTarget | None = None
-        self._claude_provider_target_frozen = False
-        self._claude_provider_target_lock = threading.RLock()
-        # H2.3 Codex PreToolUse defense-in-depth gates. The loopback token authenticates transport;
-        # gate_id + profile_hash select exactly one frozen policy snapshot. Reverse ownership makes every
-        # close/kill/finalize/start-failure/shutdown path able to unregister without trusting adapter state.
-        self._session_policy_gates: dict[str, _SessionPolicyGate] = {}
-        self._policy_gate_by_run: dict[str, str] = {}
-        # ARC-065 post-action attestation state, a SIBLING of the frozen gate binding rather than a
-        # field of it: the binding's frozen equality is the gate-id collision check, and attestation
-        # is mutable per-turn data. Same lock, same lifetime, torn down at the same sites.
-        self._session_policy_attestations: dict[str, dict[str, Any]] = {}
-        self._session_policy_gates_lock = threading.RLock()
-        # P0 writer serialization. The in-memory slot is authoritative while this daemon lives; its
+        # A daemon serving the selected project's data root makes its runtime folder through the data root's binding
+        # check, so its runtime state never lands in an unbound or colliding sibling folder.
+        if self.repo_root == DATA_ROOT.resolve():
+            ensure_data_folder(self.runtime_dir)
+        # Writer serialization. The in-memory slot is authoritative while this daemon lives; its
         # reserved OWNERSHIP_FILE marker exists only to make pre-record crashes recoverable.
-        ownership_file = self.repo_root / "AI" / "runtime" / "orchestration" / "runtime" / "owned_runs.json"
+        ownership_file = self.repo_root / "runtime" / "orchestration" / "runtime" / "owned_runs.json"
         self._ownership_registry = OwnershipRegistry(ownership_file, workspace_root=self.repo_root)
         self._instance_lock: Any = None
         try:
@@ -190,10 +188,12 @@ class SupervisorLifecyclePart:
             self._pidfile_bytes: bytes | None = None
             self._tokenfile_bytes: bytes | None = None
             self._writer_lease = WorkspaceWriterLease(
-                self._ownership_registry, pid=os.getpid(), nonce=self.nonce, clock=agent_runs.now,
+                self._ownership_registry, pid=os.getpid(), nonce=self.nonce, clock=now,
                 workspace_root=self.workspace_root,
             )
-            self._artifact_cache = ArtifactCache(self.workspace_root, logger=self.log)
+            # Session runtime is project state: the cache lives beneath the data root's runtime folder, so a
+            # declared project's source tree gains no Kaizen folder.
+            self._artifact_cache = ArtifactCache(self.repo_root, logger=self.log)
             self._session_artifacts = SessionArtifactMaterializer(self.workspace_root, self._artifact_cache)
             diff_snapshot_manager = _public_value("DiffSnapshotManager", DiffSnapshotManager)
             self._diff_snapshots = diff_snapshot_manager(
@@ -204,29 +204,8 @@ class SupervisorLifecyclePart:
             self._approved_broker_payloads: dict[tuple[str, str], Any] = {}
             self._approved_broker_payloads_lock = threading.RLock()
             self._approval_broker = ApprovalBroker(release_waiter=self._release_broker_waiter)
-            self._model_io_store = ModelIOStore()
-            self._history_service = HistoryService(self._model_io_store)
-            self._provider_io_store = ProviderIOStore()
-            self._provider_chunk_assembler = ProviderChunkAssembler()
-            self._provider_pair_assembler = ProviderPairAssembler()
-            self._provider_capture_sessions: dict[str, str] = {}
-            self._provider_capture_runs: dict[str, str] = {}
-            self._provider_capture_lock = threading.RLock()
             self._workflow_journal = WorkflowJournal()
-            # Domain blocks whose gate is OPEN (`supervision/readiness.py`). Empty until a gate
-            # measures its domain, so every consumer fails closed before boot rather than reading
-            # an absent block as readiness.
-            self._gate_domains: dict[str, dict[str, Any]] = {}
-            self._model_io_status: dict[str, Any] = {
-                "ready": False,
-                # The plane this gate speaks for, named before it has measured anything: a denial
-                # issued between construction and boot says which plane is dark like any other.
-                "domain": integrity_report.GATED_OPERATIONS["supervisor.model_io_boot_gate"],
-                "code": "DENIED_MODEL_IO_NOT_INITIALIZED",
-                # Present on every gate path so a status/boot-report consumer never branches on absence.
-                "invariants": [],
-            }
-            # Cache of the last read-only `integrity/recheck` (CLAUDE F-08 tail, CODEX I-05). Replaced
+            # Cache of the last read-only `integrity/recheck`. Replaced
             # by ONE assignment of a fully built snapshot under this lock, so a concurrent status
             # reader sees the whole previous recheck or the whole new one and never a half-written
             # mix. Seeded unevaluated, carrying every field an evaluated snapshot carries.
@@ -242,7 +221,7 @@ class SupervisorLifecyclePart:
     # --- logging (stderr + file; NEVER stdout) ----------------------------
 
     def log(self, message: str) -> None:
-        line = f"{agent_runs.now()} {message}"
+        line = f"{now()} {message}"
         logfile_max_bytes = _public_value("_LOGFILE_MAX_BYTES", _LOGFILE_MAX_BYTES)
         truncation_marker = _public_value("_LOG_TRUNCATION_MARKER", _LOG_TRUNCATION_MARKER)
         try:
@@ -294,7 +273,7 @@ class SupervisorLifecyclePart:
                 "state": state,
                 "code": code,
                 "elapsed_ms": elapsed_ms,
-                "at": agent_runs.now(),
+                "at": now(),
             })
 
     def _stage_start(self, scope: str, stage: str) -> float:
@@ -377,8 +356,8 @@ class SupervisorLifecyclePart:
                 pid, nonce = existing
                 if pid != os.getpid() and children.pid_alive(pid):
                     raise SingleInstanceError(pid, nonce)
-            pidfile_bytes = json.dumps({
-                "pid": os.getpid(), "nonce": self.nonce, "started_at": agent_runs.now(),
+            pidfile_bytes = json_text({
+                "pid": os.getpid(), "nonce": self.nonce, "started_at": now(),
             }).encode("utf-8")
             self._publish_private_runtime(
                 self._pidfile_relative, pidfile_bytes, _PIDFILE_MAX_BYTES,
@@ -453,7 +432,7 @@ class SupervisorLifecyclePart:
         if permission_mode not in _SOURCE_WRITER_MODES and permission_mode != "plan":
             return None, {
                 "status": "DENIED", "code": "DENIED_WORKSPACE_RECOVERY_REQUIRED", "retryable": False,
-                "required_action": "repair the invalid permission mode before acquiring a writer lease",
+                "required_action": word('runtime.orchestration.supervision.required_action.repair_invalid_permission_mode'),
             }
         return self._writer_lease.acquire(
             permission_mode, session_id=session_id, agent_run_id=agent_run_id,
@@ -468,7 +447,7 @@ class SupervisorLifecyclePart:
     def _kill_adapter_proven(self, adapter: Any) -> bool:
         try:
             result = adapter.kill()
-        except Exception:  # noqa: BLE001 -- uncertainty is represented by the retained recovery marker
+        except Exception:  # noqa: BLE001 (uncertainty is represented by the retained recovery marker)
             self._writer_lease.require_recovery("adapter termination raised before it could be proven")
             return False
         proven = (
@@ -492,7 +471,7 @@ class SupervisorLifecyclePart:
             return False
         try:
             return poll() is not None
-        except Exception:  # noqa: BLE001 -- an unreadable child state is not proof
+        except Exception:  # noqa: BLE001 (an unreadable child state is not proof)
             return False
 
     def _close_adapter_proven(self, session: DrivenSession, result: Any) -> bool:

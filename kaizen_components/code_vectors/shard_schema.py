@@ -1,10 +1,13 @@
-"""Per-corpus Turso vector-shard schema (ARC-053/054): DDL and typed op SQL per corpus type.
+"""Per-corpus Turso vector-shard schema: DDL and typed op SQL per corpus type.
 
-A shard file under AI/db/vectors/ holds ONLY derived, rebuildable vector data (ARC-051); its
-funnel daemon (vector_funnel) is the single process that may open it (ARC-054). Two corpus
- types exist today: "evidence" (chunk embeddings) and "code" (Q12 file/line vectors with their
-profile/status/build/calibration/capacity lane). Shards run Turso's default journal mode —
-never MVCC — so K3-style snapshots stay standard files.
+A shard file under db/vectors/ holds ONLY derived, rebuildable vector data; its
+funnel daemon (vector_funnel) is the single process that may open it. One corpus type
+exists: "code" (file/chunk code vectors with their profile/status/build/calibration/capacity lane).
+Shards run Turso's default journal mode, never MVCC, so backup snapshots stay standard files.
+
+``storage_type`` admits only a layout that has a payload table. A compact layout belongs to a
+separately approved candidate index rather than to shard storage; the measurement is in
+docs/research/qwen3-code-line-vector-benchmark.md.
 """
 
 from __future__ import annotations
@@ -14,44 +17,12 @@ from typing import Any
 
 from ..db_schema_test_data import VECTOR_TEST_DATA_DDL
 
-CORPUS_TYPES = ("evidence", "code")
-VECTOR_LEGACY_TEST_MARKED_TABLES = ("chunk_embeddings",)
+CORPUS_TYPES = ("code",)
 
 # The never-swept marker stamped on a freshly seeded code_vector_maintenance_state row, matching the
 # epoch the build-control singleton uses for "never transitioned". Named because the seed and the
-# tests that prove a reopen does not reset an advanced watermark must agree on it exactly.
-WATERMARK_EPOCH = "1970-01-01T00:00:00+00:00"
-
-EVIDENCE_DDL: list[str] = [
-    # One row per (chunk, model): several embedders may index the same corpus at once. The chunk
-    # text itself is NOT here (ARC-051): rows reference control-plane chunk ids / file references.
-    """
-    CREATE TABLE IF NOT EXISTS chunk_embeddings (
-        chunk_id        TEXT NOT NULL,
-        embedding_model TEXT NOT NULL,
-        dim             INTEGER NOT NULL,
-        embedding       BLOB NOT NULL,
-        created_at      TEXT NOT NULL,
-        is_test         INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (chunk_id, embedding_model)
-    )
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS chunk_embeddings_reject_legacy_test_insert
-    BEFORE INSERT ON chunk_embeddings WHEN NEW.is_test <> 0
-    BEGIN SELECT RAISE(ABORT, 'legacy is_test writes are retired'); END
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS chunk_embeddings_reject_legacy_test_update
-    BEFORE UPDATE OF is_test ON chunk_embeddings WHEN NEW.is_test <> 0
-    BEGIN SELECT RAISE(ABORT, 'legacy is_test writes are retired'); END
-    """,
-]
-
-EVIDENCE_INDEXES: list[str] = [
-    "CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_model ON chunk_embeddings(embedding_model, chunk_id)",
-    "CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_chunk ON chunk_embeddings(chunk_id)",
-]
+# tests that prove a reopen does not reset an advanced applied revision must agree on it exactly.
+NEVER_SWEPT_AT = "1970-01-01T00:00:00+00:00"
 
 
 def _profile_table(scope: str) -> str:
@@ -63,7 +34,7 @@ def _profile_table(scope: str) -> str:
         generator_id TEXT NOT NULL CHECK (length(trim(generator_id)) > 0),
         generator_revision TEXT NOT NULL CHECK (length(trim(generator_revision)) > 0),
         dimensions INTEGER NOT NULL CHECK (dimensions >= 1),
-        storage_type TEXT NOT NULL CHECK (storage_type IN ('float32','float64','float8','float1bit')),
+        storage_type TEXT NOT NULL CHECK (storage_type IN ('float32','float64')),
         context_policy TEXT NOT NULL CHECK (length(trim(context_policy)) > 0),
         distance_metric TEXT NOT NULL CHECK (distance_metric = 'cosine'),
         generator_config_json TEXT NOT NULL CHECK (length(generator_config_json) > 1),
@@ -88,7 +59,20 @@ def _profile_table(scope: str) -> str:
 
 CODE_DDL: list[str] = [
     _profile_table("file"),
-    _profile_table("line"),
+    _profile_table("chunk"),
+    # One syntactic block of one file: a function, a class, or a run of module-level statements. The
+    # span and the hash of its exact source text are what a chunk vector is OF, and the control store
+    # holds neither (it records files) so the chunk is identified here, beside the vectors.
+    """
+    CREATE TABLE IF NOT EXISTS code_vector_chunks (
+        chunk_id INTEGER PRIMARY KEY CHECK (chunk_id > 0),
+        file_id INTEGER NOT NULL CHECK (file_id > 0),
+        start_line INTEGER NOT NULL CHECK (start_line >= 1),
+        end_line INTEGER NOT NULL CHECK (end_line >= start_line),
+        chunk_sha256 TEXT NOT NULL CHECK (length(chunk_sha256) = 64 AND chunk_sha256 = lower(chunk_sha256)),
+        registered_at TEXT NOT NULL CHECK (length(trim(registered_at)) > 0)
+    )
+    """,
     """
     CREATE TABLE IF NOT EXISTS code_vector_file_status (
         profile_key INTEGER NOT NULL CHECK (profile_key > 0),
@@ -117,11 +101,11 @@ CODE_DDL: list[str] = [
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS code_vector_line_f32 (
+    CREATE TABLE IF NOT EXISTS code_vector_chunk_f32 (
         profile_key INTEGER NOT NULL CHECK (profile_key > 0),
-        line_id INTEGER NOT NULL CHECK (line_id > 0),
+        chunk_id INTEGER NOT NULL CHECK (chunk_id > 0),
         vector F32_BLOB(4096) NOT NULL,
-        PRIMARY KEY (profile_key, line_id)
+        PRIMARY KEY (profile_key, chunk_id)
     )
     """,
     """
@@ -133,11 +117,11 @@ CODE_DDL: list[str] = [
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS code_vector_line_f64 (
+    CREATE TABLE IF NOT EXISTS code_vector_chunk_f64 (
         profile_key INTEGER NOT NULL CHECK (profile_key > 0),
-        line_id INTEGER NOT NULL CHECK (line_id > 0),
+        chunk_id INTEGER NOT NULL CHECK (chunk_id > 0),
         vector F64_BLOB NOT NULL,
-        PRIMARY KEY (profile_key, line_id)
+        PRIMARY KEY (profile_key, chunk_id)
     )
     """,
     """
@@ -148,7 +132,7 @@ CODE_DDL: list[str] = [
                       'cleaning','rolling_back','interrupted','failed')
         ),
         file_profile_key INTEGER,
-        line_profile_key INTEGER,
+        chunk_profile_key INTEGER,
         fenced_inventory_revision INTEGER CHECK (fenced_inventory_revision >= 0),
         lease_token TEXT,
         started_at TEXT,
@@ -157,12 +141,12 @@ CODE_DDL: list[str] = [
         last_error_code TEXT,
         updated_at TEXT NOT NULL CHECK (length(trim(updated_at)) > 0),
         CHECK (
-            (state = 'idle' AND file_profile_key IS NULL AND line_profile_key IS NULL
+            (state = 'idle' AND file_profile_key IS NULL AND chunk_profile_key IS NULL
              AND fenced_inventory_revision IS NULL AND lease_token IS NULL AND started_at IS NULL
              AND heartbeat_at IS NULL AND lease_expires_at IS NULL AND last_error_code IS NULL)
             OR
             (state IN ('building','validating','awaiting_promotion','promoting','smoke_testing','cleaning','rolling_back')
-             AND (file_profile_key IS NOT NULL OR line_profile_key IS NOT NULL)
+             AND (file_profile_key IS NOT NULL OR chunk_profile_key IS NOT NULL)
              AND fenced_inventory_revision IS NOT NULL AND lease_token IS NOT NULL
              AND started_at IS NOT NULL AND heartbeat_at IS NOT NULL AND lease_expires_at IS NOT NULL)
             OR
@@ -174,7 +158,7 @@ CODE_DDL: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS code_vector_storage_calibration (
         storage_layout_id TEXT PRIMARY KEY CHECK (length(trim(storage_layout_id)) > 0),
-        storage_type TEXT NOT NULL CHECK (storage_type IN ('float32','float64','float8','float1bit')),
+        storage_type TEXT NOT NULL CHECK (storage_type IN ('float32','float64')),
         dimensions INTEGER NOT NULL CHECK (dimensions >= 1),
         raw_bytes_per_vector INTEGER NOT NULL CHECK (raw_bytes_per_vector >= 1),
         baseline_sample_vector_count INTEGER NOT NULL CHECK (baseline_sample_vector_count >= 0),
@@ -191,18 +175,32 @@ CODE_DDL: list[str] = [
         )
     )
     """,
+    # Every build is a test run: its vectors land here, keyed by profile, scope, path and line
+    # range, and never in the payload tables search reads.
+    """
+    CREATE TABLE IF NOT EXISTS code_vector_test_embeds (
+        profile_key INTEGER NOT NULL CHECK (profile_key > 0),
+        scope TEXT NOT NULL CHECK (scope IN ('file','chunk')),
+        path TEXT NOT NULL CHECK (length(trim(path)) > 0),
+        line_start INTEGER NOT NULL CHECK (line_start >= 1),
+        line_end INTEGER NOT NULL CHECK (line_end >= line_start),
+        vector F32_BLOB(4096) NOT NULL,
+        generated_at TEXT NOT NULL CHECK (length(trim(generated_at)) > 0),
+        PRIMARY KEY (profile_key, scope, path, line_start, line_end)
+    )
+    """,
     """
     CREATE TABLE IF NOT EXISTS code_vector_capacity_projection (
         storage_layout_id TEXT PRIMARY KEY CHECK (length(trim(storage_layout_id)) > 0),
         file_profile_key INTEGER,
-        line_profile_key INTEGER,
+        chunk_profile_key INTEGER,
         inventory_revision INTEGER NOT NULL CHECK (inventory_revision >= 0),
         projection_sha256 TEXT NOT NULL CHECK (length(projection_sha256) = 64 AND projection_sha256 = lower(projection_sha256)),
         audited_file_count INTEGER NOT NULL CHECK (audited_file_count >= 0),
         eligible_file_vector_count INTEGER NOT NULL CHECK (eligible_file_vector_count >= 0),
-        eligible_line_vector_count INTEGER NOT NULL CHECK (eligible_line_vector_count >= 0),
+        eligible_chunk_vector_count INTEGER NOT NULL CHECK (eligible_chunk_vector_count >= 0),
         eligible_vector_count INTEGER NOT NULL CHECK (
-            eligible_vector_count = eligible_file_vector_count + eligible_line_vector_count
+            eligible_vector_count = eligible_file_vector_count + eligible_chunk_vector_count
         ),
         committed_target_vector_count INTEGER NOT NULL CHECK (
             committed_target_vector_count >= 0 AND committed_target_vector_count <= eligible_vector_count
@@ -231,7 +229,7 @@ CODE_DDL: list[str] = [
         confirmed_projection_sha256 TEXT,
         confirmed_at TEXT,
         last_checked TEXT NOT NULL CHECK (length(trim(last_checked)) > 0),
-        CHECK (file_profile_key IS NOT NULL OR line_profile_key IS NOT NULL),
+        CHECK (file_profile_key IS NOT NULL OR chunk_profile_key IS NOT NULL),
         CHECK (
             projected_filesystem_growth_bytes =
                 CASE WHEN projected_remaining_payload_bytes > reusable_page_bytes
@@ -245,11 +243,12 @@ CODE_DDL: list[str] = [
         )
     )
     """,
-    # How far derived-state convergence has been applied, mirroring the control plane's
-    # verification_code_inventory_state.inventory_revision (code_line_audit_schema.py:8-13) in the
-    # same singleton shape. This bounds how OFTEN the sweep runs, never whether its result is
-    # trusted: control stays the authority (ARC-024/ARC-051) and the shard stays rebuildable, so a
-    # watermark that is behind only costs one extra sweep while one that is ahead is impossible --
+    # How far derived-state convergence has been applied, the position the incremental reconcile
+    # resumes from, mirroring the control plane's verification_code_inventory_state.inventory_revision
+    # (code_line_audit_schema.py:8-13) in the same singleton shape. This bounds how OFTEN the sweep
+    # runs, never whether its result is trusted: control stays the authority and the shard stays
+    # rebuildable, so an applied revision that is behind only costs one extra sweep while one that is
+    # ahead is impossible:
     # it is stamped inside the same funnel transaction as the deletions it describes.
     #
     # A TABLE rather than a column on code_vector_build_control because ensure_shard_schema issues
@@ -265,23 +264,23 @@ CODE_DDL: list[str] = [
     )
     """,
     # Shard-local status views. The reranker-failed warning leg stays with the control database
-    # (reranker profiles are control records); Q12 status merges both sides.
+    # (reranker profiles are control records); the code-vector status merges both sides.
     """
     CREATE VIEW IF NOT EXISTS code_vector_build_status_view AS
     SELECT c.state,
            CASE WHEN c.state IN ('building','validating','awaiting_promotion','promoting','smoke_testing',
                                  'cleaning','rolling_back') THEN 1 ELSE 0 END AS is_building,
            fp.profile_id AS file_profile_id,
-           lp.profile_id AS line_profile_id,
+           cp.profile_id AS chunk_profile_id,
            c.fenced_inventory_revision,
-           COALESCE(fp.expected_vector_count, 0) + COALESCE(lp.expected_vector_count, 0) AS expected_vector_count,
-           COALESCE(fp.committed_vector_count, 0) + COALESCE(lp.committed_vector_count, 0) AS committed_vector_count,
+           COALESCE(fp.expected_vector_count, 0) + COALESCE(cp.expected_vector_count, 0) AS expected_vector_count,
+           COALESCE(fp.committed_vector_count, 0) + COALESCE(cp.committed_vector_count, 0) AS committed_vector_count,
            c.lease_expires_at,
            c.last_error_code,
            c.updated_at
       FROM code_vector_build_control AS c
       LEFT JOIN code_vector_file_profiles AS fp ON fp.profile_key = c.file_profile_key
-      LEFT JOIN code_vector_line_profiles AS lp ON lp.profile_key = c.line_profile_key
+      LEFT JOIN code_vector_chunk_profiles AS cp ON cp.profile_key = c.chunk_profile_key
      WHERE c.control_id = 1
     """,
     """
@@ -304,54 +303,58 @@ CODE_DDL: list[str] = [
            expected_vector_count, committed_vector_count, NULL, NULL, NULL, NULL, updated_at
       FROM code_vector_file_profiles WHERE state = 'failed'
     UNION ALL
-    SELECT 'vector-profile-failed', 'blocked', 'line', profile_id,
+    SELECT 'vector-profile-failed', 'blocked', 'chunk', profile_id,
            expected_vector_count, committed_vector_count, NULL, NULL, NULL, NULL, updated_at
-      FROM code_vector_line_profiles WHERE state = 'failed'
+      FROM code_vector_chunk_profiles WHERE state = 'failed'
     UNION ALL
     SELECT 'vector-coverage-incomplete', 'warning', 'file', profile_id,
            expected_vector_count, committed_vector_count, NULL, NULL, NULL, NULL, updated_at
       FROM code_vector_file_profiles
      WHERE state = 'active' AND expected_vector_count <> committed_vector_count
     UNION ALL
-    SELECT 'vector-coverage-incomplete', 'warning', 'line', profile_id,
+    SELECT 'vector-coverage-incomplete', 'warning', 'chunk', profile_id,
            expected_vector_count, committed_vector_count, NULL, NULL, NULL, NULL, updated_at
-      FROM code_vector_line_profiles
+      FROM code_vector_chunk_profiles
      WHERE state = 'active' AND expected_vector_count <> committed_vector_count
     UNION ALL
     SELECT 'vector-cleanup-pending', 'warning', 'file', profile_id,
            expected_vector_count, committed_vector_count, NULL, NULL, NULL, NULL, updated_at
       FROM code_vector_file_profiles WHERE state = 'rollback' AND payload_pruned_at IS NULL
     UNION ALL
-    SELECT 'vector-cleanup-pending', 'warning', 'line', profile_id,
+    SELECT 'vector-cleanup-pending', 'warning', 'chunk', profile_id,
            expected_vector_count, committed_vector_count, NULL, NULL, NULL, NULL, updated_at
-      FROM code_vector_line_profiles WHERE state = 'rollback' AND payload_pruned_at IS NULL
+      FROM code_vector_chunk_profiles WHERE state = 'rollback' AND payload_pruned_at IS NULL
     """,
 ]
 
 CODE_INDEXES: list[str] = [
     *[
         f"CREATE UNIQUE INDEX IF NOT EXISTS uq_code_vector_{scope}_profiles_id ON code_vector_{scope}_profiles(profile_id)"
-        for scope in ("file", "line")
+        for scope in ("file", "chunk")
     ],
     *[
         f"CREATE UNIQUE INDEX IF NOT EXISTS uq_code_vector_{scope}_profiles_hash ON code_vector_{scope}_profiles(profile_sha256)"
-        for scope in ("file", "line")
+        for scope in ("file", "chunk")
     ],
     *[
         f"CREATE INDEX IF NOT EXISTS idx_code_vector_{scope}_profiles_state ON code_vector_{scope}_profiles(state, updated_at)"
-        for scope in ("file", "line")
+        for scope in ("file", "chunk")
     ],
     *[
         f"CREATE UNIQUE INDEX IF NOT EXISTS uq_code_vector_{scope}_profiles_active ON code_vector_{scope}_profiles(state) WHERE state = 'active'"
-        for scope in ("file", "line")
+        for scope in ("file", "chunk")
     ],
     *[
         f"CREATE UNIQUE INDEX IF NOT EXISTS uq_code_vector_{scope}_profiles_rollback ON code_vector_{scope}_profiles(state) WHERE state = 'rollback'"
-        for scope in ("file", "line")
+        for scope in ("file", "chunk")
     ],
     "CREATE INDEX IF NOT EXISTS idx_code_vector_file_status_file ON code_vector_file_status(file_id, profile_key)",
     "CREATE INDEX IF NOT EXISTS idx_code_vector_file_f32_file ON code_vector_file_f32(file_id, profile_key)",
-    "CREATE INDEX IF NOT EXISTS idx_code_vector_line_f32_line ON code_vector_line_f32(line_id, profile_key)",
+    "CREATE INDEX IF NOT EXISTS idx_code_vector_chunk_f32_chunk ON code_vector_chunk_f32(chunk_id, profile_key)",
+    # A file's chunks are looked up by the file, and one span of one file is one chunk: registering the
+    # same span twice would embed the same text under two ids and count it twice against the expectation.
+    "CREATE INDEX IF NOT EXISTS idx_code_vector_chunks_file ON code_vector_chunks(file_id, start_line)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_code_vector_chunks_span ON code_vector_chunks(file_id, start_line, end_line)",
 ]
 
 
@@ -367,20 +370,70 @@ def _view_name(statement: str) -> str | None:
 
 
 def shard_ddl(corpus_type: str) -> list[str]:
-    """All CREATE statements (tables then indexes) for one corpus type; unknown types raise."""
-    if corpus_type == "evidence":
-        return [*EVIDENCE_DDL, *EVIDENCE_INDEXES, *VECTOR_TEST_DATA_DDL]
+    """All CREATE statements (tables then indexes) for one corpus type.
+
+    An unrecognized corpus type raises ValueError."""
     if corpus_type == "code":
         return [*CODE_DDL, *CODE_INDEXES, *VECTOR_TEST_DATA_DDL]
     raise ValueError(f"unknown corpus type: {corpus_type!r}")
 
 
+def _reset_retired_objects(conn: Any) -> None:
+    """Drop the shard objects whose declared shape no longer exists, so the CREATE pass rebuilds them.
+
+    Vector rows are derived data and the evidence tier starts fresh, so DROP is the whole migration:
+    nothing copies. A payload keyed by a retired owner has no owner left to name, a profile counts
+    vectors that will never be committed again, and a projection sizes a corpus measured the old way.
+    The two status views are dropped alongside, because their definitions name the dropped tables and
+    the CREATE pass skips an existing view by name, a surviving stale view would fail every status
+    read for the life of the shard.
+    """
+
+    retired = [
+        name for name in (
+            "code_vector_line_profiles", "code_vector_line_f32", "code_vector_line_f64",
+            "code_vector_build_control", "code_vector_capacity_projection", "code_vector_test_embeds",
+        )
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+        and _is_retired(conn, name)
+    ]
+    if not retired:
+        return
+    for view in ("code_vector_build_status_view", "code_vector_warning_view"):
+        conn.execute(f"DROP VIEW IF EXISTS {view}")
+    for name in retired:
+        conn.execute(f"DROP TABLE IF EXISTS {name}")
+
+
+def _is_retired(conn: Any, table: str) -> bool:
+    """True when the stored table still carries the retired owner vocabulary.
+
+    The three payload and profile tables are retired by their name alone. The three that keep their
+    name are retired by a column: the build control paired a file profile with a line profile, the
+    projection sized a line corpus, and the test-embed scope check admitted a line row.
+    """
+
+    if table.startswith("code_vector_line_"):
+        return True
+    columns = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if table == "code_vector_test_embeds":
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()
+        return "'line'" in str(sql[0] if sql else "")
+    return any(column.startswith("line_") or "_line_" in column for column in columns)
+
+
 def ensure_shard_schema(conn: Any, corpus_type: str) -> None:
     """Idempotently create the shard's tables, indexes, and views on an open connection.
 
-    pyturso 0.6.1 does not honour IF NOT EXISTS on CREATE VIEW — it raises a parse error instead —
+    pyturso 0.6.1 does not honour IF NOT EXISTS on CREATE VIEW. It raises a parse error instead,
     so existing views are skipped by name, otherwise a funnel could never reopen its own shard."""
 
+    if corpus_type == "code":
+        _reset_retired_objects(conn)
     existing = {
         str(row[0]) for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='view'"
@@ -399,15 +452,15 @@ def ensure_shard_schema(conn: Any, corpus_type: str) -> None:
             "(control_id, state, updated_at) VALUES (1, 'idle', '1970-01-01T00:00:00+00:00')"
         )
         # OR IGNORE, never OR REPLACE: this runs on EVERY funnel open, and replacing here would
-        # reset an advanced watermark to zero each time, so the control revision would always look
-        # ahead of it and the sweep this bounds would run on every open -- the exact cost the
-        # watermark exists to remove. Seeded at revision 0 rather than from the control revision so
-        # a shard can never claim a convergence it did not perform; a warm shard therefore sweeps
-        # once after this lands, then converges.
+        # reset an advanced applied revision to zero each time, so the control revision would always
+        # look ahead of it and the sweep this bounds would run on every open, the exact cost the
+        # applied revision exists to remove. Seeded at revision 0 rather than from the control revision so
+        # a shard can never claim a convergence it did not perform; a newly seeded shard therefore
+        # sweeps once, then converges.
         conn.execute(
             "INSERT OR IGNORE INTO code_vector_maintenance_state "
             "(state_id, last_applied_inventory_revision, updated_at) VALUES (1, 0, ?)",
-            (WATERMARK_EPOCH,),
+            (NEVER_SWEPT_AT,),
         )
 
 
@@ -418,7 +471,7 @@ def pack_f32(values: list[float]) -> bytes:
     return struct.pack(f"<{len(values)}f", *values)
 
 
-def encode_blob(blob: bytes) -> str:
+def encode_blob(blob: bytes | bytearray | memoryview) -> str:
     """JSON-safe wire form for one vector payload (loopback frames are bounded at 1 MiB)."""
     return base64.b64encode(bytes(blob)).decode("ascii")
 

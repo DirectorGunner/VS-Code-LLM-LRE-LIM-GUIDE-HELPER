@@ -1,12 +1,12 @@
-"""HTTP control service over the private tailnet (v8 M11 wire; CP-4 trust model).
+"""HTTP control service over the private tailnet.
 
 NON-AUTHORITATIVE live control. Every MUTATION this service accepts APPENDS one coord_event through the
 FleetStore's single write path; the PURE reducers decide truth. The service NEVER mutates authoritative
-state directly (no lease is granted here, no nodes row is force-set to "held") -- it records a request
+state directly (no lease is granted here, no nodes row is force-set to "held"), it records a request
 and lets :mod:`fleet.reducers` / the coordinator resolve it. It is the wire a peer on the tailnet uses
 to drive the daemon over HTTP; the loopback lab remains the contract's accepted local form.
 
-Trust model (CP-4 owner ruling): the private tailnet IS the trust boundary — no envelopes, keys, or
+Trust model: the private tailnet IS the trust boundary, with no envelopes, keys, or
 signing anywhere on this surface. Requests are plain JSON; mutating POSTs carry ``origin_node`` for
 attribution, and transfers that move content carry their own SHA-256 checks against ERRORS. The bind
 guard is the perimeter: a non-loopback bind requires tailnet membership, and a wildcard bind is always

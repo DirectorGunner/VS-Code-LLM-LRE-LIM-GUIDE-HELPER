@@ -6,6 +6,9 @@ storage and shared deterministic validation live in cohesive internal modules.
 
 from __future__ import annotations
 
+from kaizen_components.json_text import json_text
+from kaizen_components import message_display as display
+
 import hashlib
 import json
 import os
@@ -45,9 +48,36 @@ _TEMP_COLUMNS = (
     "integrity_sha256",
 )
 
+# A work allocation is an operation, and its durable record is one unified operation_receipt
+# row carrying the exact allocation facts under an integrity digest.
+_ALLOCATION_OPERATION = "work_allocation"
+
+
+def _allocation_request_id(run_id: str) -> str:
+    return f"work-allocation/{run_id}"
+
 
 def _allocation_content(values: tuple[Any, ...]) -> bytes:
-    return json.dumps(values, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return json_text(values, separators=(",", ":")).encode("utf-8")
+
+
+def _allocation_record_from_receipt(row: tuple[Any, ...]) -> dict[str, Any]:
+    """Rebuild the caller-visible allocation record from one receipt row."""
+
+    result_id, result_hash, created_at, facts_text = row
+    facts = json.loads(facts_text)
+    return {
+        "allocation_id": result_id,
+        "run_id": facts["run_id"],
+        "allocation_kind": facts["allocation_kind"],
+        "subject": facts["subject"],
+        "relative_path": facts["relative_path"],
+        "created_at": created_at,
+        "ownership_state": facts["ownership_state"],
+        "cleanup_state": facts["cleanup_state"],
+        "cleanup_time": facts["cleanup_time"],
+        "integrity_sha256": result_hash,
+    }
 
 
 def record_temp_allocation(
@@ -68,7 +98,12 @@ def record_temp_allocation(
     allocation_kind = bounded_text("allocation_kind", allocation_kind, 64)
     ownership_state = bounded_text("ownership_state", ownership_state, 64)
     cleanup_state = bounded_text("cleanup_state", cleanup_state, 64)
-    expected = PurePosixPath("AI", "work", run_id, subject).as_posix()
+    from .workspace_allocation import parse_any_run_id
+
+    if parse_any_run_id(run_id) == "named":
+        expected = _work_relative(run_id)
+    else:
+        expected = _work_relative(run_id, subject)
     if relative_path != expected:
         raise TestDataError(f"relative_path must equal {expected}")
     stamped = normalize_created_at(created_at)
@@ -83,13 +118,17 @@ def record_temp_allocation(
         None,
     )
     digest = hashlib.sha256(_allocation_content(values)).hexdigest()
-    row = (digest, *values, digest)
+    facts = json_text({"run_id": run_id, "allocation_kind": allocation_kind, "subject": subject,
+         "relative_path": relative_path, "ownership_state": ownership_state,
+         "cleanup_state": cleanup_state, "cleanup_time": None}, sort_keys=True)
     conn.execute(
-        'INSERT INTO "temp" (' + ",".join(f'"{name}"' for name in _TEMP_COLUMNS) + ") "
-        "VALUES (?,?,?,?,?,?,?,?,?,?)",
-        row,
+        "INSERT INTO operation_receipt (request_id, operation, action, state, result_id, "
+        "result_hash, object_key, reconciliation_facts, created_at, updated_at) "
+        "VALUES (?,?,?,'claimed',?,?,?,?,?,?)",
+        (_allocation_request_id(run_id), _ALLOCATION_OPERATION, allocation_kind,
+         digest, digest, relative_path, facts, stamped, stamped),
     )
-    return dict(zip(_TEMP_COLUMNS, row))
+    return dict(zip(_TEMP_COLUMNS, (digest, *values, digest)))
 
 
 def update_temp_allocation(
@@ -105,29 +144,34 @@ def update_temp_allocation(
     ownership_state = bounded_text("ownership_state", ownership_state, 64)
     cleanup_state = bounded_text("cleanup_state", cleanup_state, 64)
     row = conn.execute(
-        'SELECT "run_id","allocation_kind","subject","relative_path","created_at" '
-        'FROM "temp" WHERE allocation_id = ?',
-        (allocation_id,),
+        "SELECT result_id, result_hash, created_at, reconciliation_facts "
+        "FROM operation_receipt WHERE operation=? AND result_id=?",
+        (_ALLOCATION_OPERATION, allocation_id),
     ).fetchone()
     if row is None:
         raise TestDataError("allocation_id does not identify a retained allocation")
+    stored = _allocation_record_from_receipt(row)
     cleaned = None if cleanup_time is None else normalize_created_at(cleanup_time)
-    values = (*tuple(row), ownership_state, cleanup_state, cleaned)
+    values = (
+        stored["run_id"], stored["allocation_kind"], stored["subject"],
+        stored["relative_path"], stored["created_at"],
+        ownership_state, cleanup_state, cleaned,
+    )
     digest = hashlib.sha256(_allocation_content(values)).hexdigest()
+    facts = json_text({"run_id": stored["run_id"], "allocation_kind": stored["allocation_kind"],
+         "subject": stored["subject"], "relative_path": stored["relative_path"],
+         "ownership_state": ownership_state, "cleanup_state": cleanup_state,
+         "cleanup_time": cleaned}, sort_keys=True)
+    state = "completed" if cleaned is not None else "claimed"
     cursor = conn.execute(
-        'UPDATE "temp" SET ownership_state = ?, cleanup_state = ?, cleanup_time = ?, '
-        "integrity_sha256 = ? WHERE allocation_id = ?",
-        (ownership_state, cleanup_state, cleaned, digest, allocation_id),
+        "UPDATE operation_receipt SET reconciliation_facts=?, result_hash=?, state=?, "
+        "updated_at=? WHERE operation=? AND result_id=? AND state='claimed'",
+        (facts, digest, state, normalize_created_at(None), _ALLOCATION_OPERATION,
+         allocation_id),
     )
     if getattr(cursor, "rowcount", 1) != 1:
         raise TestDataError("allocation update did not affect exactly one row")
-    updated = conn.execute(
-        'SELECT '
-        + ",".join(f'"{name}"' for name in _TEMP_COLUMNS)
-        + ' FROM "temp" WHERE allocation_id = ?',
-        (allocation_id,),
-    ).fetchone()
-    return dict(zip(_TEMP_COLUMNS, tuple(updated)))
+    return dict(zip(_TEMP_COLUMNS, (allocation_id, *values, digest)))
 
 
 def _allocation_path_state(path: Path) -> str:
@@ -143,21 +187,31 @@ def _allocation_path_state(path: Path) -> str:
     return "materialized"
 
 
+def _work_relative(*parts: str) -> str:
+    """The portable location a work allocation records: the stored form of the active work root, then the parts.
+
+    Derived from the anchor rather than spelled out, because a declared project's work root lies in its
+    sibling data root, which the stored form names as $DATA_ROOT/work.
+    """
+
+    from .paths import WORK_ROOT, stored_path
+
+    return PurePosixPath(stored_path(WORK_ROOT), *parts).as_posix()
+
+
 def _validate_work_root(work_root: str | os.PathLike[str]) -> Path:
     from .paths import WORK_ROOT
 
     root = Path(os.path.abspath(os.fspath(work_root)))
     if not Path(work_root).is_absolute():
         raise TestDataError("work_root must be absolute")
-    if root.name != "work" or root.parent.name != "AI":
-        raise TestDataError("work_root must identify the repository AI/work directory")
     if _allocation_path_state(root) != "materialized":
-        raise TestDataError("work_root must be an existing physical directory")
+        raise display.exception(TestDataError, 'core.savmi.allocation_errors.root.physical')
     active = Path(os.path.abspath(os.fspath(WORK_ROOT)))
     if _allocation_path_state(active) != "materialized":
-        raise TestDataError("the active repository AI/work directory must already exist")
+        raise display.exception(TestDataError, 'core.savmi.allocation_errors.root.missing')
     if os.path.normcase(os.path.realpath(root)) != os.path.normcase(os.path.realpath(active)):
-        raise TestDataError("work_root must equal the active repository AI/work directory")
+        raise TestDataError("work_root must equal the active work root")
     return root
 
 
@@ -173,17 +227,27 @@ def _inspect_work_allocation(
     validate_run_id(run_id)
     validate_subject(subject)
     root = _validate_work_root(work_root)
-    path = root / run_id / subject
-    expected_relative = PurePosixPath("AI", "work", run_id, subject).as_posix()
+    from .workspace_allocation import parse_any_run_id
+
+    if parse_any_run_id(run_id) == "named":
+        # The run id IS the directory name, flat beneath work/.
+        path = root / run_id
+        expected_relative = _work_relative(run_id)
+    else:
+        # A stamp run id holds its subject as a child: work/<run-id>/<subject>.
+        path = root / run_id / subject
+        expected_relative = _work_relative(run_id, subject)
     rows = conn.execute(
-        'SELECT '
-        + ",".join(f'"{name}"' for name in _TEMP_COLUMNS)
-        + ' FROM "temp" WHERE run_id = ? AND subject = ?',
-        (run_id, subject),
+        "SELECT result_id, result_hash, created_at, reconciliation_facts "
+        "FROM operation_receipt WHERE operation=? AND request_id=?",
+        (_ALLOCATION_OPERATION, _allocation_request_id(run_id)),
     ).fetchall()
     if len(rows) > 1:
-        raise TestDataError("multiple retained allocations identify the same run and subject")
-    record = None if not rows else dict(zip(_TEMP_COLUMNS, tuple(rows[0])))
+        raise display.exception(TestDataError, 'core.savmi.allocation_errors.allocation.duplicate')
+    record = None
+    if rows:
+        candidate = _allocation_record_from_receipt(rows[0])
+        record = candidate if candidate["subject"] == subject else None
     path_state = _allocation_path_state(path)
     record_state = "absent"
     if record is not None:
@@ -235,6 +299,15 @@ def inspect_work_allocation(
     )
 
 
+def _shown_details(observed: dict[str, Any]) -> dict[str, Any]:
+    """The reconciliation details an error carries, with the allocation folder in its shown form; the answer itself
+    keeps the real folder because operation_task_dir and the fleet hub write into it."""
+
+    from .paths import shown_path
+
+    return {**observed, "path": shown_path(Path(observed["path"]))}
+
+
 def allocate_tracked_work_directory(
     *,
     work_root: str | os.PathLike[str],
@@ -249,10 +322,11 @@ def allocate_tracked_work_directory(
     validate_subject(subject)
     _validate_work_root(work_root)
     # Write admission is intentionally exercised before materializing the directory. This no-op
-    # transaction proves the existing DB/table is writable without broadening K1's create authority.
-    write_tx(lambda conn, _attempt: conn.execute('SELECT allocation_id FROM "temp" LIMIT 0').fetchall())
+    # transaction proves the existing DB/table is writable without broadening reconcile's create authority.
+    write_tx(lambda conn, _attempt: conn.execute(
+        "SELECT request_id FROM operation_receipt LIMIT 0").fetchall())
     allocation = allocate_work_directory(work_root, subject, now=now)
-    relative = PurePosixPath("AI", "work", allocation.run_id, allocation.subject).as_posix()
+    relative = _work_relative(allocation.run_id)
     try:
         record = write_tx(
             lambda conn, _attempt: record_temp_allocation(
@@ -283,14 +357,14 @@ def allocate_tracked_work_directory(
                 "record_state": "unavailable",
                 "reconciliation_error": type(reconciliation_error).__name__,
             }
-        raise AllocationReconciliationRequired(observed_state, observed) from error
+        raise AllocationReconciliationRequired(observed_state, _shown_details(observed)) from error
     inspected = inspect_work_allocation(
         work_root=work_root,
         run_id=allocation.run_id,
         subject=allocation.subject,
     )
     if inspected["state"] != "consistent":
-        raise AllocationReconciliationRequired(str(inspected["state"]), inspected)
+        raise AllocationReconciliationRequired(str(inspected["state"]), _shown_details(inspected))
     return {**inspected, "allocation_id": record["allocation_id"]}
 
 

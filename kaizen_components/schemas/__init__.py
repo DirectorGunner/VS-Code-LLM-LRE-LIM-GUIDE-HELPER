@@ -8,6 +8,8 @@ optional `jsonschema` accelerator is installed it runs as an extra strict pass
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+
 from functools import lru_cache
 from typing import Any
 
@@ -53,7 +55,7 @@ def _accelerate(record_type: str, payload: dict[str, Any]) -> None:
                 "record_type": record_type,
                 "field": ".".join(str(p) for p in error.absolute_path) or "(root)",
                 "message": error.message,
-                "required_action": "fix the payload to satisfy the record schema",
+                "required_action": word('core.savmi.schema.accelerator'),
             },
             exit_code=2,
         ) from error

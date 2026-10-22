@@ -1,4 +1,4 @@
-# Shared bounded download implementation.
+﻿# Shared bounded download implementation.
 
 function Get-AkFileSha256 {
     # Keep hashing available even when Windows PowerShell inherits a module path that omits
@@ -7,7 +7,7 @@ function Get-AkFileSha256 {
     $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
     try {
         $hasher = [System.Security.Cryptography.SHA256]::Create()
-        if ($null -eq $hasher) { throw 'The platform could not create a SHA-256 implementation.' }
+        if ($null -eq $hasher) { throw (New-AkLanguageError -Key 'common.network.message_001') }
         try {
             return ([System.BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
         } finally {
@@ -28,18 +28,18 @@ function Invoke-AkDownload {
         [switch]$Force
     )
     if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256) -and $ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$') {
-        throw 'ExpectedSha256 must contain exactly 64 hexadecimal characters.'
+        throw (New-AkLanguageError -Key 'common.network.message_002')
     }
     if ((Test-Path -LiteralPath $OutFile) -and (-not $Force)) {
         $existing = Get-Item -LiteralPath $OutFile -ErrorAction Stop
         if ($null -ne $ExpectedLength -and $existing.Length -ne [int64]$ExpectedLength) {
-            throw "Cached download length mismatch for ${OutFile}: expected $ExpectedLength, observed $($existing.Length)."
+            throw (New-AkLanguageError -Key 'common.network.message_003' -Values @("${OutFile}"; "$ExpectedLength"; "$($existing.Length)"))
         }
         if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
             $existingHash = Get-AkFileSha256 -Path $OutFile
-            if ($existingHash -ine $ExpectedSha256) { throw "Cached download SHA-256 mismatch for ${OutFile}." }
+            if ($existingHash -ine $ExpectedSha256) { throw (New-AkLanguageError -Key 'common.network.message_004' -Values @("${OutFile}")) }
         }
-        Write-Host ("Already downloaded: {0}" -f $OutFile) -ForegroundColor Green
+        Write-Host ((Get-AkWord -Key 'common.network.message_005') -f $OutFile) -ForegroundColor Green
         return
     }
     Assert-AkNetworkAllowed $Uri
@@ -83,7 +83,7 @@ function Invoke-AkDownload {
                     $eta = if ($rate -gt 0) { [TimeSpan]::FromSeconds($remaining / [double]$rate) } else { [TimeSpan]::Zero }
                     $note = ('Downloaded {0} / {1} ({2}%), {3}/s, ETA {4}' -f (Format-AkBytes $readTotal), (Format-AkBytes $total), $pct, (Format-AkBytes $rate), $eta.ToString('hh\:mm\:ss'))
                 } else {
-                    $note = ('Downloaded {0}, {1}/s, total size unknown' -f (Format-AkBytes $readTotal), (Format-AkBytes $rate))
+                    $note = ((Get-AkWord -Key 'common.network.extra_002') -f (Format-AkBytes $readTotal), (Format-AkBytes $rate))
                 }
                 Add-Content -LiteralPath $log -Value $note -Encoding UTF8
                 Write-AkCommandDashboard -Display ("Download $Uri") -LogPath $log -Elapsed $elapsed -Spinner '>' -Status 'RUNNING' -Note $note
@@ -91,7 +91,7 @@ function Invoke-AkDownload {
             }
         }
         if ($total -gt 0 -and $readTotal -ne $total) {
-            throw "Download length mismatch for ${Uri}: expected $total bytes, received $readTotal."
+            throw (New-AkLanguageError -Key 'common.network.message_006' -Values @("${Uri}"; "$total"; "$readTotal"))
         }
         $downloadComplete = $true
     } finally {
@@ -103,11 +103,11 @@ function Invoke-AkDownload {
     try {
         $download = Get-Item -LiteralPath $partial -ErrorAction Stop
         if ($null -ne $ExpectedLength -and $download.Length -ne [int64]$ExpectedLength) {
-            throw "Download length mismatch for ${Uri}: expected $ExpectedLength bytes, received $($download.Length)."
+            throw (New-AkLanguageError -Key 'common.network.message_007' -Values @("${Uri}"; "$ExpectedLength"; "$($download.Length)"))
         }
         if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
             $observedHash = Get-AkFileSha256 -Path $partial
-            if ($observedHash -ine $ExpectedSha256) { throw "Download SHA-256 mismatch for ${Uri}." }
+            if ($observedHash -ine $ExpectedSha256) { throw (New-AkLanguageError -Key 'common.network.message_008' -Values @("${Uri}")) }
         }
         Move-Item -LiteralPath $partial -Destination $OutFile -Force
     } catch {

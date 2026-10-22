@@ -1,0 +1,202 @@
+schema_version = 1
+
+# The evidence conformance reads a fence's language from when the fence names none, strongest first: a shell session's
+# prompt, lines that each run a command-line tool, the text right before the block, a whole document, the page's
+# labelled code and the language the documentation is about.
+
+[patterns."common.code_evidence.session_console"]
+expression = '(\$) [A-Za-z./~]'
+flags = 32
+rationale = "A shell prompt opens a session only before a command, so a list of characters such as $ & - _ is none."
+
+[patterns."common.code_evidence.session_pycon"]
+expression = '(>>>) \S'
+flags = 32
+rationale = "Python's interactive prompt before a statement opens a Python session."
+
+[patterns."common.code_evidence.session_ps1con"]
+expression = '(PS>) [A-Za-z./~$]'
+flags = 32
+rationale = "PowerShell's prompt before a command opens a PowerShell session."
+
+[maps."common.code_evidence.sessions"]
+description = "Each session prompt pattern, in the order they are tried, and the session language its prompt opens."
+
+[maps."common.code_evidence.sessions".values]
+"common.code_evidence.session_console" = "console"
+"common.code_evidence.session_pycon" = "pycon"
+"common.code_evidence.session_ps1con" = "ps1con"
+
+[words."common.code_evidence.command_tools"]
+description = "Command-line tools whose lines a reader knows for shell commands; go and export start code lines too."
+values = [
+    "apt", "apt-get", "brew", "bun", "bunx", "cargo", "cd", "chmod", "choco", "cmake", "conda", "cp", "curl", "deno",
+    "docker", "dotnet", "git", "gradle", "helm", "kubectl", "ls", "make", "mkdir", "mv", "mvn", "node", "npm", "npx",
+    "pip", "pip3", "pipx", "pnpm", "poetry", "python", "python3", "rm", "rustc", "rustup", "scoop", "ssh", "tar", "uv",
+    "wget", "winget", "yarn",
+]
+
+[patterns."common.code_evidence.command"]
+expression = '(?:sudo\s+)?([A-Za-z][\w.-]*)(?:\s+(?![=(:.])|$)'
+flags = 32
+rationale = """\
+    A command's word stands first, after an optional sudo, followed by its arguments or nothing, never by an \
+    assignment, a call or a member, as in uv = vec2(...)."""
+
+[patterns."common.code_evidence.export"]
+expression = 'export\s+[A-Za-z_]\w*='
+flags = 32
+rationale = "A shell line may set the environment with export NAME=value."
+
+[patterns."common.code_evidence.assignments"]
+expression = '(?:[A-Za-z_]\w*=(?!=)[^\s;]*\s+)+(?=[A-Za-z./~])'
+flags = 32
+rationale = """\
+    A shell line may set the environment with NAME=value before the command it runs; == compares rather than assigns."""
+
+[patterns."common.code_evidence.assigned_command"]
+expression = '[a-z][a-z0-9_.+-]*|(?:\.{1,2}|~)?/\S+'
+flags = 32
+rationale = """\
+    The command environment assignments come before: a lower-case command or a program's path, such as ./run.sh, never \
+    a capitalized word such as AND after a comparison."""
+
+[patterns."common.code_evidence.toml_table"]
+expression = '''\[\[?[\w.\-"' ]+\]\]?'''
+flags = 32
+rationale = "A TOML document's first line is a table header."
+
+[maps."common.code_evidence.language_names"]
+description = "Language names as prose writes them, read as whole words in their own case, and the language each names."
+
+[maps."common.code_evidence.language_names".values]
+"Python" = "python"
+"C++" = "cpp"
+"C#" = "csharp"
+"Rust" = "rust"
+"JavaScript" = "javascript"
+"TypeScript" = "typescript"
+"JSON" = "json"
+"JSONC" = "jsonc"
+"JSON5" = "json5"
+"YAML" = "yaml"
+"TOML" = "toml"
+"XML" = "xml"
+"HTML" = "html"
+"CSS" = "css"
+"SQL" = "sql"
+"Lua" = "lua"
+"Kotlin" = "kotlin"
+"Swift" = "swift"
+"Java" = "java"
+"Bash" = "bash"
+"PowerShell" = "powershell"
+"Ruby" = "ruby"
+"PHP" = "php"
+"Perl" = "perl"
+"Dart" = "dart"
+"Scala" = "scala"
+"HLSL" = "hlsl"
+"GLSL" = "glsl"
+"Objective-C" = "objective-c"
+"GraphQL" = "graphql"
+"INI" = "ini"
+"Groovy" = "groovy"
+
+[patterns."common.code_evidence.shell_command_prompt"]
+expression = '\bcommand prompt\b'
+flags = 34
+rationale = "The Windows command prompt names batch."
+
+[patterns."common.code_evidence.shell_word"]
+expression = '\b(?:terminal|shell|command[ -]line)\b'
+flags = 34
+rationale = "A terminal, a shell or the command line names a shell."
+
+[maps."common.code_evidence.shells"]
+description = "Each shell word pattern, in the order they are read, and the language it names."
+values = { "common.code_evidence.shell_command_prompt" = "batch", "common.code_evidence.shell_word" = "bash" }
+
+[numbers."common.code_evidence.caption_words"]
+description = """\
+    A name labels the code anywhere in a caption of at most this many words, such as Using Rust: or Terminal."""
+value = 6
+
+[patterns."common.code_evidence.label_before"]
+expression = '(?:following|this|these)\s+$'
+flags = 34
+rationale = "Elsewhere a name labels the code after following, this or these."
+
+[patterns."common.code_evidence.label_after"]
+expression = '\s*(?:[:,)]|$)|\s+(?:prompt|window|terminal|session|example|examples|snippet|sample|listing)\b'
+flags = 34
+rationale = """\
+    Or before what ends its phrase or a word naming a shell window or a code example, as in In JavaScript, and From a \
+    PowerShell prompt."""
+
+[maps."common.code_evidence.name_words"]
+description = "The words of a skill or product root name that name the language its documentation is about."
+
+[maps."common.code_evidence.name_words".values]
+"python" = "python"
+"cpp" = "cpp"
+"csharp" = "csharp"
+"rust" = "rust"
+"javascript" = "javascript"
+"typescript" = "typescript"
+"lua" = "lua"
+"kotlin" = "kotlin"
+"swift" = "swift"
+"java" = "java"
+"ruby" = "ruby"
+"php" = "php"
+"golang" = "go"
+"dart" = "dart"
+"scala" = "scala"
+"perl" = "perl"
+"hlsl" = "hlsl"
+"glsl" = "glsl"
+"sql" = "sql"
+
+[words."common.code_evidence.file_languages"]
+description = """\
+    Beside every language the language names map to, the languages a file name counts for: Pygments also maps asset \
+    and domain names to languages whose lexers read anything, such as 3ds Max scenes (.max) to Maxima, DirectX meshes \
+    (.x) to Logos and crates.io to Io, and a plain text or Markdown file name names no language a check can verify."""
+values = [
+    "c", "cpp", "objective-c", "objective-c++", "tsx", "jsx", "vue", "go", "docker", "make", "cmake", "properties",
+    "protobuf", "gdscript", "nginx", "systemd", "batch",
+]
+
+[words."common.code_evidence.content_file_languages"]
+description = """\
+    Languages a file name gives that no check can verify: a block after the name of such a file is that file's \
+    content, so it takes neither the page's nor the subject's language."""
+values = ["text", "markdown"]
+
+[patterns."common.code_evidence.cpp_files"]
+expression = '\.(?:cpp|cc|cxx|hpp|hh|hxx)\b|(?<![\w#+-])C\+\+(?![\w#+-])'
+flags = 32
+rationale = "A C++ source or header file name, or C++ itself, makes a header file name (.h) name C++ on its page."
+
+[words."common.code_evidence.not_evidence"]
+description = """\
+    Beside transcript and illustration labels, the labels that are no page or subject evidence, since commands and \
+    output sit beside any language's code."""
+values = ["pseudocode", "bash", "powershell", "batch", "markdown"]
+
+[words."common.code_evidence.html_elements"]
+description = "Root elements that make a whole markup document HTML rather than XML."
+values = [
+    "html", "head", "body", "div", "span", "p", "a", "ul", "ol", "li", "table", "form", "input", "button", "script",
+    "style", "template", "section", "header", "footer", "nav", "main", "img", "label", "select", "textarea", "canvas",
+    "link", "meta",
+]
+
+[numbers."common.code_evidence.subject_blocks"]
+description = "A root's labelled code names its subject only from at least this many labelled blocks."
+value = 20
+
+[numbers."common.code_evidence.subject_percent"]
+description = "The percent of a root's labelled blocks one language must hold to be its subject."
+value = 90

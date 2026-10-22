@@ -7,13 +7,13 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NoReturn
 
 PINNED_CLAUDE_SDK_VERSION = "0.3.207"
-WORKFLOW_PROBE_NAME = "kaizen-p4a-readonly-probe"
+WORKFLOW_PROBE_NAME = "kaizen-readonly-probe"
 WORKFLOW_PROBE_AGENT_PROMPT = "Use only kaizen_read_file with path README.md, start_line 1, end_line 1, and max_bytes 4096. Repeat that exact read until the host stops this workflow. Do not call any other tool or start another Workflow."
 WORKFLOW_PROBE_SCRIPT = f"""export const meta = {{
-  name: 'kaizen-p4a-readonly-probe',
+  name: 'kaizen-readonly-probe',
   description: 'Run one bounded read-only nested agent until the host stops it',
   phases: [{{ title: 'Read' }}],
 }}
@@ -116,7 +116,7 @@ class _DurableRevisionRouteProof(dict[str, Any]):
 
         return _DurableRevisionRouteProof(copy.deepcopy(dict(self), memo), _DURABLE_REVISION_PROOF_TOKEN)
 
-    def _deny_mutation(self, *_args: Any, **_kwargs: Any) -> None:
+    def _deny_mutation(self, *_args: Any, **_kwargs: Any) -> NoReturn:
         """Keep issued durable evidence immutable between journal reread and adapter storage."""
 
         raise TypeError("durable revision route proof is immutable")
@@ -126,6 +126,14 @@ class _DurableRevisionRouteProof(dict[str, Any]):
     clear = _deny_mutation
     pop = _deny_mutation
     popitem = _deny_mutation
-    setdefault = _deny_mutation
-    update = _deny_mutation
     __ior__ = _deny_mutation
+
+    def setdefault(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Refuse like every other mutation, declared in full because the base method is overloaded."""
+
+        self._deny_mutation()
+
+    def update(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Refuse like every other mutation, declared in full because the base method is overloaded."""
+
+        self._deny_mutation()

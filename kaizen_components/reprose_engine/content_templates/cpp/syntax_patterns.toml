@@ -1,0 +1,459 @@
+schema_version = 1
+
+[patterns."cpp.markdown.access_labelled_initializer_re"]
+expression = "(?:public|protected|private):\\s*~?[A-Za-z_][A-Za-z0-9_]*\\s*\\("
+flags = 34
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.bare_words_re"]
+expression = "[A-Za-z_][A-Za-z_0-9]*(?:[ \\t]+[A-Za-z_][A-Za-z_0-9]*)*"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_barycentric_contact_mapping_re"]
+expression = "^Barycentric[ \\t]+coordinates[ \\t]+for[ \\t]+contacts\\b(?=[^\\r\\n]*\\b(?:Point-Face|Edge-Edge|Edge-Face):)(?=[^\\r\\n]*\\bBary\\[\\d+(?::\\d+)?\\][ \\t]*=)[^\\r\\n]+$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_base_fragment_re"]
+expression = "^:[ \\t]*(?:public|protected|private)[ \\t]+.+$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_braced_type_decl_re"]
+expression = "^(?:class|struct|union|enum(?:[ \\t]+class)?)[ \\t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*<[^{}\\r\\n]*>)?[ \\t]*\\{[^{}\\r\\n]*(?:=|,)[^{}\\r\\n]*\\}[ \\t]*;?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_braced_value_fragment_re"]
+expression = "^[> \\t]*\\{[^{}\\r\\n]*=[^{}\\r\\n]*\\}[ \\t]*,?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_callback_argument_list_re"]
+expression = "^\\([ \\t]*(?=[^)\\r\\n]*(?:[A-Z][a-z0-9]+[A-Z]|[A-Z]{2,}|_))[A-Z][A-Za-z0-9_]*(?:[ \\t]*,[ \\t]*[A-Z][A-Za-z0-9_]*){2,}[ \\t]*\\)$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_assignment_call_re"]
+expression = "(?<![A-Za-z0-9_])(?:(?:[A-Za-z_][A-Za-z0-9_]*)[ \\t]+)?[A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*(?:this->)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*\\([^;\\r\\n]*\\)[ \\t]*;"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_bool_visitor_signature_re"]
+expression = "(?<![A-Za-z0-9_])bool[ \\t]*\\([ \\t]*int32[ \\t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*,[ \\t]*int32[ \\t]+[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*\\)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_call_assignment_re"]
+expression = "(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\([^()\\r\\n]*\\)[ \\t]*=[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*\\.[ \\t]*[A-Za-z_][A-Za-z0-9_]*)+[ \\t]*\\((?:[^()\\r\\n]|\\([^()\\r\\n]*\\))*\\)(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_call_chain_re"]
+expression = "(?<![A-Za-z0-9_])[A-Z][A-Za-z0-9_]*(?:[ \\t]*->[ \\t]*[A-Z][A-Za-z0-9_]*){2,}(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_declaration_head_re"]
+expression = """\
+    (?<![A-Za-z0-9_:])(?P<head>(?:(?:static|inline|constexpr|consteval|extern|virtual|friend)[ \\t]+)*(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?)(?:[ \\t]+[A-Z_][A-Z0-9_]*)\
+    *[ \\t]+(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:operator[ \\t]*\\([ \\t]*\\)|[A-Za-z_][A-Za-z0-9_]*)[ \\t]*\\(\
+    """
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_function_type_signature_re"]
+expression = "(?<![A-Za-z0-9_])(?:void|bool)[ \\t]*\\([ \\t]*(?:(?:const[ \\t]+)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?:[ \\t]*<[^(){}\\r\\n]*>)?(?:[ \\t]*[&*])?(?:[ \\t]+[A-Za-z_][A-Za-z0-9_]*)?(?:[ \\t]*,[ \\t]*(?:const[ \\t]+)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?:[ \\t]*<[^(){}\\r\\n]*>)?(?:[ \\t]*[&*])?(?:[ \\t]+[A-Za-z_][A-Za-z0-9_]*)?)*)?[ \\t]*\\)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+
+[patterns."cpp.markdown.cpp_embedded_max_call_re"]
+expression = "(?<![A-Za-z0-9_])max[ \\t]*\\([ \\t]*[A-Za-z_][A-Za-z0-9_]*[ \\t]*,[ \\t]*[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_member_assignment_arithmetic_re"]
+expression = "(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*(?=[^.;\\r\\n]*\\.[ \\t]*[A-Za-z_][A-Za-z0-9_]*)[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*\\.[ \\t]*[A-Za-z_][A-Za-z0-9_]*)?(?:[ \\t]*[+\\-*/][ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*\\.[ \\t]*[A-Za-z_][A-Za-z0-9_]*)?){2,}(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_short_symbolic_arithmetic_re"]
+expression = "(?<![A-Za-z0-9_])[A-Z][+\\-*/][A-Z](?:[a-z0-9])?(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_symbolic_relation_re"]
+expression = "(?<![A-Za-z0-9_])(?:[A-Z]{1,4}(?:\\.[A-Za-z_][A-Za-z0-9_]*(?:\\([^()\\r\\n]*\\))?)*(?:[ \\t]*[+\\-*/][ \\t]*[A-Z]{1,4}(?:\\.[A-Za-z_][A-Za-z0-9_]*(?:\\([^()\\r\\n]*\\))?)*)*[ \\t]*=[ \\t]*[A-Z]{1,4}(?:\\.[A-Za-z_][A-Za-z0-9_]*(?:\\([^()\\r\\n]*\\))?)*|[A-Z][a-z]+(?:[ \\t]+[A-Z][a-z]+){1,2}[ \\t]*==[ \\t]*[A-Z][a-z]+(?:[ \\t]+[A-Z][a-z]+){1,2})(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_type_head_re"]
+expression = "\\b(?:class|struct|union|enum(?:[ \\t]+class)?)[ \\t]+[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?:[ \\t]*:[ \\t]*(?:(?:public|protected|private)[ \\t]+)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)?[ \\t]*\\{"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_typedef_re"]
+expression = "(?<![A-Za-z0-9_:])typedef[ \\t]+(?P<head>(?:(?:const|volatile|signed|unsigned|short|long|typename)[ \\t]+)*(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?(?:[ \\t]*[*&])*)[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*;"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_embedded_while_call_example_re"]
+expression = "(?<![A-Za-z0-9_])while[ \\t]*\\([ \\t]*auto[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*\\([^(){};\\r\\n]*\\)[ \\t]*\\)[ \\t]*\\{[ \\t]*//[^{}\\r\\n]*\\}"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_flattened_buffer_example_tail_re"]
+expression = "(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*;\\.\\.\\.(?=[^\\r\\n]*[A-Za-z_][A-Za-z0-9_]*\\(\\))[^\\r\\n]+$"
+flags = 32
+rationale = "Flattened declaration, ellipsis, and call sequence independent of buffer class or method names."
+
+[patterns."cpp.markdown.cpp_flattened_constructor_definition_re"]
+expression = "^(?:Template[ \\t]+)?[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\([^{}\\r\\n]*\\)[ \\t]*:[ \\t]*[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\([^{}\\r\\n]*\\)[ \\t]*\\{[ \\t]*\\}$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_flattened_labeled_for_example_re"]
+expression = "^[ \\t]*Usage:[ \\t]+for[ \\t]*\\([^\\r\\n]*?;[^\\r\\n]*?;[^\\r\\n]*?\\)[ \\t]*\\{[^\\r\\n]+$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_flattened_labeled_thread_example_re"]
+expression = "^[A-Za-z][A-Za-z -]*:[ \\t]+struct[ \\t]*[A-Z][A-Za-z0-9_]*\\{(?=[^\\r\\n]*//)(?=[^\\r\\n]*[A-Za-z_][A-Za-z0-9_]*\\(\\))[^\\r\\n]*\\};$"
+flags = 32
+rationale = "Labeled flattened structure and call example, independent of thread role or library."
+
+[patterns."cpp.markdown.cpp_flattened_member_call_example_re"]
+expression = "^[ \\t]*[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*\\([^;\\r\\n]*\\);[ \\t]*//[^\\r\\n]*?[ \\t]+[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*\\([^;\\r\\n]*\\);[ \\t]*//[^\\r\\n]+$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_flattened_return_signature_re"]
+expression = "(?<![A-Za-z0-9_])[A-Z][A-Za-z0-9_]*[ \\t]*\\([ \\t]*(?:const[ \\t]+)?(?:void|bool|char|short|int|long|float|double|size_t|u?int(?:8|16|32|64)|[A-Z][A-Za-z0-9_:<>]*)(?:[ \\t]*[&*])?[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\)[ \\t]*->[ \\t]*(?:void|bool|char|short|int|long|float|double|size_t|u?int(?:8|16|32|64)|[A-Z][A-Za-z0-9_:<>]*)(?![A-Za-z0-9_:<>])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_flattened_template_static_cast_re"]
+expression = "^Template[ \\t]+static[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]+[A-Za-z_][A-Za-z0-9_]*\\)[ \\t]*\\{[ \\t]*\\([A-Za-z_][A-Za-z0-9_]*[ \\t]*==[ \\t]*[A-Za-z_][A-Za-z0-9_]*\\)[ \\t]*\\?(?:[ \\t]+static_cast[ \\t]*:[ \\t]*nullptr;[ \\t]*\\})?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_flattened_ternary_declarations_re"]
+expression = "^[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*[^;\\r\\n]*?\\?[^;\\r\\n]*?:[^;\\r\\n]*?[ \\t]+[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*[^;\\r\\n]*?\\?[^;\\r\\n]*?:[^;\\r\\n]*;[ \\t]*(?://[^\\r\\n]*)?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_flattened_using_struct_example_re"]
+expression = "^[ \\t]*E\\.g\\.,[ \\t]+using[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?:[ \\t]*<[^;{}\\r\\n]*>)?[ \\t]*;[ \\t]+struct[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\{[^{}\\r\\n]*\\}[ \\t]*;[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_function_head_fragment_re"]
+expression = "^(?P<head>(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?)[ \\t]+(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:operator[ \\t]*\\([ \\t]*\\)|[A-Za-z_][A-Za-z0-9_]*)[ \\t]*\\((?P<parameters>[^{}\\r\\n]*)$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_function_tail_fragment_re"]
+expression = "^[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\)[ \\t]*(?:const)?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_inheritance_edge_re"]
+expression = "^(?:\\*\\*[A-Za-z_][A-Za-z0-9_]*(?:(?:::[A-Za-z_][A-Za-z0-9_]*)|(?:[ \\t]*<[^\\r\\n\\u2192]+>))*\\*\\*|\\[[^\\]\\r\\n]+\\]\\([^()\\r\\n]*\\)|[A-Za-z_][A-Za-z0-9_]*(?:(?:::[A-Za-z_][A-Za-z0-9_]*)|(?:[ \\t]*<[^\\r\\n\\u2192]+>))*)(?:[ \\t]+\\u2192[ \\t]+(?:\\*\\*[A-Za-z_][A-Za-z0-9_]*(?:(?:::[A-Za-z_][A-Za-z0-9_]*)|(?:[ \\t]*<[^\\r\\n\\u2192]+>))*\\*\\*|\\[[^\\]\\r\\n]+\\]\\([^()\\r\\n]*\\)|[A-Za-z_][A-Za-z0-9_]*(?:(?:::[A-Za-z_][A-Za-z0-9_]*)|(?:[ \\t]*<[^\\r\\n\\u2192]+>))*))+$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_labeled_signatures_re"]
+expression = """\
+^Signatures:[\u0020\\t]+[A-Za-z_][A-Za-z0-9_]*:[\u0020\\t]+(?:typename[\u0020\\t]+)?(?:const[\u0020\\t]+)?(?!(?:and|and_eq|bitand|bitor|comp\
+l|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:\
+::[A-Za-z_][A-Za-z0-9_]*)*)(?:[\u0020\\t]*<[^{}\\r\\n]*?>)?(?:[\u0020\\t]*[&*])?[\u0020\\t]*\\([^{}\\r\\n]*\\)(?:[\u0020\\t]+[A-Za-z_][A-Za-\
+z0-9_]*:[\u0020\\t]+(?:typename[\u0020\\t]+)?(?:const[\u0020\\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?\
+:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[\u0020\\\
+t]*<[^{}\\r\\n]*?>)?(?:[\u0020\\t]*[&*])?[\u0020\\t]*\\([^{}\\r\\n]*\\))+$"""
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_leading_qualified_assignment_re"]
+expression = "(?m)^[ \\t]*=[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*$"
+flags = 40
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_linked_const_declaration_re"]
+expression = "(?<![A-Za-z0-9_])const[ \\t]+\\[[A-Za-z_][A-Za-z0-9_:]*\\]\\((?:[^\\s()\\\\]|\\\\.|\\([^\\r\\n()]*\\))+\\)[ \\t]*<[ \\t]*\\[[A-Za-z_][A-Za-z0-9_:]*\\]\\((?:[^\\s()\\\\]|\\\\.|\\([^\\r\\n()]*\\))+\\)[ \\t]*>[ \\t]*\\*[ \\t]*[A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*\\([^;\\r\\n]*\\)[ \\t]*;"
+flags = 32
+rationale = "Linked C++ template pointer declaration with any Markdown destination, including relative links."
+
+[patterns."cpp.markdown.cpp_malformed_call_statement_re"]
+expression = "(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*>[ \\t]*\\([^;\\r\\n]*\\)[ \\t]*;"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_numeric_udl_re"]
+expression = "(?<![A-Za-z0-9_.])(?:(?:0[xX](?:[0-9A-Fa-f](?:'?[0-9A-Fa-f])*)(?:\\.(?:[0-9A-Fa-f](?:'?[0-9A-Fa-f])*)?)?|0[xX]\\.(?:[0-9A-Fa-f](?:'?[0-9A-Fa-f])*))(?:[pP][+-]?\\d(?:'?\\d)*)?|0[bB][01](?:'?[01])*|\\d(?:'?\\d)*(?:\\.\\d(?:'?\\d)*)?(?:[eE][+-]?\\d(?:'?\\d)*)?|\\.\\d(?:'?\\d)*(?:[eE][+-]?\\d(?:'?\\d)*)?)_[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_operator_signature_head_re"]
+expression = """\
+    ^operator\\b[ \\t]*(?:\\(\\)|\\[\\]|<=>|->\\*?|[+*/%^&|~!=<>-]{1,3}|(?:new|delete)\\b[ \\t]*(?:\\[\\])?|(?:co_await|and|or|xor|not|bitand|bitor|compl|and_eq|or_eq|xor_eq|not_eq)\\b|(?P<conversion>(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)\
+    (?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?(?:[ \\t]*[*&])*))[ \\t]*\\(\
+    """
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_parameter_tail_fragment_re"]
+expression = "^[A-Za-z_][A-Za-z0-9_]*[ \\t]*,[ \\t]*(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\)$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_paren_parameter_fragment_re"]
+expression = "^\\([ \\t]*(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\)$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_partial_type_decl_re"]
+expression = "^(?:class|struct|union|enum(?:[ \\t]+class)?)[ \\t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*<[^{}\\r\\n]*)?(?:[ \\t]*:[ \\t]*.+)?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_prefixed_managed_array_type_re"]
+expression = "^(?:[A-Za-z_][A-Za-z0-9_]*[ \\t]+)+[A-Z_][A-Z0-9_]{2,}[ \\t]*\\([ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*<[ \\t]*[A-Za-z_][A-Za-z0-9_]*[ \\t]*>)?[ \\t]*[*&]?[ \\t]*\\)$"
+flags = 32
+rationale = "Macro-produced type expression with declaration prefixes; independent of the macro name."
+
+[patterns."cpp.markdown.cpp_quoted_udl_re"]
+expression = "(?<![A-Za-z0-9_])(?:(?:u8|u|U|L)?\\\"(?:\\\\.|[^\\\"\\\\\\r\\n])*\\\"|(?:u8|u|U|L)?'(?:\\\\.|[^'\\\\\\r\\n])*')[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_specialization_fragment_re"]
+expression = "^(?:template[ \\t]*<>[ \\t]*(?:class|struct)[ \\t]+)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*<[^{}\\r\\n]+>(?:[ \\t]*:[ \\t]*(?:public|protected|private)[ \\t]+.+)?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_standalone_function_declaration_re"]
+expression = """\
+    ^(?P<head>(?:template[ \\t]*<[^{}\\r\\n]*>[ \\t]+)?(?:(?:static|inline|constexpr|consteval|extern|virtual|friend)[ \\t]+)*(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?)[ \\t]+(?:[A-Za-z_][A-Za-z0-9_]*::)\
+    *(?:operator[ \\t]*\\([ \\t]*\\)|[A-Za-z_][A-Za-z0-9_]*)[ \\t]*\\((?P<parameters>[^{}\\r\\n]*)\\)[ \\t]*(?:const[ \\t]*)?;?$\
+    """
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_template_qualified_identifier_re"]
+expression = "(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*[ \\t]*<[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*<[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*>)[ \\t]*>[ \\t]*::[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_template_type_head_re"]
+expression = "^template[ \\t]*<[^{}\\r\\n]*>[ \\t]*(?:class|struct|union|enum(?:[ \\t]+class)?)[ \\t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*<[^{}\\r\\n]*)?(?:[ \\t]*:[ \\t]*.+)?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.cpp_variable_decl_fragment_re"]
+expression = "^(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*;$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.declaration_fragment_re"]
+expression = "^(?:template\\s*<[^>]+>|(?:namespace\\s+)?(?:[A-Za-z_][A-Za-z0-9_]*::)+[A-Za-z_][A-Za-z0-9_]*|(?:public|protected|private)(?::|\\s+[A-Z][A-Za-z0-9_:<>]*)\\s*,?|(?:(?:const|volatile)\\s+)?[A-Z][A-Za-z0-9_:]*(?:\\s*<[^>]+>)?\\s*[*&]+\\s*[A-Za-z_][A-Za-z0-9_]*(?:\\s*,)?|(?:(?:const|volatile)\\s+)?(?:void|bool|char|short|int|long|float|double|size_t|u?int(?:8|16|32|64)|(?:[A-Z][A-Z][A-Za-z0-9_:]*|T)(?:\\s*<[^>]+>)?)(?:\\s*[*&]+)?\\s+[A-Za-z_][A-Za-z0-9_]*(?:\\s*,)?)$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.explanation_start_re"]
+expression = "(?:in|does|which|an?|the|versus)\\b"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.flattened_class_body_re"]
+expression = "(?:class|struct|union|enum(?:\\s+class)?)\\s+[A-Za-z_][A-Za-z0-9_]*(?:\\s*<[^{}]*>)?(?:\\s*(?:final\\s*)?:\\s*[^;{]+\\s*\\{|\\s+extends\\s+[A-Za-z_][A-Za-z0-9_]*[^{;]*[{;]|\\s*\\{)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.flattened_namespace_body_re"]
+expression = "namespace\\s+[A-Za-z_][A-Za-z0-9_:]*\\s*\\{"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.flattened_namespace_enum_re"]
+expression = "^[ \\t]*namespace[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\{[ \\t]*enum[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\{[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*,[ \\t]*[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*,?[ \\t]*\\}[ \\t]*\\}[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.flattened_nested_namespace_function_re"]
+expression = """\
+    ^[ \\t]*namespace[ \\t]+(?P<outer>[A-Za-z_][A-Za-z0-9_]*)[ \\t]*\\{[ \\t]*namespace[ \\t]+(?P<inner>[A-Za-z_][A-Za-z0-9_]*)[ \\t]*\\{[ \\t]*(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?[ \\t]+(?P=outer)\
+    ::(?P=inner)::(?:[A-Za-z_][A-Za-z0-9_]*|operator[ \\t]*(?:\\|=|\\^=|&=|\\||!|~|&|\\^))[ \\t]*\\([^{}\\r\\n]*\\)(?:[ \\t]+const)?[ \\t]*\\}[ \\t]*\\}[ \\t]*$\
+    """
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.flattened_single_namespace_shift_operator_re"]
+expression = "^[ \\t]*namespace[ \\t]+(?P<scope>[A-Za-z_][A-Za-z0-9_]*)[ \\t]*\\{[ \\t]*(?:typename[ \\t]+)?(?:const[ \\t]+)?(?!(?:and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)\\b)(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)(?:[ \\t]*<[^{}\\r\\n]*?>)?(?:[ \\t]*[&*])?[ \\t]+(?P=scope)::operator[ \\t]*<<[ \\t]*\\([^{}\\r\\n]*\\)(?:[ \\t]+const)?[ \\t]*\\}[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.hex_float_re"]
+expression = "^[+-]?0[xX][0-9A-Fa-f]+(?:\\.[0-9A-Fa-f]*)?[pP][+-]?\\d+(?:[fFlL])?(?:\\s*[,;]\\s*[+-]?0[xX][0-9A-Fa-f]+(?:\\.[0-9A-Fa-f]*)?[pP][+-]?\\d+(?:[fFlL])?)*\\s*[,;]?$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.parameter_words_re"]
+expression = "[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*(?:[ \\t]+[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*)*"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.signature_name_re"]
+expression = "~?[A-Za-z_][A-Za-z0-9_]*(?:::~?[A-Za-z_][A-Za-z0-9_]*)*"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.signature_specifier_re"]
+expression = "(?:virtual|static|inline|constexpr|consteval|explicit|friend|extern|const|volatile|typename|decltype|void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)(?:_t)?|[A-Z][A-Z0-9_]*_API)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.signature_tail_re"]
+expression = "(?:[^{};=!<>]|[=!<>](?!=))*\\)\\s*(?:(?:const|override|final|noexcept|volatile|&&?|=\\s*(?:0|default|delete))\\s*)*(?:;|\\{.*)?"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.signature_type_re"]
+expression = "(?:[A-Z][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_:]*)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.cpp_prefixed_quoted_literal_re"]
+expression = "(?<!\\w)(?:u8|u|U|L)(?:\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|'(?:\\\\.|[^'\\\\\\r\\n])*')"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.cpp_raw_literal_re"]
+expression = "(?<!\\w)(?:u8|u|U|L)?R\"(?P<delimiter>[^ ()\\\\\\t\\v\\f\\r\\n]{0,16})\\(.*?\\)(?P=delimiter)\""
+flags = 48
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.cpp_scalar_re"]
+expression = "\\b(?:u?int(?:8|16|32|64)|int8|int16|int32|int64|uint8|uint16|uint32|uint64|size_t|ptrdiff_t|wchar_t|char16_t|char32_t|bool|float|double)\\b"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.cpp_user_defined_literal_re"]
+expression = """\
+    (?<![\\w.])(?:(?:(?:u8|u|U|L)?R\"(?P<udl_delimiter>[^ ()\\\\\\t\\v\\f\\r\\n]{0,16})\\(.*?\\)(?P=udl_delimiter)\"|(?:u8|u|U|L)?\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|(?:u8|u|U|L)?'(?:\\\\.|[^'\\\\\\r\\n])*')[A-Za-z_][A-Za-z0-9_]*|(?:0[xX](?:[0-9A-Fa-f']+(?:\\.[0-9A-Fa-f']*)?|\\.[0-9A-Fa-f']+)[pP][-+]?\\d[\\d']*|0[xX][0-9A-Fa-f']+|0[bB][01']+|\\d[\\d']*(?:\\.[\\d']*)?(?:[eE][-+]?\\d[\\d']*)?|\\.\\d[\\d']*(?:[eE][-+]?\\d[\\d']*)?)\
+    (?:_[A-Za-z_][A-Za-z0-9_]*|ns|us|ms|min|h|s|d|y|if|il|i))(?![A-Za-z0-9_])\
+    """
+flags = 48
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_inheritance_edge_re"]
+expression = "^[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]+\\u2192[ \\t]+(?:\\*\\*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*\\*\\*|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_labeled_for_loop_re"]
+expression = "^[ \\t]*Usage:[ \\t]+for[ \\t]*\\([^\\r\\n;]*;[^\\r\\n;]*;[^\\r\\n]*\\)[ \\t]*\\{[^\\r\\n]+$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_labeled_signatures_re"]
+expression = "^Signatures:[ \\t]+[A-Za-z_][A-Za-z0-9_]*:[ \\t]+(?:void|bool|char|short|int|long|float|double|size_t|u?int(?:8|16|32|64)|[A-Z][A-Za-z0-9_:<>]*)[ \\t]*\\([^{}\\r\\n]*\\)(?:[ \\t]+[A-Za-z_][A-Za-z0-9_]*:[ \\t]+(?:void|bool|char|short|int|long|float|double|size_t|u?int(?:8|16|32|64)|[A-Z][A-Za-z0-9_:<>]*)[ \\t]*\\([^{}\\r\\n]*\\))+$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_namespace_decl_re"]
+expression = "^\\s*namespace\\s+[A-Za-z_]\\w*\\s*\\{\\s*namespace\\s+[A-Za-z_]\\w*\\s*\\{\\s*(?:template\\s*<[^{}\\r\\n]+>\\s*)?[A-Za-z_][A-Za-z0-9_:<>,*& \\t]*\\s+(?:[A-Za-z_]\\w*::)+(?:[A-Za-z_]\\w*|operator\\s*(?:\\|=|\\^=|&=|\\||!|~|&|\\^))\\s*\\([^{}\\r\\n]*\\)\\s*(?:const\\s*)?\\}\\s*\\}\\s*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_namespace_enum_re"]
+expression = """\
+    ^[ \\t]*namespace[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\{[ \\t]*enum[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\{[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*=[ \\t]*(?:[-+]?\\d+(?:\\.\\d+)?|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*|\\([A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*\"[^\"\\\\\\r\\n]*\"\\)))?(?:[ \\t]*,[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*=[ \\t]*(?:[-+]?\\d+(?:\\.\\d+)?|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*|\
+    \\([A-Za-z_][A-Za-z0-9_]*[ \\t]*=[ \\t]*\"[^\"\\\\\\r\\n]*\"\\)))?)*[ \\t]*,?[ \\t]*\\}[ \\t]*\\}[ \\t]*$\
+    """
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_standalone_type_decl_re"]
+expression = "^[ \\t]*(?:class|struct|union|enum(?:[ \\t]+class)?)[ \\t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \\t]*:[ \\t]*[^;{}\\r\\n]+)?[ \\t]*[;{]?[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_template_qualified_identifier_re"]
+expression = "^[ \\t]*[A-Za-z_][A-Za-z0-9_]*[ \\t]*<[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*<[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*>)[ \\t]*>[ \\t]*::[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_template_specialization_function_re"]
+expression = "^[ \\t]*template[ \\t]*<[^>{}\\r\\n]*>[ \\t]+(?:(?:inline|static|constexpr|consteval|const|volatile)[ \\t]+)*[A-Za-z_][A-Za-z0-9_:<>,*& \\t]*[ \\t]+[A-Za-z_]\\w*[ \\t]*\\([^{}\\r\\n]*\\)[ \\t]*(?:const[ \\t]*)?;?[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.flattened_template_static_cast_re"]
+expression = "^[ \\t]*Template[ \\t]+static[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*[ \\t]+[A-Za-z_][A-Za-z0-9_]*\\)[ \\t]*\\{[ \\t]*\\([A-Za-z_][A-Za-z0-9_]*[ \\t]*==[ \\t]*[A-Za-z_][A-Za-z0-9_]*\\)[ \\t]*\\?(?:[ \\t]+static_cast[ \\t]*:[ \\t]*nullptr;[ \\t]*\\})?[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.functional_embedded_symbolic_relation_re"]
+expression = "(?<![A-Za-z0-9_])(?:[A-Z]{1,4}[ \\t]*=[ \\t]*[A-Z]{1,4}|[A-Z][a-z]+(?:[ \\t]+[A-Z][a-z]+){1,2}[ \\t]*==[ \\t]*[A-Z][a-z]+(?:[ \\t]+[A-Z][a-z]+){1,2})(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.hex_float_re"]
+expression = "(?<![\\w.])[-+\\u2212\\u00b1]?0[xX](?:[0-9A-Fa-f]+(?:\\.[0-9A-Fa-f]*)?|\\.[0-9A-Fa-f]+)[pP][-+]?\\d+(?:[fFlL])?(?![\\w.])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.html_entity_re"]
+expression = "&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.operator_signature_re"]
+expression = "\\boperator[ \\t]*(?:new(?:\\[\\])?(?!\\w)|delete(?:\\[\\])?(?!\\w)|co_await(?!\\w)|\"\"[A-Za-z_]\\w*|(?:const[ \\t]+)?[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*(?:[ \\t]*[*&]+)?(?=[ \\t]*\\()|\\(\\)|\\[\\]|<=>|<<=?|>>=?|->\\*?|\\+\\+|--|&&|\\|\\||==|!=|<=|>=|[+\\-*/%&|^~!=<>]=?)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.operator_symbol_re"]
+expression = "(?:<=>|::|->\\*|->|<<=?|>>=?|\\+\\+|--|&&|\\|\\||==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.quoted_literal_re"]
+expression = "\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|(?<!\\w)\\'(?:\\\\.|[^\\'\\\\\\r\\n])*\\'"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.single_operator_re"]
+expression = "(?<![\\w])[*/%&^~!=<>](?![\\w])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.table_comma_expression_re"]
+expression = "(?<![\\w])((?:[A-Za-z_][A-Za-z0-9_]*(?:(?:::|->|\\.)[A-Za-z_][A-Za-z0-9_]*)*|(?:0[xX][0-9A-Fa-f]+|\\d+(?:\\.\\d+)?))[ \\t]*\\|[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*(?:(?:::|->|\\.)[A-Za-z_][A-Za-z0-9_]*)*|(?:0[xX][0-9A-Fa-f]+|\\d+(?:\\.\\d+)?))[ \\t]*,[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*(?:(?:::|->|\\.)[A-Za-z_][A-Za-z0-9_]*)*|(?:0[xX][0-9A-Fa-f]+|\\d+(?:\\.\\d+)?)))(?![\\w])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.table_ternary_expression_re"]
+expression = """\
+    (?<![\\w])((?:[A-Za-z_][A-Za-z0-9_]*(?:(?:::|->|\\.)[A-Za-z_][A-Za-z0-9_]*)*|(?:0[xX][0-9A-Fa-f]+|\\d+(?:\\.\\d+)?))[ \\t]*\\?[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*(?:(?:::|->|\\.)[A-Za-z_][A-Za-z0-9_]*)*|(?:0[xX][0-9A-Fa-f]+|\\d+(?:\\.\\d+)?))[ \\t]*\\|[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*(?:(?:::|->|\\.)[A-Za-z_][A-Za-z0-9_]*)*|(?:0[xX][0-9A-Fa-f]+|\\d+(?:\\.\\d+)?))[ \\t]*:[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*(?:(?:::|->|\\.)[A-Za-z_][A-Za-z0-9_]*)\
+    *|(?:0[xX][0-9A-Fa-f]+|\\d+(?:\\.\\d+)?)))(?![\\w])\
+    """
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.unicode_operator_re"]
+expression = "[\\u2212\\u00b1\\u2264\\u2265\\u2260\\u00d7\\u00f7\\u2192]"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.verification.unicode_token_re"]
+expression = "(?:[^\\W\\d_]|_)(?:\\w|[\\u0300-\\u036f])*"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."cpp.markdown.exported_parameters_re"]
+expression = "(?!.*\\b[a-z]{2,}[ \\t]+[a-z]{2,}[ \\t]+[a-z]{2,}\\b)(?=.*(?:[<>&*]|::|\\b(?:const|void|bool|int|float|double)\\b))[^{};\\r\\n]*"
+flags = 32
+rationale = "Incomplete exported parameters require language punctuation or type keywords and must not contain an unbroken prose clause."

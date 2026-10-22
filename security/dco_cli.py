@@ -31,10 +31,10 @@ def main(
     parser = _ArgumentParser(description="Validate DCO sign-offs on every current pull-request commit.")
     parser.add_argument("--event-file", help="GitHub pull_request event JSON; defaults to GITHUB_EVENT_PATH")
     parser.add_argument("--repository", help="expected OWNER/REPO; defaults to GITHUB_REPOSITORY")
-    parser.add_argument("--json", action="store_true", help="write one machine-readable envelope to stdout")
+    parser.add_argument("--output_json", dest="json", action="store_true", help="write one machine-readable envelope to stdout")
     parser.add_argument("--debug", action="store_true", help="write an internal-error traceback to stderr")
     raw_argv = argv if argv is not None else sys.argv[1:]
-    json_mode = "--json" in raw_argv
+    json_mode = "--output_json" in raw_argv
     debug_mode = "--debug" in raw_argv
     try:
         args = parser.parse_args(argv)

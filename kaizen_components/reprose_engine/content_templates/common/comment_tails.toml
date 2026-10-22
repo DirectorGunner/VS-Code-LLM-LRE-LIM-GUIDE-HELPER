@@ -1,0 +1,48 @@
+schema_version = 1
+
+[[rules]]
+id = "common.comments.line_comment_tail"
+revision = 1
+description = "Preserve a whole line where a C-family line comment is followed by code that ends the line."
+rationale = "A line comment that ends in a semicolon or brace has swallowed code, so the line stays exact for repair."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+(?:[^/\r\n]|/(?!/))*+(?<=^[ \t]*|[;{})][ \t]*)
+//[^\r\n]*+(?<=[;{}][ \t]*)
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "code.comment_tail"
+reason = "The comment and the code after it must remain exact until a repair restores the line breaks."
+[[rules.fixtures]]
+name = "comment_first"
+input = "// apply the gain float apply(float x) { return x * gain; }"
+protected = ["// apply the gain float apply(float x) { return x * gain; }"]
+[[rules.fixtures]]
+name = "code_first"
+input = "float gain = 2.0; // default gain float bias = 0.5;"
+protected = ["float gain = 2.0; // default gain float bias = 0.5;"]
+[[rules.fixtures]]
+name = "brace_end"
+input = "    // entry point void main() {"
+protected = ["    // entry point void main() {"]
+[[rules.fixtures]]
+name = "mixed"
+input = "Comments start with // and run to the end of the line; {see below}"
+protected = []
+rewrite = ["Comments start with // and run to the end of the line; {see below}"]
+[[rules.fixtures]]
+name = "address"
+input = "See https://example.com/docs; the page lists {fields}"
+protected = []
+rewrite = ["See https://example.com/docs; the page lists {fields}"]
+[[rules.fixtures]]
+name = "plain_comment"
+input = "// Initialize the table"
+protected = []
+rewrite = ["// Initialize the table"]

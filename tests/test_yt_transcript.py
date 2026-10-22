@@ -8,22 +8,36 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support_scripts.yt_transcript import (
-    TranscriptError,
-    _strip_srv3_format,
-    build_transcript,
-    build_output_paths,
-    channel_directory_name,
-    commit_staged_artifacts,
-    prepare_output_paths,
-    stage_artifacts,
-    transcript_artifact_name,
-    transcript_artifact_path,
-    video_directory_name,
-    video_output_dir,
-    main as transcript_main,
-)
-from tests._fixture_isolation import make_link
+from kaizen_components import paths
+from kaizen_components.transcriptor.yt_transcript_paths import TranscriptError
+from kaizen_components.transcriptor.yt_transcript import _strip_srv3_format
+from kaizen_components.transcriptor.yt_transcript import build_transcript
+from kaizen_components.transcriptor.yt_transcript_paths import build_output_paths
+from kaizen_components.transcriptor.yt_transcript_paths import channel_directory_name
+from kaizen_components.transcriptor.yt_transcript_paths import commit_staged_artifacts
+from kaizen_components.transcriptor.yt_transcript import ensure_transcript_root
+from kaizen_components.transcriptor.yt_transcript import fetch_video_transcripts
+from kaizen_components.transcriptor.yt_transcript_paths import prepare_output_paths
+from kaizen_components.transcriptor.yt_transcript_paths import stage_artifacts
+from kaizen_components.transcriptor.yt_transcript_paths import transcript_artifact_name
+from kaizen_components.transcriptor.yt_transcript_paths import transcript_artifact_path
+from kaizen_components.transcriptor.yt_transcript_paths import video_directory_name
+from kaizen_components.transcriptor.yt_transcript_paths import video_output_dir
+from kaizen_components.transcriptor.yt_transcript import main as transcript_main
+
+
+def make_link(link: Path, target: Path) -> bool:
+    """Create a directory link at link, a junction on Windows and a symlink elsewhere; False when unsupported."""
+    try:
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(str(target), str(link), target_is_directory=True)
+    except (AttributeError, ImportError, NotImplementedError, OSError, ValueError):
+        return False
+    return True
 
 
 class StripSrv3FormatTest(unittest.TestCase):
@@ -194,21 +208,21 @@ class TranscriptOutputSafetyTest(unittest.TestCase):
         self.assertTrue(paths["directory"].is_dir())
 
     def test_rejects_non_directory_at_each_authority_level(self) -> None:
-        self.root.write_text("not a directory", encoding="utf-8")
+        self.root.write_text("not a directory", encoding="utf-8", newline="\n")
         with self.assertRaisesRegex(TranscriptError, "transcript root is not a directory"):
             self.prepare()
 
         self.root.unlink()
         self.root.mkdir()
         channel = self.root / "example-channel"
-        channel.write_text("not a directory", encoding="utf-8")
+        channel.write_text("not a directory", encoding="utf-8", newline="\n")
         with self.assertRaisesRegex(TranscriptError, "channel directory is not a directory"):
             self.prepare()
 
         channel.unlink()
         channel.mkdir()
         video = channel / "a-title_abcdefghijk"
-        video.write_text("not a directory", encoding="utf-8")
+        video.write_text("not a directory", encoding="utf-8", newline="\n")
         with self.assertRaisesRegex(TranscriptError, "video directory is not a directory"):
             self.prepare()
 
@@ -257,7 +271,7 @@ class TranscriptArtifactTransactionTest(unittest.TestCase):
             "comparison": "old comparison",
         }
         for label, value in values.items():
-            self.paths[label].write_text(value, encoding="utf-8")
+            self.paths[label].write_text(value, encoding="utf-8", newline="\n")
         return values
 
     def assert_no_transaction_temps(self) -> None:
@@ -337,16 +351,16 @@ class TranscriptArtifactTransactionTest(unittest.TestCase):
         }
         snippet = [{"text": "manual", "start": 0.0, "duration": 1.0}]
         with (
-            mock.patch("support_scripts.yt_transcript._build_opener", return_value=(object(), object())),
-            mock.patch("support_scripts.yt_transcript.fetch_watch_html", return_value="html"),
-            mock.patch("support_scripts.yt_transcript.extract_api_key", return_value="key"),
-            mock.patch("support_scripts.yt_transcript.fetch_player", return_value=player),
+            mock.patch("kaizen_components.transcriptor.yt_transcript._build_opener", return_value=(object(), object())),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.fetch_watch_html", return_value="html"),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.extract_api_key", return_value="key"),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.fetch_player", return_value=player),
             mock.patch(
-                "support_scripts.yt_transcript.extract_caption_tracks",
+                "kaizen_components.transcriptor.yt_transcript.extract_caption_tracks",
                 return_value=[manual, generated],
             ),
             mock.patch(
-                "support_scripts.yt_transcript.fetch_snippets",
+                "kaizen_components.transcriptor.yt_transcript.fetch_snippets",
                 side_effect=[snippet, TranscriptError("injected fetch failure")],
             ),
         ):
@@ -375,20 +389,20 @@ class TranscriptArtifactTransactionTest(unittest.TestCase):
         }
         snippets = [{"text": "text", "start": 0.0, "duration": 1.0}]
         with (
-            mock.patch("support_scripts.yt_transcript._build_opener", return_value=(object(), object())),
-            mock.patch("support_scripts.yt_transcript.fetch_watch_html", return_value="html"),
-            mock.patch("support_scripts.yt_transcript.extract_api_key", return_value="key"),
-            mock.patch("support_scripts.yt_transcript.fetch_player", return_value=player),
+            mock.patch("kaizen_components.transcriptor.yt_transcript._build_opener", return_value=(object(), object())),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.fetch_watch_html", return_value="html"),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.extract_api_key", return_value="key"),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.fetch_player", return_value=player),
             mock.patch(
-                "support_scripts.yt_transcript.extract_caption_tracks",
+                "kaizen_components.transcriptor.yt_transcript.extract_caption_tracks",
                 return_value=[manual, generated],
             ),
             mock.patch(
-                "support_scripts.yt_transcript.fetch_snippets",
+                "kaizen_components.transcriptor.yt_transcript.fetch_snippets",
                 side_effect=[snippets, snippets],
             ),
             mock.patch(
-                "support_scripts.yt_transcript.build_comparison",
+                "kaizen_components.transcriptor.yt_transcript.build_comparison",
                 side_effect=TranscriptError("injected build failure"),
             ),
         ):
@@ -401,5 +415,67 @@ class TranscriptArtifactTransactionTest(unittest.TestCase):
         self.assert_no_transaction_temps()
 
 
+class TranscriptRootTest(unittest.TestCase):
+    def test_default_root_is_created_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "generation" / "transcriptor" / "YT_transcripts"
+            with mock.patch("kaizen_components.transcriptor.yt_transcript.YT_TRANSCRIPTS_ROOT", root):
+                chosen = ensure_transcript_root()
+                ensure_transcript_root()
+            self.assertEqual(chosen, root)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_named_root_is_created(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "elsewhere"
+            self.assertEqual(ensure_transcript_root(root), root)
+            self.assertTrue(root.is_dir())
+
+
+class FetchVideoTranscriptsTest(unittest.TestCase):
+    def test_returns_every_written_artifact(self) -> None:
+        manual = {"languageCode": "en", "name": {"runs": [{"text": "English"}]}}
+        generated = {"kind": "asr", "languageCode": "en", "name": {"runs": [{"text": "English"}]}}
+        player = {"videoDetails": {"title": "A title", "author": "Example Channel",
+                                   "channelId": "UCchannel"}}
+        snippets = [{"text": "text", "start": 0.0, "duration": 1.0}]
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            mock.patch("kaizen_components.transcriptor.yt_transcript._build_opener", return_value=(object(), object())),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.fetch_watch_html", return_value="html"),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.extract_api_key", return_value="key"),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.fetch_player", return_value=player),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.extract_caption_tracks",
+                       return_value=[manual, generated]),
+            mock.patch("kaizen_components.transcriptor.yt_transcript.fetch_snippets",
+                       side_effect=[snippets, snippets]),
+        ):
+            root = Path(temporary) / "transcripts"
+            fetched = fetch_video_transcripts("https://youtu.be/abcdefghijk", root)
+            expected = build_output_paths(root, "abcdefghijk", "A title", "Example Channel",
+                                          "UCchannel")
+            self.assertEqual(fetched["video_id"], "abcdefghijk")
+            self.assertEqual(fetched["directory"], paths.shown_path(Path(expected["directory"])))
+            self.assertEqual([entry["artifact"] for entry in fetched["artifacts"]],
+                             ["manual", "generated", "comparison"])
+            for entry in fetched["artifacts"]:
+                self.assertEqual(entry["path"], paths.shown_path(Path(expected[entry["artifact"]])))
+                self.assertTrue(paths.named_join(entry["path"])[1].is_file(), entry["path"])
+            self.assertEqual(fetched["artifacts"][0]["snippet_count"], 1)
+            self.assertEqual(sorted(fetched["rendered"]), ["comparison", "generated", "manual"])
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+# Registry declaration: subjects derive from this module's own
+# imports; refine when the module is next touched.
+KAIZEN_TEST_DECLARATIONS = {
+    "lane": "platform",
+    "subjects": [
+        "kaizen_components.transcriptor.yt_transcript",
+        "kaizen_components.transcriptor.yt_transcript_paths",
+    ],
+    "effect": "filesystem",
+}

@@ -1,8 +1,8 @@
-"""Application-level K1 invariants for Q11 inventory references and the Q12 vector plane.
+"""Application-level integrity invariants for code audit inventory references and the code-vector plane.
 
-Partitioned since the concurrency-target migration (ARC-053): control-plane invariants run on the
+Control-plane invariants run on the
 caller's control-database connection; vector-plane invariants run through the code-vectors corpus
-funnel (ARC-054); the legs that used to be one cross-table JOIN are app-side id-set diffs.
+funnel; the legs that span both planes are app-side id-set diffs.
 """
 
 from __future__ import annotations
@@ -10,14 +10,14 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .model_runtime import ATTENTION_IMPLEMENTATION, MODEL_CONTEXT_LIMIT
+from .model_runtime import ATTENTION_IMPLEMENTATION, MODEL_CONTEXT_LIMIT, model_id
 
 
-# (storage, payload table) per line-scope vector table. The storage selects the table inside the
+# (storage, payload table) per chunk-scope vector table. The storage selects the table inside the
 # typed enumeration op; the table name stays here because it is what the invariant sample reports.
-_LINE_VECTOR_TABLES = (
-    ("float32", "code_vector_line_f32"),
-    ("float64", "code_vector_line_f64"),
+_CHUNK_VECTOR_TABLES = (
+    ("float32", "code_vector_chunk_f32"),
+    ("float64", "code_vector_chunk_f64"),
 )
 _ACTIVE_BUILD_STATES = frozenset({
     "building", "validating", "awaiting_promotion", "promoting",
@@ -34,7 +34,7 @@ class _Violations:
 
     A paged leg cannot hold its rows: at corpus scale a fully violating table returns more rows than
     memory or a loopback frame should carry, which is the whole reason the enumeration is paged. The
-    count is therefore folded page by page and only the first six rows are kept — the same six
+    count is therefore folded page by page and only the first six rows are kept: the same six
     ``_invariant`` would have reported, and the same count it would have reported had it been able
     to hold them all.
     """
@@ -54,7 +54,7 @@ class _Violations:
         ``tests/integrity_cases/domain_map.py:32`` finds every invariant name a scanner can emit by
         matching a call whose function name ends in ``_invariant``. A method called plainly
         ``invariant`` is invisible to it, and an invariant with no declared domain would then land
-        silently in whichever bucket happened to be the default — the exact drift that sweep exists
+        silently in whichever bucket happened to be the default, the exact drift that sweep exists
         to catch.
         """
         return {"invariant": name, "violations": self.count, "sample": list(self.sample)}
@@ -103,17 +103,15 @@ def scan_code_line_audit_invariants(conn: Any) -> list[dict[str, object]]:
             cursor = by_id[int(cursor)][1]
     results.append(_invariant("verification_code_directory_graph", directory_errors))
 
-    metric_rows = conn.execute(
-        "SELECT f.file_id,f.total_line_count,f.comment_docstring_line_count,f.code_line_count,"
-        "COUNT(l.line_id),COALESCE(SUM(l.is_comment_docstring),0),COALESCE(SUM(l.is_code),0) "
-        "FROM verification_code_files f LEFT JOIN verification_code_lines l ON l.file_id=f.file_id "
-        "GROUP BY f.file_id"
-    ).fetchall()
     metric_errors = [
-        {"file_id": row[0], "stored": list(row[1:4]), "derived": list(row[4:7])}
-        for row in metric_rows if tuple(map(int, row[1:4])) != tuple(map(int, row[4:7]))
+        {"file_id": row[0], "metrics": list(row[1:])}
+        for row in conn.execute(
+            "SELECT file_id,total_line_count,comment_docstring_line_count,code_line_count,"
+            "blank_line_count FROM verification_code_files"
+        ).fetchall()
+        if int(row[2]) + int(row[3]) + int(row[4]) > int(row[1])
     ]
-    results.append(_invariant("verification_code_file_line_metrics", metric_errors))
+    results.append(_invariant("verification_code_file_metrics", metric_errors))
 
     reranker_errors: list[dict[str, object]] = []
     for row in conn.execute(
@@ -149,7 +147,7 @@ def scan_code_line_audit_invariants(conn: Any) -> list[dict[str, object]]:
                 "use_cache": False,
             }
             if (
-                generator_id != "Qwen/Qwen3-Reranker-8B"
+                generator_id != model_id("reranker")
                 or int(query_limit) != MODEL_CONTEXT_LIMIT
                 or int(pair_limit) != MODEL_CONTEXT_LIMIT
                 or any(config.get(key) != value for key, value in expected.items())
@@ -162,8 +160,8 @@ def scan_code_line_audit_invariants(conn: Any) -> list[dict[str, object]]:
 def scan_code_vector_shard_invariants() -> list[dict[str, object]]:
     """Vector-plane invariants through the code-vectors funnel, with control facts fetched app-side.
 
-    Skips cleanly (single note, zero violations) when the shard has never been created — a fresh
-    workspace with no vector build has nothing to scan and must not spawn a funnel just for K1.
+    Skips cleanly (single note, zero violations) when the shard has never been created: a fresh
+    workspace with no vector build has nothing to scan and must not spawn a funnel just for an integrity scan.
     """
     from .. import vector_store
     from ..db import read_retry
@@ -177,41 +175,58 @@ def scan_code_vector_shard_invariants() -> list[dict[str, object]]:
     if not shard_file(row).exists():
         return [_invariant("code_vector_shard", [])]
 
-    control_facts = read_retry(lambda conn: {
-        "blank_line_ids": {int(r[0]) for r in conn.execute(
-            "SELECT line_id FROM verification_code_lines WHERE is_blank=1").fetchall()},
-        "file_sha": {int(r[0]): str(r[1]) for r in conn.execute(
-            "SELECT file_id,content_sha256 FROM verification_code_files").fetchall()},
-        "revision": int(conn.execute(
+    def control_reader(conn):
+        # A shard file can exist while the control inventory state was never seeded;
+        # scan that as "no fenced revision" instead of failing the whole integrity read.
+        revision_row = conn.execute(
             "SELECT inventory_revision FROM verification_code_inventory_state WHERE state_id=1"
-        ).fetchone()[0]),
-    })
+        ).fetchone()
+        return {
+            "file_ids": {int(r[0]) for r in conn.execute(
+                "SELECT file_id FROM verification_code_files").fetchall()},
+            "file_sha": {int(r[0]): str(r[1]) for r in conn.execute(
+                "SELECT file_id,content_sha256 FROM verification_code_files").fetchall()},
+            "revision": None if revision_row is None else int(revision_row[0]),
+        }
 
-    # Paged, and folded to a count per page. A covered corpus holds more line ids than one loopback
-    # frame can carry, so the single unbounded SELECT this replaced was refused with
-    # PAYLOAD_TOO_LARGE rather than truncated; and accumulating the pages back into one id set would
-    # have kept exactly the memory cost the paging exists to remove. Only the shard side is bounded:
-    # ``blank_line_ids`` above comes off the local control connection and crosses no frame.
-    blank_line_ids = control_facts["blank_line_ids"]
-    blank_vectors = []
-    for storage, table in _LINE_VECTOR_TABLES:
+    control_facts = read_retry(control_reader)
+
+    # Every chunk belongs to a file the codebase still holds, and every chunk payload belongs to a
+    # registered chunk. Paged, and folded to a count per page: a covered corpus holds more chunk ids
+    # than one loopback frame can carry, so the single unbounded SELECT this replaced was refused
+    # with PAYLOAD_TOO_LARGE rather than truncated, and accumulating the pages back into one id set
+    # would have kept exactly the memory cost the paging exists to remove. Only the shard side is
+    # bounded: ``file_ids`` above comes off the local control connection and crosses no frame.
+    control_file_ids = control_facts["file_ids"]
+    registered: set[int] = set()
+    unowned_chunks = _Violations()
+    for page in vector_store.iter_chunk_pages("code-vectors"):
+        for chunk in page:
+            registered.add(int(chunk["chunk_id"]))
+            if int(chunk["file_id"]) not in control_file_ids:
+                unowned_chunks.add({"chunk_id": int(chunk["chunk_id"]),
+                                    "file_id": int(chunk["file_id"])})
+    results.append(unowned_chunks.as_invariant("code_vector_chunk_ownership"))
+
+    unregistered = []
+    for storage, table in _CHUNK_VECTOR_TABLES:
         count = sum(
-            len(blank_line_ids.intersection(page))
+            len([owner_id for owner_id in page if owner_id not in registered])
             for page in vector_store.iter_shard_id_pages(
-                "code-vectors", scope="line", storage=storage)
+                "code-vectors", scope="chunk", storage=storage)
         )
         if count:
-            blank_vectors.append({"table": table, "rows": count})
-    results.append(_invariant("code_vector_blank_absence", blank_vectors))
+            unregistered.append({"table": table, "rows": count})
+    results.append(_invariant("code_vector_chunk_payload_registered", unregistered))
 
     # Every leg below is a PAGED typed fact folded to a count and a six-row sample. The statements
     # they replace returned every violating row in one response, which the transport refuses rather
-    # than truncates once a build covers the repository — the same bound 3.6 removed from the blank
-    # leg above. The count is now the true total: the shape this replaced sampled six rows per
-    # scope/storage combination and then reported the SAMPLE's length as the violation count, so a
-    # table with a thousand mistyped vectors reported six.
+    # than truncates once a build covers the repository, the same bound the chunk legs above carry.
+    # The count is now the true total: the shape this replaced sampled six rows per scope/storage
+    # combination and then reported the SAMPLE's length as the violation count, so a table with a
+    # thousand mistyped vectors reported six.
     typed_payload = _Violations()
-    for scope, owner in (("file", "file_id"), ("line", "line_id")):
+    for scope, owner in (("file", "file_id"), ("chunk", "chunk_id")):
         for storage in ("float32", "float64"):
             payload = f"code_vector_{scope}_{{}}".format(
                 {"float32": "f32", "float64": "f64"}[storage])
@@ -253,10 +268,9 @@ def scan_code_vector_shard_invariants() -> list[dict[str, object]]:
     # Profiles are bounded by the number of builds ever started, so this leg holds its rows rather
     # than folding them: the count it reports is the true count either way.
     profile_errors: list[dict[str, object]] = []
-    for scope in ("file", "line"):
-        # One typed read per scope. Every profile row already carries its own payload count and its
-        # chronology, so the two per-profile round trips this loop used to make inside it — a COUNT
-        # and a chronology SELECT — are gone: an N+1 whose N is the number of profiles ever built.
+    for scope in ("file", "chunk"):
+        # One typed read per scope. Every profile row carries its own payload count and its
+        # chronology, so this loop makes no per-profile round trip.
         rows = vector_store.profile_read("code-vectors", scope=scope)["profiles"]
         for row in rows:
             profile_id, generator_id = row["profile_id"], row["generator_id"]
@@ -288,7 +302,7 @@ def scan_code_vector_shard_invariants() -> list[dict[str, object]]:
                     "use_cache": False,
                 }
                 if (
-                    generator_id != "Qwen/Qwen3-Embedding-8B"
+                    generator_id != model_id("embedding")
                     or any(config.get(name) != value for name, value in expected_config.items())
                 ):
                     profile_errors.append({"profile_id": profile_id, "error": "embedding_runtime_contract"})
@@ -303,24 +317,24 @@ def scan_code_vector_shard_invariants() -> list[dict[str, object]]:
             if row["payload_pruned_at"] and (state not in {"retired", "failed"} or int(committed) != 0):
                 profile_errors.append({"profile_id": profile_id, "error": "payload_pruned_at"})
     # The active pair, compared app-side. The cross-scope JOIN this replaces could not survive the
-    # typed surface — it names two tables and correlates them — and the comparison it performed is
+    # typed surface (it names two tables and correlates them), and the comparison it performed is
     # exactly the field-by-field equality below, over the same six identity fields.
     active = {
         scope: vector_store.profile_read("code-vectors", scope=scope, state="active")["profiles"]
-        for scope in ("file", "line")
+        for scope in ("file", "chunk")
     }
-    active_counts = [len(active["file"]), len(active["line"])]
+    active_counts = [len(active["file"]), len(active["chunk"])]
     if (active_counts[0] == 1) != (active_counts[1] == 1):
         profile_errors.append({"error": "active_scope_pair", "counts": active_counts})
-    if active["file"] and active["line"]:
-        file_active, line_active = active["file"][0], active["line"][0]
-        if any(file_active[name] != line_active[name] for name in (
+    if active["file"] and active["chunk"]:
+        file_active, chunk_active = active["file"][0], active["chunk"][0]
+        if any(file_active[name] != chunk_active[name] for name in (
             "generator_id", "generator_revision", "dimensions", "storage_type", "distance_metric",
         )):
             profile_errors.append({
                 "error": "active_scope_compatibility",
                 "file_profile_id": file_active["profile_id"],
-                "line_profile_id": line_active["profile_id"],
+                "chunk_profile_id": chunk_active["profile_id"],
             })
     results.append(_invariant("verification_code_profile_payloads", profile_errors))
 
@@ -330,7 +344,8 @@ def scan_code_vector_shard_invariants() -> list[dict[str, object]]:
                   != bool(build["lease_token"] and build["heartbeat_at"] and build["lease_expires_at"])):
         build_errors.append({"state": build["state"], "error": "lease_shape"})
     if build and build["state"] in _ACTIVE_BUILD_STATES:
-        if int(build["fenced_inventory_revision"]) != control_facts["revision"]:
+        if (control_facts["revision"] is None
+                or int(build["fenced_inventory_revision"]) != control_facts["revision"]):
             build_errors.append({"state": build["state"], "error": "inventory_fence"})
     results.append(_invariant("verification_code_build_lease", build_errors))
 
@@ -344,7 +359,7 @@ def scan_code_vector_shard_invariants() -> list[dict[str, object]]:
             growth = int(row["projected_filesystem_growth_bytes"])
             required = int(row["required_free_bytes"])
             valid = (
-                eligible == int(row["eligible_file_vector_count"]) + int(row["eligible_line_vector_count"])
+                eligible == int(row["eligible_file_vector_count"]) + int(row["eligible_chunk_vector_count"])
                 and remaining == eligible - int(row["committed_target_vector_count"])
                 and int(row["projected_persistent_bytes"]) == eligible * per_vector
                 and remaining_bytes == remaining * per_vector

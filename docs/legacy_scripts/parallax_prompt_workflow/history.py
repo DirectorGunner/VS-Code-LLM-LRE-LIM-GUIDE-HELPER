@@ -23,6 +23,8 @@ from parallax_prompt_support import (
     re,
     replace,
     secrets,
+    HistoryEntry,
+    OrderedDict,
 )
 def resolve_mode(answer: str) -> str | None:
     """Translate a mode answer (digit, short key, or full name) into a mode."""

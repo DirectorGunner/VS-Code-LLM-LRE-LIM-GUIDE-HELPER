@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 
-from .code_line_audit_schema import (
-    CODE_AUDIT_DDL,
-    CODE_AUDIT_INDEXES,
-    CODE_AUDIT_REFERENCES,
-    CODE_AUDIT_TABLES,
-)
+from kaizen_components.verify.code_line_audit_schema import CODE_AUDIT_DDL
+from kaizen_components.verify.code_line_audit_schema import CODE_AUDIT_REFERENCES
+from kaizen_components.verify.code_line_audit_schema import CODE_AUDIT_TABLES
 from .code_vectors.control_schema import CODE_VECTOR_DDL, CODE_VECTOR_TABLES
 
 
-# The schema baseline stays at 1 until the repository has outside adopters. Forward version numbers
-# only earn their cost when someone else's database must be carried across a shape change, and until
-# then a bump is ceremony that churns manifests and test literals for no reader. _migrate() is
-# shape-driven rather than version-gated, so it keeps repairing warm databases at any baseline.
+# The repository is still pre-adoption, so shape replacement remains inside the v1 contract.
+# Shape migration is explicit and auditable, but incrementing this integer would add ceremony without
+# preserving a compatibility promise for an adopted external database.
 SCHEMA_VERSION = 1
 MIGRATION_ID = "v1"
 
@@ -24,8 +21,6 @@ MIGRATION_ID = "v1"
 from .db_schema_additive import (
     ADDITIVE_COLUMNS,
     ADDITIVE_INDEX_SQL,
-    LEGACY_TEST_GUARD_SQL,
-    TEST_ROOT_TABLES,
 )
 from .db_schema_ddl_foundation import DDL_PART as _DDL_FOUNDATION
 from .db_schema_ddl_records import DDL_PART as _DDL_RECORDS
@@ -33,82 +28,111 @@ from .db_schema_ddl_runtime import DDL_PART as _DDL_RUNTIME
 from .db_schema_fleet import FLEET_DDL, FLEET_INDEXES, FLEET_SCHEMA_VERSION
 from .db_schema_indexes import INDEXES
 from .db_schema_test_data import CONTROL_TEST_DATA_DDL
+from .db_schema_test_timing import TEST_TIMING_DDL, TEST_TIMING_TABLES
+from .glld_schema import GLLD_REFERENCES
+from kaizen_components.manage.harness_registry import HARNESS_DDL
+from kaizen_components.manage.harness_registry import HARNESS_TABLES
+from .profile_registry import PROFILE_DDL, PROFILE_TABLES
+from .project_registry import POINTER_DDL, POINTER_TABLES
+from .doctrine.schema import (
+    DOCTRINE_DDL,
+    DOCTRINE_REFERENCES,
+    DOCTRINE_TABLES,
+)
+from .plan_qa_schema import PLAN_QA_DDL, PLAN_QA_REFERENCES, PLAN_QA_TABLES
+from .planning_schema_declarations import (
+    PLANNING_DDL,
+    PLANNING_REFERENCES,
+    PLANNING_TABLES,
+)
+from .session_attachment_schema import (
+    SESSION_ATTACHMENT_DDL,
+    SESSION_ATTACHMENT_REFERENCES,
+    SESSION_ATTACHMENT_TABLES,
+)
+from .session_import.schema import (
+    SESSION_IMPORT_DDL,
+    SESSION_IMPORT_REFERENCES,
+    SESSION_IMPORT_TABLES,
+)
 from .vector_registry import VECTOR_CORPORA_DDL
 
 
-DDL = [*_DDL_FOUNDATION, *_DDL_RECORDS, *_DDL_RUNTIME]
+_REPLACED_PLANNING_PREFIXES = tuple(
+    f"CREATE TABLE IF NOT EXISTS {table}" for table in ("tasks", "task_revision", "plans", "plan_revision")
+)
+DDL = [
+    statement
+    for statement in (*_DDL_FOUNDATION, *_DDL_RECORDS, *_DDL_RUNTIME)
+    if not statement.strip().startswith(_REPLACED_PLANNING_PREFIXES)
+]
+DDL.extend(PLANNING_DDL)
+DDL.extend(PLAN_QA_DDL)
+DDL.extend(SESSION_ATTACHMENT_DDL)
+DDL.extend(SESSION_IMPORT_DDL)
 DDL.extend(CODE_AUDIT_DDL)
 DDL.extend(CODE_VECTOR_DDL)
+DDL.extend(DOCTRINE_DDL)
+DDL.extend(HARNESS_DDL)
+DDL.extend(PROFILE_DDL)
+DDL.extend(POINTER_DDL)
 DDL.append(VECTOR_CORPORA_DDL)
 DDL.extend(CONTROL_TEST_DATA_DDL)
+DDL.extend(TEST_TIMING_DDL)
 
 
 def ddl_sha256() -> str:
     """Hash of the actual DDL + index text, so manifest comparisons catch edits that
     change table shapes without a SCHEMA_VERSION/MIGRATION_ID bump.
 
-    Deliberately covers ONLY kaizen.db's DDL/INDEXES -- fleet.db's FLEET_DDL/FLEET_INDEXES are a
+    Deliberately covers ONLY kaizen.db's DDL/INDEXES, fleet.db's FLEET_DDL/FLEET_INDEXES are a
     separate, disposable, hub-syncable schema and must NOT shift kaizen.db's manifest hash."""
     text = "\n".join(stmt.strip() for stmt in (*DDL, *INDEXES))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-# Referential-integrity map for the read-only K1 --integrity scan (the schema ships no FK
+# Referential-integrity map for the read-only integrity scan (the schema ships no FK
 # constraints, so this is application-level). Each entry is child (table, column) -> parent
 # (table, column); a non-NULL child value with no matching parent row is an orphan. Kept
 # CONSERVATIVE on purpose: only clear structural-ownership and promotion-lineage id links.
 # Deliberately EXCLUDED as soft/annotational references: the optional *task_id* columns
-# (ledger/gotcha/learning/tasks annotations that may point across sessions), irl_reviews.review_id
-# (a grouping key, not a row id), verification proof_id, and the self-referential neighbor/parent
-# links (which can transiently dangle mid-write). This is a plain dict, NOT hashed DDL.
+# (ledger/gotcha/learning/tasks annotations that may point across sessions), verification
+# proof_id, and the self-referential neighbor/parent links that can transiently dangle
+# mid-write. A delegation result's request link is the one self-reference included: the
+# result is inserted only after its request is read in the same transaction, so it never
+# dangles mid-write. This is a plain dict, NOT hashed DDL.
 REFERENCES: list[tuple[str, str, str, str]] = [
+    ("subagent_packets", "request_id", "subagent_packets", "id"),
     ("gotcha_revision", "gotcha_id", "gotcha", "id"),
     ("learning_revision", "learning_id", "learning", "id"),
     ("learned_revision", "learned_id", "learned", "id"),
-    ("task_revision", "task_id", "tasks", "id"),
-    ("plan_revision", "plan_id", "plans", "id"),
-    ("private_policy_revision", "policy_id", "private_policy", "id"),
-    ("learning", "source_gotcha_id", "gotcha", "id"),
     ("learned", "source_learning_id", "learning", "id"),
-    ("evidence_documents", "source_lock_id", "source_locks", "id"),
-    ("evidence_blocks", "document_id", "evidence_documents", "id"),
-    ("evidence_chunks", "document_id", "evidence_documents", "id"),
-    ("evidence_chunks", "source_lock_id", "source_locks", "id"),
-    # chunk_embeddings now lives in the evidence corpus shard (ARC-053); its chunk_id -> control-DB
-    # boundary link is checked app-side by the partitioned integrity scan, not this same-DB map.
     ("eval_runs", "eval_case_id", "eval_cases", "id"),
-    ("eval_scores", "trace_event_id", "trace_events", "id"),
-    ("eval_scores", "eval_run_id", "eval_runs", "id"),
-    ("eval_scores", "verification_id", "verification_events", "id"),
     ("generative_runs", "workflow_artifact_id", "artifacts", "id"),
     ("generative_run_routes", "run_id", "generative_runs", "id"),
-    ("agent_events", "agent_run_id", "agent_runs", "id"),
-    ("model_io_entries", "session_id", "agent_sessions", "id"),
-    ("model_io_entries", "agent_run_id", "agent_runs", "id"),
-    ("model_io_entries", "created_event_id", "agent_events", "id"),
-    ("provider_io_entries", "session_id", "agent_sessions", "id"),
-    ("provider_io_entries", "agent_run_id", "agent_runs", "id"),
-    ("provider_io_entries", "created_event_id", "agent_events", "id"),
-    ("provider_io_entries", "projected_event_id", "agent_events", "id"),
-    ("provider_io_entries", "supersedes_provider_io_id", "provider_io_entries", "id"),
-    # v8 M2 session records: session-scoped children -> their session.
-    ("user_instructions", "session_id", "agent_sessions", "id"),
-    ("goals", "session_id", "agent_sessions", "id"),
-    ("approval_requests", "session_id", "agent_sessions", "id"),
+    # session records: session-scoped children -> their session.
+    ("user_instructions", "session_id", "kaizen_agent_sessions", "id"),
+    ("approval_requests", "session_id", "kaizen_agent_sessions", "id"),
     ("skill_contexts", "sync_id", "skill_context_syncs", "id"),
     ("skill_context_surfaces", "context_id", "skill_contexts", "id"),
     ("skill_context_events", "sync_id", "skill_context_syncs", "id"),
 ]
 REFERENCES.extend(CODE_AUDIT_REFERENCES)
+REFERENCES.extend(GLLD_REFERENCES)
+REFERENCES.extend(DOCTRINE_REFERENCES)
+REFERENCES.extend(PLAN_QA_REFERENCES)
+REFERENCES.extend(PLANNING_REFERENCES)
+REFERENCES.extend(SESSION_ATTACHMENT_REFERENCES)
+REFERENCES.extend(SESSION_IMPORT_REFERENCES)
 
 
-def schema_manifest() -> dict[str, object]:
-    """Returns the four hashed identity inputs -- schema_version, migration_id, ddl_sha256(), and the ordered kaizen.db `tables` list, whose ordering & membership are load-bearing; a table added here shifts the manifest and the next ordinary K1 reconciles it in the same transaction (ARC-067), with no --restamp-manifest step.
+def schema_manifest() -> dict[str, Any]:
+    """Returns the four hashed identity inputs: schema_version, migration_id, ddl_sha256(), and the ordered kaizen.db `tables` list, whose ordering & membership are load-bearing; a table added here shifts the manifest and the next ordinary reconcile settles it in the same transaction, with no restamp step.
 
     TOOL_VERSION is deliberately NOT an input. It moves on every release without changing one
-    declared object, so hashing it made each release a manifest shift on every warm database while
-    `schema_version.tool_version` -- the column, which stays -- already records that fact as
-    provenance. The hash answers only "does this database have the shape this engine declares"."""
+    declared object, so hashing it would make each release a manifest shift on every warm database
+    while `schema_version.tool_version` already records that fact. The hash answers only "does this
+    database have the shape this engine declares"."""
     return {
         "schema_version": SCHEMA_VERSION,
         "migration_id": MIGRATION_ID,
@@ -121,41 +145,26 @@ def schema_manifest() -> dict[str, object]:
             "learning_revision",
             "learned",
             "learned_revision",
-            "tasks",
-            "task_revision",
-            "plans",
-            "plan_revision",
-            "ledger_events",
+            *PLANNING_TABLES,
+            *PLAN_QA_TABLES,
+            *SESSION_ATTACHMENT_TABLES,
+            *SESSION_IMPORT_TABLES,
             "verification_events",
             "artifacts",
             "eval_cases",
             "eval_runs",
             "source_locks",
-            "irl_reviews",
             "subagent_packets",
             "diagnostic_packets",
             "anti_patterns",
-            "agentgateway_events",
             "reports",
-            "private_policy",
-            "private_policy_revision",
-            "evidence_documents",
-            "evidence_blocks",
-            "evidence_chunks",
             "db_settings",
-            "trace_events",
-            "eval_scores",
             "improvement_proposals",
             "generative_runs",
             "generative_run_routes",
             "pii_scan",
-            "agent_runs",
-            "agent_events",
-            "agent_sessions",
-            "model_io_entries",
-            "provider_io_entries",
+            "kaizen_agent_sessions",
             "user_instructions",
-            "goals",
             "approval_requests",
             "mode_profiles",
             "authority_rules",
@@ -164,14 +173,17 @@ def schema_manifest() -> dict[str, object]:
             "skill_contexts",
             "skill_context_surfaces",
             "skill_context_events",
+            "skill_binding",
             "capability_snapshots",
-            "session_request_receipts",
             "session_request_intents",
+            *DOCTRINE_TABLES,
+            *HARNESS_TABLES,
+            *PROFILE_TABLES,
+            *POINTER_TABLES,
             *CODE_AUDIT_TABLES,
             *CODE_VECTOR_TABLES,
             "vector_corpora",
             "tests",
-            "temp",
+            *TEST_TIMING_TABLES,
         ],
     }
-

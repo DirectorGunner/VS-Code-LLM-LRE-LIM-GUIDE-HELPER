@@ -1,20 +1,20 @@
-"""Child process ownership and env composition (v8 M1, plan §A.3 / ledger #10).
+"""Child process ownership and env composition.
 
 Every vendor/tool child the supervisor spawns is OWNED so that a daemon crash or
-close reaps the whole tree -- never leaving orphaned grandchildren (Continue #2896,
+close reaps the whole tree, never leaving orphaned grandchildren (Continue #2896,
 Kilo #8571):
 
 - Windows: a Job Object with ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` via ctypes
   (``CreateJobObjectW`` / ``SetInformationJobObject`` / ``AssignProcessToJobObject``).
   When the daemon exits and the last handle to the job closes, the kernel terminates
-  every process in the job -- child AND grandchild. NO pywin32.
+  every process in the job, child AND grandchild. NO pywin32.
 - POSIX: a new process group (``start_new_session=True``); ``kill_tree`` signals the
   whole group.
 
 The Job Object is an OPTIMIZATION; the boot orphan-sweep (supervisor.py) is the
 invariant that guarantees truth even if the reap loses a race.
 
-Env composition (§A.3, D4 billing-flip defense): every child env is built by the one
+Env composition (billing-flip defense): every child env is built by the one
 ``child_environment`` classifier, which denies every credential, credential-file locator,
 and telemetry-exporter class by name or by value rather than by a private list, then sets
 ``PYTHONUTF8=1`` and ``PYTHONIOENCODING=utf-8``. Popen uses ``encoding='utf-8',
@@ -43,7 +43,7 @@ class ChildTerminationError(RuntimeError):
     """The owned process tree could not be proven terminated."""
 
 
-if IS_WINDOWS:
+if os.name == "nt":
     import ctypes
     from ctypes import wintypes
 
@@ -140,7 +140,7 @@ class OwnedChild:
         """Check current tree membership; callers must pair PID evidence with their retained nonce."""
         if type(pid) is not int or pid <= 0:
             return False
-        if IS_WINDOWS:
+        if os.name == "nt":
             return self._job_handle is not None and _pid_in_windows_job(self._job_handle, pid)
         try:
             return os.getpgid(pid) == self._process_group_id
@@ -152,7 +152,7 @@ class OwnedChild:
         if self.process.poll() is not None:
             self.release()
             return
-        if IS_WINDOWS:
+        if os.name == "nt":
             # Closing the job handle triggers KILL_ON_JOB_CLOSE for the whole tree.
             self.release()
             try:
@@ -209,7 +209,7 @@ def spawn_owned(
     stdout: Any = subprocess.PIPE,
     stderr: Any = subprocess.PIPE,
 ) -> OwnedChild:
-    """Spawn ``cmd`` as an owned child. Env is always composed (§A.3) unless ``env`` is
+    """Spawn ``cmd`` as an owned child. Env is always composed unless ``env`` is
     provided pre-composed; pass ``compose_child_env()`` explicitly to layer extra vars."""
     child_env = compose_child_env() if env is None else env
     if IS_WINDOWS:
@@ -296,7 +296,7 @@ def _cleanup_failed_windows_spawn(process: subprocess.Popen, job: Any, timeout: 
         raise ChildTerminationError(f"child {process.pid} Windows job handle could not be closed") from close_error
 
 
-if IS_WINDOWS:
+if os.name == "nt":
 
     def _close_windows_job(job: Any) -> None:
         if not _kernel32.CloseHandle(job):
@@ -372,33 +372,73 @@ if IS_WINDOWS:
 
     def _resume_all_threads(pid: int) -> None:
         """Resume every enumerated child thread or raise when none can be proven resumed."""
+        def close_error(handle: Any, label: str) -> BaseException | None:
+            try:
+                if _kernel32.CloseHandle(handle):
+                    return None
+                error = ctypes.WinError(ctypes.get_last_error())
+                error.add_note(label)
+                return error
+            except BaseException as exc:
+                exc.add_note(label)
+                return exc
+
         snap = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
         if snap == wintypes.HANDLE(-1).value:
             raise ctypes.WinError(ctypes.get_last_error())
         resumed = False
+        primary: BaseException | None = None
         try:
             entry = THREADENTRY32()
             entry.dwSize = ctypes.sizeof(THREADENTRY32)
+            ctypes.set_last_error(0)
             if not _kernel32.Thread32First(snap, ctypes.byref(entry)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            while True:
-                if entry.th32OwnerProcessID == pid:
-                    thread = _kernel32.OpenThread(THREAD_SUSPEND_RESUME, False, entry.th32ThreadID)
-                    if not thread:
-                        raise ctypes.WinError(ctypes.get_last_error())
-                    try:
-                        if _kernel32.ResumeThread(thread) == 0xFFFFFFFF:
+                error = ctypes.get_last_error()
+                if error != ERROR_NO_MORE_FILES:
+                    raise ctypes.WinError(error)
+            else:
+                while True:
+                    if entry.th32OwnerProcessID == pid:
+                        thread = _kernel32.OpenThread(
+                            THREAD_SUSPEND_RESUME, False, entry.th32ThreadID
+                        )
+                        if not thread:
                             raise ctypes.WinError(ctypes.get_last_error())
-                        resumed = True
-                    finally:
-                        _kernel32.CloseHandle(thread)
-                if not _kernel32.Thread32Next(snap, ctypes.byref(entry)):
-                    error = ctypes.get_last_error()
-                    if error not in (0, ERROR_NO_MORE_FILES):
-                        raise ctypes.WinError(error)
-                    break
+                        thread_primary: BaseException | None = None
+                        try:
+                            if _kernel32.ResumeThread(thread) == 0xFFFFFFFF:
+                                raise ctypes.WinError(ctypes.get_last_error())
+                            resumed = True
+                        except BaseException as exc:
+                            thread_primary = exc
+                        finally:
+                            cleanup = close_error(thread, "thread handle close failed")
+                            if cleanup is not None:
+                                if thread_primary is None:
+                                    thread_primary = cleanup
+                                else:
+                                    thread_primary.add_note(
+                                        f"thread handle close failed: {cleanup}"
+                                    )
+                        if thread_primary is not None:
+                            raise thread_primary
+                    ctypes.set_last_error(0)
+                    if not _kernel32.Thread32Next(snap, ctypes.byref(entry)):
+                        error = ctypes.get_last_error()
+                        if error != ERROR_NO_MORE_FILES:
+                            raise ctypes.WinError(error)
+                        break
+        except BaseException as exc:
+            primary = exc
         finally:
-            _kernel32.CloseHandle(snap)
+            cleanup = close_error(snap, "thread snapshot close failed")
+            if cleanup is not None:
+                if primary is None:
+                    primary = cleanup
+                else:
+                    primary.add_note(f"thread snapshot close failed: {cleanup}")
+        if primary is not None:
+            raise primary
         if not resumed:
             raise ChildTerminationError(f"child {pid} main thread could not be resumed")
 

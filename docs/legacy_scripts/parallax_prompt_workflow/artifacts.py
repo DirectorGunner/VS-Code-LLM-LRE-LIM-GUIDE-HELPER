@@ -17,13 +17,16 @@ from .workspace import (
 )
 from parallax_prompt_support import (
     Path,
-    REPO_ROOT,
+    TOOL_ROOT,
     SCRIPT_STEM,
     WORKFLOW_TEMPLATE,
     hashlib,
     os,
     re,
     sys,
+    HistoryEntry,
+    OrderedDict,
+    PillowStatus,
 )
 def filename_stamp(timestamp: str) -> str:
     """Convert a history timestamp into a filename-safe stamp.
@@ -149,7 +152,7 @@ def absolute_artifact_folder(folder: str) -> Path:
     folder_path = Path(folder)
     if folder_path.is_absolute():
         return folder_path.resolve()
-    return (REPO_ROOT / folder_path).resolve()
+    return (TOOL_ROOT / folder_path).resolve()
 
 
 def artifact_paths(folder: str, filename: str) -> tuple[str, str]:
@@ -191,7 +194,7 @@ def save_text_without_overwrite(path: Path, content: str, label: str) -> Path:
     """Save non-empty text without overwriting different content, then verify a non-empty file."""
     target, should_write, status = non_overwriting_path(path, content)
     if should_write:
-        target.write_text(content, encoding="utf-8")
+        target.write_text(content, encoding="utf-8", newline="\n")
         print(f"Saved {label}: {target}")
     else:
         print(f"{label.capitalize()} already exists with the same content: {target}")
@@ -330,10 +333,10 @@ def to_repo_relative_path(value: str) -> str:
     path = Path(raw)
     if path.is_absolute():
         try:
-            relative = path.resolve().relative_to(REPO_ROOT)
+            relative = path.resolve().relative_to(TOOL_ROOT)
         except ValueError:
             try:
-                relative = Path(os.path.relpath(path, REPO_ROOT))
+                relative = Path(os.path.relpath(path, TOOL_ROOT))
             except ValueError:
                 return path.as_posix()
     else:

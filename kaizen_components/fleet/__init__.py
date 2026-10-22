@@ -1,7 +1,7 @@
 """Fleet distribution plane over a separate, append-only, per-machine coordination database.
 
 - :mod:`coordination` manages leases, coordinators, and publication state.
-- :mod:`control_http` serves tailnet fleet control requests (CP-4: plain JSON, no envelopes).
+- :mod:`control_http` serves tailnet fleet control requests (plain JSON, no envelopes).
 - :mod:`dispatch_remote` validates and dispatches remote work.
 - :mod:`hub` exchanges events and submissions with the current main (star topology, SHA-256 checks).
 - :mod:`identity` mints and loads node and project identity.

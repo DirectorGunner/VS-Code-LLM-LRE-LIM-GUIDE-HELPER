@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from kaizen_components.language_text import word
 from ..coordination_support import (
     DEFAULT_TTL_S,
+    GitRunner,
     KaizenDenied,
     reducers,
     shutil,
@@ -20,8 +24,8 @@ from .coordinator_role import (
     current_leases,
 )
 def _assert_authoritative_free(store: Any, scope_key: str, *, allow_holder: str | None = None) -> None:
-    """Authoritative contention gate (M10b, plan §B.2 CP mutex). When the scope's reduced state is
-    "held", refuse DENIED_LEASE_HELD -- granting a held scope to ANY holder (including a re-grant) is
+    """Authoritative contention gate. When the scope's reduced state is
+    "held", refuse DENIED_LEASE_HELD: granting a held scope to ANY holder (including a re-grant) is
     contention. ``allow_holder`` (set on renew) exempts the current holder's OWN grant: renewing your
     own held lease is the renewal path, not contention."""
     active = current_leases(store).get(scope_key)
@@ -37,23 +41,23 @@ def _assert_authoritative_free(store: Any, scope_key: str, *, allow_holder: str 
             "current_holder": holder,
             "epoch": active.get("epoch"),
             "grant_seq": active.get("grant_seq"),
-            "required_action": "release or revoke the held authoritative lease before granting it to another holder",
+            "required_action": word('runtime.fleet.required_action.release_revoke_held_authoritative'),
         },
         exit_code=2,
     )
 def grant_lease(store: Any, scope_key: str, holder_node_id: str, *, mode: str = "advisory", ttl_s: int = DEFAULT_TTL_S, summary: str | None = None, assumed_epoch: int | None) -> dict[str, Any]:
     """GRANTOR-ONLY. lease_epoch = the coordinator's current epoch; grant_seq = 1 + max grant_seq already
     granted for that scope at that epoch. Append ``lease/granted`` {scope_key, epoch, payload{grant_seq,
-    holder, mode, ttl_s, expires_at}} (holder in payload -- the appender is the grantor). Fence ENFORCED
+    holder, mode, ttl_s, expires_at}} (holder in payload, the appender is the grantor). Fence ENFORCED
     via the REQUIRED ``assumed_epoch``: stale => DENIED_STALE_FENCE, missing => DENIED_FENCE_EPOCH_REQUIRED.
 
-    ``mode`` (advisory|authoritative) is M10b's CP/AP split. ADVISORY keeps M10a behavior byte-for-byte
-    (best-effort; never pulls, never contends). AUTHORITATIVE first runs the freshness gate (pull on a
+    ``mode`` (advisory|authoritative) is the CP/AP split. ADVISORY stays best-effort
+    (never pulls, never contends). AUTHORITATIVE first runs the freshness gate (pull on a
     synced store; DENIED_LEASE_HUB_UNREACHABLE on a partition) and then the contention gate (a scope
-    reduced "held" ⇒ DENIED_LEASE_HELD -- a single-grantor hard mutex).
+    reduced "held" ⇒ DENIED_LEASE_HELD, a single-grantor hard mutex).
 
-    §B.6 iso propagation (M15): a SELF-grant minted while THIS node's coordinator role is iso
-    (claimed/transferred ``isolated=True``) inherits {iso, iso_sentinel} on the lease payload -- the
+    Iso propagation: a SELF-grant minted while THIS node's coordinator role is iso
+    (claimed/transferred ``isolated=True``) inherits {iso, iso_sentinel} on the lease payload, the
     scope-keyed marker ``reconcile._my_iso_scopes`` discovers on reconnect. Grants to OTHER nodes are
     never stamped (iso scope work belongs to the isolated holder, and an isolated node has no reachable
     peers to grant to)."""
@@ -98,11 +102,11 @@ def renew_lease(store: Any, scope_key: str, *, mode: str = "advisory", ttl_s: in
     when no active grant exists. The fence is enforced through the REQUIRED ``assumed_epoch``: stale =>
     DENIED_STALE_FENCE, missing => DENIED_FENCE_EPOCH_REQUIRED.
 
-    ``mode`` (advisory|authoritative): advisory keeps M10a behavior. AUTHORITATIVE runs the freshness
-    gate FIRST (DENIED_LEASE_HUB_UNREACHABLE on a synced-store partition) -- renewing the holder's OWN
+    ``mode`` (advisory|authoritative): advisory stays best-effort. AUTHORITATIVE runs the freshness
+    gate FIRST (DENIED_LEASE_HUB_UNREACHABLE on a synced-store partition), renewing the holder's OWN
     grant is the renewal path (never DENIED_LEASE_HELD), so contention against self is exempt.
 
-    §B.6 iso propagation (M15): same rule as :func:`grant_lease` -- a renewal whose holder is THIS node
+    Iso propagation: same rule as :func:`grant_lease`, a renewal whose holder is THIS node
     under THIS node's iso coordinator role keeps {iso, iso_sentinel} on the re-grant, so an iso scope
     stays discoverable across renewals."""
     coord = _require_coordinator(store)
@@ -118,7 +122,7 @@ def renew_lease(store: Any, scope_key: str, *, mode: str = "advisory", ttl_s: in
             "DENIED_LEASE_NOT_HELD",
             {
                 "scope_key": scope_key,
-                "required_action": "grant the lease before renewing it",
+                "required_action": word('runtime.fleet.required_action.grant_lease_renewing'),
             },
             exit_code=2,
         )
@@ -157,9 +161,9 @@ def release_lease(store: Any, scope_key: str, *, summary: str | None = None, ori
     DENIED_NOT_HOLDER when the releasing node is not the reduced holder of an active grant (a stranger
     cannot release someone else's lease). No active grant => DENIED_LEASE_NOT_HELD.
 
-    ``origin_node`` (M11, default None = byte-identical pre-M11 behavior): the holder check compares the
+    ``origin_node``: the holder check compares the
     active holder against ``(origin_node or store.node_id)``. origin_node may ONLY be passed by a caller
-    that CRYPTOGRAPHICALLY verified the origin (the control_http Ed25519 envelope) -- the signature check
+    that CRYPTOGRAPHICALLY verified the origin (the control_http Ed25519 envelope), the signature check
     on the envelope substitutes for the self-node check, so a remote holder can release its OWN lease
     through the daemon (which is not itself the holder). The payload gains origin_node when set."""
     releasing_node = origin_node or store.node_id
@@ -168,7 +172,7 @@ def release_lease(store: Any, scope_key: str, *, summary: str | None = None, ori
     if not active or active.get("state") == "free":
         raise KaizenDenied(
             "DENIED_LEASE_NOT_HELD",
-            {"scope_key": scope_key, "required_action": "there is no active lease on this scope to release"},
+            {"scope_key": scope_key, "required_action": word('runtime.fleet.required_action.active_lease_scope_release')},
             exit_code=2,
         )
     if active.get("holder") != releasing_node:
@@ -178,7 +182,7 @@ def release_lease(store: Any, scope_key: str, *, summary: str | None = None, ori
                 "scope_key": scope_key,
                 "node_id": releasing_node,
                 "current_holder": active.get("holder"),
-                "required_action": "only the lease holder may release it",
+                "required_action": word('runtime.fleet.required_action.lease_holder_may_release'),
             },
             exit_code=2,
         )
@@ -208,7 +212,7 @@ def revoke_lease(store: Any, scope_key: str, *, summary: str | None = None, assu
     if not active or active.get("state") == "free":
         raise KaizenDenied(
             "DENIED_LEASE_NOT_HELD",
-            {"scope_key": scope_key, "required_action": "there is no active lease on this scope to revoke"},
+            {"scope_key": scope_key, "required_action": word('runtime.fleet.required_action.active_lease_scope_revoke')},
             exit_code=2,
         )
     epoch = int(active.get("epoch") or 0)
@@ -237,7 +241,7 @@ def sweep_expired(store: Any, *, now: str | None = None) -> dict[str, Any]:
             continue
         epoch = int(projection.get("epoch") or 0)
         # Carry the expired grant_seq so the release is grant_seq-scoped; a second sweep sees the scope
-        # reduced 'free' (not 'expired') and skips it -- idempotent.
+        # reduced 'free' (not 'expired') and skips it, idempotent.
         event = store.append_coord_event(
             "lease",
             "expired",

@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from ..session_drive_support import Mapping
+from typing import Any, Callable, TYPE_CHECKING
+
+from ..session_drive_support import DrivenSession, Mapping
+
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters import Adapter, TurnResult
+
 def _safe_adapter_error_code(error: BaseException) -> str | None:
     """Return one bounded structured adapter code; never persist exception text or arbitrary fields."""
 
@@ -11,7 +17,7 @@ def _safe_adapter_error_code(error: BaseException) -> str | None:
         return None
     try:
         payload = payload_fn()
-    except Exception:  # noqa: BLE001 -- malformed error adapters stay generic
+    except Exception:  # noqa: BLE001 (malformed error adapters stay generic)
         return None
     code = payload.get("code") if isinstance(payload, Mapping) else None
     if not isinstance(code, str) or len(code) > 128 or not code.startswith(("DENIED_", "ERROR_")):
@@ -23,7 +29,7 @@ def _finish_generation(
     logger: Callable[[str], None],
     agent_run_id: str,
 ) -> None:
-    """UIX-017: close the generation bracket with the turn's sanitized outcome code, best-effort.
+    """Close the generation bracket with the turn's sanitized outcome code, best-effort.
 
     The status enum (OK/CANCELED/FAILED) is already ids-only; ``_stage_finish`` re-sanitizes it. A status
     hiccup here must never affect the model turn, so failures are logged metadata-only and swallowed."""
@@ -31,7 +37,7 @@ def _finish_generation(
     outcome = str(getattr(result, "status", None) or "FAILED").upper()
     try:
         finish(outcome)
-    except Exception as error:  # noqa: BLE001 -- an ephemeral status hiccup never fails the turn
+    except Exception as error:  # noqa: BLE001 (an ephemeral status hiccup never fails the turn)
         logger(f"driven turn {agent_run_id} generation-finish skipped: {type(error).__name__}")
 def run_driven_turn(
     session: DrivenSession,
@@ -51,7 +57,7 @@ def run_driven_turn(
     successful assistant message is persisted through ``record_assistant``. Unexpected adapter errors
     are represented by a safe fatal result (exception text is neither logged nor persisted).
 
-    UIX-017: ``generation`` (start, finish) brackets the actual model call on this worker thread so the
+    ``generation`` (start, finish) brackets the actual model call on this worker thread so the
     composer status strip never sits frozen on ``backend-dispatch`` for the whole generation. ``start``
     fires the instant the worker hands the prompt to the backend (first output about to be observed) and
     ``finish(code)`` fires with the turn's sanitized outcome. Bracketing here (not per-token) keeps the
@@ -68,9 +74,9 @@ def run_driven_turn(
             try:
                 generation[0]()
                 generation_open = True
-            except Exception as error:  # noqa: BLE001 -- a status hiccup never fails the model turn
+            except Exception as error:  # noqa: BLE001 (a status hiccup never fails the model turn)
                 logger(f"driven turn {session.agent_run_id} generation-start skipped: {type(error).__name__}")
-        run = getattr(adapter, "run_turn", None)
+        run: Callable[[str], TurnResult | Mapping[str, Any]] | None = getattr(adapter, "run_turn", None)
         raw = run(prompt) if callable(run) else adapter.start_turn(prompt)  # type: ignore[attr-defined]
         result = normalize_turn_result(raw)
         if generation is not None and generation_open:
@@ -86,13 +92,13 @@ def run_driven_turn(
         elif result.status == "OK" and record_assistant is not None:
             result = record_assistant(result)
         elif result.status in ("CANCELED", "FAILED") and result.partial_text and record_partial is not None:
-            # ARC-033: an interrupted or failed streaming turn persists its accumulated partial reply
+            # An interrupted or failed streaming turn persists its accumulated partial reply
             # durably; persistence failure here must not mask the turn's own terminal result.
             try:
                 record_partial(result)
-            except Exception as error:  # noqa: BLE001 -- partial persistence is best-effort bookkeeping
+            except Exception as error:  # noqa: BLE001 (partial persistence is best-effort bookkeeping)
                 logger(f"driven turn {session.agent_run_id} partial persistence failed: {type(error).__name__}")
-    except Exception as error:  # noqa: BLE001 -- a driven turn must always finalize terminally
+    except Exception as error:  # noqa: BLE001 (a driven turn must always finalize terminally)
         safe_code = _safe_adapter_error_code(error)
         logger(
             f"driven turn {session.agent_run_id} crashed: {type(error).__name__}"
@@ -104,7 +110,7 @@ def run_driven_turn(
             fatal=True,
         )
     finally:
-        # UIX-017: close the generation bracket exactly once even when the model call raised, so the strip
+        # Close the generation bracket exactly once even when the model call raised, so the strip
         # advances off backend-dispatch to a terminal generation label instead of freezing.
         if generation is not None and generation_open:
             _finish_generation(generation[1], result, logger, session.agent_run_id)
@@ -117,14 +123,14 @@ def run_driven_turn(
                     and killed.get("killed") is True
                     and killed.get("termination_proven") is not False
                 )
-            except Exception as error:  # noqa: BLE001 -- fatal cleanup continues to T8
+            except Exception as error:  # noqa: BLE001 (fatal cleanup continues to the finalize)
                 termination_proven = False
                 logger(f"driven adapter {session.agent_run_id} kill failed: {type(error).__name__}")
         cleanup_ok = True
         if turn_finally is not None:
             try:
                 cleanup_ok = turn_finally(session, result, termination_proven)
-            except Exception as error:  # noqa: BLE001 -- cleanup uncertainty terminalizes fail-closed
+            except Exception as error:  # noqa: BLE001 (cleanup uncertainty terminalizes fail-closed)
                 cleanup_ok = False
                 logger(f"driven turn {session.agent_run_id} cleanup failed: {type(error).__name__}")
         if not cleanup_ok and not result.fatal:
@@ -136,10 +142,10 @@ def run_driven_turn(
                     and killed.get("killed") is True
                     and killed.get("termination_proven") is not False
                 )
-            except Exception as error:  # noqa: BLE001 -- recovery-required remains fail-closed
+            except Exception as error:  # noqa: BLE001 (recovery-required remains fail-closed)
                 termination_proven = False
                 logger(f"driven adapter {session.agent_run_id} recovery kill failed: {type(error).__name__}")
-        # Writer/C4 cleanup happens before this transition; a new turn can never observe idle early.
+        # Writer/approval cleanup happens before this transition; a new turn can never observe idle early.
         session.finish_turn(result)
         if result.fatal:
             # Non-fatal CANCELED is an interrupt result and returns to idle above; only a fatal
@@ -147,5 +153,5 @@ def run_driven_turn(
             conclusion = "canceled" if result.status == "CANCELED" else "failed"
             try:
                 finalize(conclusion, result.as_dict(), termination_proven)
-            except Exception as error:  # noqa: BLE001 -- finalize failure must not leave the thread hung
+            except Exception as error:  # noqa: BLE001 (finalize failure must not leave the thread hung)
                 logger(f"driven turn {session.agent_run_id} finalize failed: {type(error).__name__}")

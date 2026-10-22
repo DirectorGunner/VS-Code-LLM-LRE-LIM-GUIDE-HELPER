@@ -4,7 +4,7 @@ This interactive, standard-library-only script interviews you and assembles a
 single build-prompt you paste into Codex or Claude. That prompt drives the
 extension LLM to research the sources you registered and rewrite them into
 concise, attributed, LLM-optimized Markdown under a skill's ``references/``
-area — not raw dumps. The script never calls an LLM and never touches the
+area, not raw dumps. The script never calls an LLM and never touches the
 network; it only interviews, records, validates, and assembles the prompt.
 
 Design mirrors the sibling ``script_prompt_builder.py``: a 5-zone
@@ -32,7 +32,11 @@ from ctypes import wintypes
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
+
+if TYPE_CHECKING:
+    from skill_package_prompt_support import RunEntry
 
 try:
     # Optional: salvages the slightly-broken JSON LLMs commonly emit. The
@@ -92,7 +96,7 @@ def find_repo_root(start: Path) -> Path:
     return start
 
 
-REPO_ROOT = find_repo_root(SCRIPT_DIR)
+TOOL_ROOT = find_repo_root(SCRIPT_DIR)
 
 SETTINGS_MARKER = "# ==== SETTINGS (current defaults; rewritten in place by the script) ===="
 SESSIONS_MARKER = "# ==== SESSIONS (root-hash working contexts; newest last) ===="
@@ -174,7 +178,7 @@ LICENSE_GUIDANCE = OrderedDict(
         ),
         (
             "unknown",
-            "Source licensing is unknown: treat it as restricted — write ORIGINAL content, reproduce "
+            "Source licensing is unknown: treat it as restricted, so write ORIGINAL content, reproduce "
             "NO source text, OMIT source-map.json/license_note, and add an `## Inspired by` section.",
         ),
     )
@@ -417,9 +421,9 @@ KNOWN_FIELDS = tuple(attr for attr, _l, _e, _d in INTERVIEW_FIELDS) + (
     "memory_file_policy", "subagent_review_policy",
 )
 
-OPENING_MARKER = "==== GENERATED PROMPT — paste into your LLM ===="
+OPENING_MARKER = "==== GENERATED PROMPT: paste into your LLM ===="
 CLOSING_MARKER = "==== END GENERATED PROMPT ===="
-ASSIST_OPEN = "==== ASSIST REQUEST — paste into any LLM, then paste the reply back ===="
+ASSIST_OPEN = "==== ASSIST REQUEST: paste into any LLM, then paste the reply back ===="
 ASSIST_CLOSE = "==== END ASSIST REQUEST ===="
 PASTE_SENTINEL = "<<END>>"
 PASTE_CAP = 100_000

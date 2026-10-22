@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from kaizen_components.json_text import json_text
 from .workspace_path_authority import WorkspacePathAuthority, WorkspacePathError
 
 WRITER_MARKER_KEY = "__workspace_writer__"
@@ -113,9 +114,7 @@ class OwnershipRegistry:
                     ) if exists else None
                     value = self._decode(expected.data) if expected is not None else {}
                     mutator(value)
-                    encoded = json.dumps(
-                        value, ensure_ascii=True, sort_keys=True, separators=(",", ":"),
-                    ).encode("utf-8")
+                    encoded = json_text(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
                     if len(encoded) > MAX_OWNERSHIP_REGISTRY_BYTES:
                         raise OwnershipStateError(
                             "owned-run registry exceeds its private recovery bound"

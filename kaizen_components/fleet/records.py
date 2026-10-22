@@ -1,50 +1,37 @@
-"""Fleet D-op handlers (v8 M9 / D1/D2/D8; M10a / D4/D5; M10b enforcement passthroughs): argparse-Namespace in, dict out.
+"""Fleet record handlers behind `manage fleet`: payload dict in, dict out.
 
-Mirrors :mod:`kaizen_components.session_records`. Each op:
-- gates on ``KAIZEN_DIST_MODE != off`` (default ``off`` stays inert -- DENIED_DIST_MODE_OFF, exit 2);
-- ROUTES via :func:`_route`: when a live daemon holds the pidfile, the op goes through the daemon
+Each handler:
+- gates on ``KAIZEN_DIST_MODE != off`` (default ``off`` stays inert, DENIED_DIST_MODE_OFF, exit 2);
+- ROUTES via :func:`_route`: when a live daemon holds the pidfile, the call goes through the daemon
   loopback (the daemon owns the single fleet.db handle); otherwise it BREAK-GLASS direct-opens a
   FleetStore (refused if a daemon is live), does the work, and closes.
 
-- D1 :func:`node_register`   -- register/update this node in the fleet.
-- D2 :func:`node_heartbeat`  -- record a fleet node heartbeat.
-- D8 :func:`fleet_digest`    -- the fleet digest (nodes + coordinator + leases projection).
-- D4 :func:`coordinator_action` -- claim | transfer | release the coordinator role (M10a).
-- D5 :func:`lease_action`    -- request | grant | renew | release | handoff a lease (M10a shadow).
-- D7 :func:`remote_dispatch` -- request | accept | start | complete | fail | cancel | apply | list a
-                                remote dispatch (M14, gate F4). apply gates on a local C4 approval.
-- D9 :func:`reconcile`       -- reconcile after isolation or node loss (M15, plan §B.6): reconcile |
-                                sweep | status over the daemon-held store.
-- D10 :func:`hub_exchange`   -- push | pull | submit | status | apply the CP-4 star exchange with the
-                                current main (SHA-256 integrity, no signing; tailnet is the boundary).
+- :func:`node_register`: register or update this node in the fleet.
+- :func:`fleet_digest`: the fleet projection (nodes + coordinator + leases) the roster reads reduce.
+- :func:`reconcile`: reconcile after isolation or node loss: reconcile | sweep | status.
+- :func:`_local_approval_lookup`: the local approval read the daemon's dispatch-apply leg gates on.
 """
 
 from __future__ import annotations
 
-import json
+from kaizen_components.language_text import command, flag, word
+
 import os
 from typing import Any, Callable
 
 from ..denials import KaizenDenied
 from ..orchestration.modes import dist_mode
-from ..paths import REPO_ROOT, read_text_file
+from ..paths import TOOL_ROOT
 from ..schemas import validate_record
 from . import store as fleet_store
 
 
-def _payload(args: Any) -> dict[str, Any]:
-    """Parse args.payload_json or --payload-json-file JSON to a dict; refuse a non-dict payload with DENIED_PAYLOAD_TYPE (exit 2); empty/absent => {}."""
-    raw = getattr(args, "payload_json", None)
-    if getattr(args, "payload_json_file", None):
-        raw = read_text_file(args.payload_json_file)
-    payload = json.loads(raw) if raw else {}
-    if not isinstance(payload, dict):
-        raise KaizenDenied(
-            "DENIED_PAYLOAD_TYPE",
-            {"required_action": "--payload-json must be a JSON object"},
-            exit_code=2,
-        )
-    return payload
+def _integer_field(field: str) -> str:
+    if field == 'stale_after_s':
+        return word('field.stale_after_s')
+    if field == 'skew_margin_s':
+        return word('field.skew_margin_s')
+    return field
 
 
 def _integer(value: Any, field: str) -> int | None:
@@ -56,7 +43,7 @@ def _integer(value: Any, field: str) -> int | None:
     except (TypeError, ValueError) as error:
         raise KaizenDenied(
             "DENIED_PAYLOAD_VALUE",
-            {"field": field, "required_action": f"{field} must be an integer"},
+            {"field": field, "required_action": word('runtime.manage.fleet_messages.input.integer', field=_integer_field(field))},
             exit_code=2,
         ) from error
 
@@ -70,7 +57,7 @@ def _require_dist_mode() -> str:
             "DENIED_DIST_MODE_OFF",
             {
                 "dist_mode": mode,
-                "required_action": "set KAIZEN_DIST_MODE=observe|active to use fleet ops",
+                "required_action": word('runtime.manage.fleet_messages.mode.off'),
             },
             exit_code=2,
         )
@@ -106,42 +93,51 @@ def _route(
 
 
 def _loopback_send(op: str, wire_args: dict[str, Any]) -> dict[str, Any]:
-    """Real loopback client: resolve the daemon control token + transport and send ``{op, args}``."""
-    from ..orchestration import loopback
-    from ..orchestration.supervisor import TOKENFILE
-    from ..paths import REPO_ROOT
+    """Real loopback client: reach the daemon that holds fleet.db through the control files its holder record
+    names, resolve its token and transport, and send ``{op, args}``."""
+    from pathlib import Path
 
-    runtime = TOKENFILE.parent
-    if not TOKENFILE.is_file():
+    from ..orchestration import loopback
+    from . import holder
+
+    record = holder.live_holder()
+    if record is None:
         raise KaizenDenied(
             "DENIED_FLEET_DAEMON_NO_TOKEN",
-            {"required_action": "the daemon is live but no control token is present; restart the daemon"},
+            {"required_action": word('runtime.manage.fleet_messages.holder.exited')},
             exit_code=1,
         )
-    token = TOKENFILE.read_text(encoding="utf-8").strip()
+    runtime = Path(str(record.get("runtime_dir", "")))
+    tokenfile = runtime / "control.token"
+    if not tokenfile.is_file():
+        raise KaizenDenied(
+            "DENIED_FLEET_DAEMON_NO_TOKEN",
+            {"required_action": word('runtime.manage.fleet_messages.holder.token')},
+            exit_code=1,
+        )
+    token = tokenfile.read_text(encoding="utf-8").strip()
     response = loopback.send_request(
-        REPO_ROOT, runtime, {"op": op, "token": token, "args": wire_args, "epoch": 0}
+        Path(str(record.get("data_root", ""))), runtime, {"op": op, "token": token, "args": wire_args, "epoch": 0}
     )
     response.setdefault("via", "loopback")
     return response
 
 
-# --- D1 node register ----------------------------------------------------------------------------
+# --- node register -------------------------------------------------------------------------------
 
-def node_register(args: Any) -> dict[str, Any]:
-    """D1: register (or update) this node in the fleet. Payload {role, tailnet_name?, capabilities?}."""
+def node_register(payload: dict[str, Any]) -> dict[str, Any]:
+    """Register (or update) this node in the fleet. Body {role, tailnet_name?, capabilities?, summary?}."""
     _require_dist_mode()
-    payload = _payload(args)
     role = payload.get("role")
     if not role:
         raise KaizenDenied(
             "DENIED_NODE_ROLE_REQUIRED",
-            {"required_action": "resubmit with --payload-json '{\"role\":\"worker\"}' (coordinator|worker|hub|model-server)"},
+            {"required_action": word('runtime.manage.fleet_messages.input.role', command=command("manage", "fleet", "register"), flag=flag('--input_json'), field=word('field.role'), choices='|'.join((word('choice.node_role.coordinator'), word('choice.node_role.worker'), word('choice.node_role.hub'), word('choice.node_role.model-server'))))},
             exit_code=2,
         )
     tailnet_name = payload.get("tailnet_name")
     capabilities = payload.get("capabilities")
-    summary = getattr(args, "summary", None) or payload.get("summary") or f"Register node as {role}."
+    summary = payload.get("summary") or f"Register node as {role}."
 
     # Validate the record shape up front (mode-off never reaches here, so this validates a real intent).
     validate_record(
@@ -168,25 +164,13 @@ def node_register(args: Any) -> dict[str, Any]:
     )
 
 
-# --- D2 node heartbeat ---------------------------------------------------------------------------
+# --- fleet digest --------------------------------------------------------------------------------
 
-def node_heartbeat(args: Any) -> dict[str, Any]:
-    """D2: record a fleet node heartbeat (advance last_heartbeat + heartbeat/point coord_event)."""
+def fleet_digest(payload: dict[str, Any]) -> dict[str, Any]:
+    """The fleet digest, nodes (with heartbeat age) + coordinator + leases projection, computed
+    fresh from coord_events. An optional ``limit`` caps the nodes listed."""
     _require_dist_mode()
-
-    def run(store: fleet_store.FleetStore) -> dict[str, Any]:
-        return store.heartbeat()
-
-    return _route("fleet/heartbeat", {"run": run, "wire": {}})
-
-
-# --- D8 fleet digest -----------------------------------------------------------------------------
-
-def fleet_digest(args: Any) -> dict[str, Any]:
-    """D8: the fleet digest -- nodes (with heartbeat age) + coordinator + leases projection, computed
-    fresh from coord_events. Optional --limit caps the nodes listed."""
-    _require_dist_mode()
-    limit = getattr(args, "limit", None)
+    limit = payload.get("limit")
 
     def run(store: fleet_store.FleetStore) -> dict[str, Any]:
         return store.digest_readonly(limit=limit)
@@ -194,302 +178,16 @@ def fleet_digest(args: Any) -> dict[str, Any]:
     return _route("fleet/digest", {"run": run, "wire": {"limit": limit}}, readonly=True)
 
 
-# --- D4 coordinator action -----------------------------------------------------------------------
-
-def coordinator_action(args: Any) -> dict[str, Any]:
-    """D4: claim | transfer | release the coordinator role (M10b: fence + pinned-contested ENFORCE).
-
-    --action selects the verb; transfer's target node comes from --payload-json {"to_node": ...}. The
-    payload is validated against the ``coordinator_action`` schema before acting. M10b: --payload-json
-    {"iso": true} stamps the §B.3 iso: sentinel on claim/transfer; a contested claim against a PINNED
-    holder refuses DENIED_COORD_DIVERGED. transfer is fence-guarded: --payload-json {"assumed_epoch":
-    <n>} is REQUIRED (read it from D8's coordinator projection); omitting it refuses
-    DENIED_FENCE_EPOCH_REQUIRED and a stale one refuses DENIED_STALE_FENCE."""
-    _require_dist_mode()
-    action = getattr(args, "action", None)
-    if not action:
-        raise KaizenDenied(
-            "DENIED_COORDINATOR_ACTION_REQUIRED",
-            {"required_action": "pass --action claim|transfer|release"},
-            exit_code=2,
-        )
-    payload = _payload(args)
-    mode = payload.get("mode", "roaming")
-    to_node = payload.get("to_node")
-    isolated = bool(payload.get("iso", False))
-    assumed_epoch = _integer(payload.get("assumed_epoch"), "assumed_epoch")
-    summary = getattr(args, "summary", None) or payload.get("summary") or f"Coordinator {action}."
-
-    validate_record(
-        "coordinator_action",
-        {
-            k: v
-            for k, v in {
-                "action": action,
-                "node_id": fleet_store.identity.node_id(),
-                "to_node": to_node,
-                "mode": mode if action == "claim" else None,
-                "iso": isolated if action in ("claim", "transfer") else None,
-                "assumed_epoch": assumed_epoch if action == "transfer" else None,
-                "summary": summary,
-            }.items()
-            if v not in (None, "")
-        },
-    )
-
-    if action == "transfer" and not to_node:
-        raise KaizenDenied(
-            "DENIED_TRANSFER_TARGET_REQUIRED",
-            {"required_action": "resubmit transfer with --payload-json '{\"to_node\":\"<node_id>\"}'"},
-            exit_code=2,
-        )
-
-    def run(store: fleet_store.FleetStore) -> dict[str, Any]:
-        from . import coordination
-
-        if action == "claim":
-            return coordination.claim_coordinator(store, mode=mode, isolated=isolated, summary=summary)
-        if action == "transfer":
-            return coordination.transfer_coordinator(
-                store, to_node, isolated=isolated, summary=summary, assumed_epoch=assumed_epoch
-            )
-        return coordination.release_coordinator(store, summary=summary)
-
-    return _route(
-        "fleet/coordinator",
-        {"run": run, "wire": {"action": action, "mode": mode, "to_node": to_node, "iso": isolated,
-                              "assumed_epoch": assumed_epoch, "summary": summary}},
-    )
-
-
-# --- D5 lease action -----------------------------------------------------------------------------
-
-def lease_action(args: Any) -> dict[str, Any]:
-    """D5: request | grant | renew | release | handoff a lease (M10b: authoritative mode ENFORCES).
-
-    --scope carries the scope_key; grant's holder/ttl come from --payload-json {"holder":..., "ttl_s":
-    ...}. --payload-json {"mode":"authoritative"} on grant|renew turns on the M10b CP mutex (contention
-    ⇒ DENIED_LEASE_HELD; synced-store partition ⇒ DENIED_LEASE_HUB_UNREACHABLE); the default advisory
-    keeps M10a AP behavior. handoff runs the HandoffEngine in PURE SHADOW (allow flags False =>
-    patch-artifact transport, no commit, no push). The payload is validated against the ``lease_action``
-    schema before acting. grant|renew are fence-guarded: --payload-json {"assumed_epoch": <n>} is
-    REQUIRED (read it from D8's coordinator projection); omitting it refuses
-    DENIED_FENCE_EPOCH_REQUIRED and a stale one refuses DENIED_STALE_FENCE."""
-    _require_dist_mode()
-    action = getattr(args, "action", None)
-    if not action:
-        raise KaizenDenied(
-            "DENIED_LEASE_ACTION_REQUIRED",
-            {"required_action": "pass --action request|grant|renew|release|handoff"},
-            exit_code=2,
-        )
-    scope_key = getattr(args, "scope", None)
-    if not scope_key:
-        raise KaizenDenied(
-            "DENIED_LEASE_SCOPE_REQUIRED",
-            {"required_action": "pass --scope <scope_key> (e.g. <project_id>/kz/task/node)"},
-            exit_code=2,
-        )
-    payload = _payload(args)
-    holder = payload.get("holder")
-    ttl_s = payload.get("ttl_s")
-    ttl_value = _integer(ttl_s, "ttl_s")
-    mode = payload.get("mode", "advisory")
-    assumed_epoch = _integer(payload.get("assumed_epoch"), "assumed_epoch")
-    summary = getattr(args, "summary", None) or payload.get("summary") or f"Lease {action} for {scope_key}."
-
-    validate_record(
-        "lease_action",
-        {
-            k: v
-            for k, v in {
-                "action": action,
-                "scope_key": scope_key,
-                "node_id": fleet_store.identity.node_id(),
-                "holder": holder,
-                "ttl_s": ttl_value,
-                # mode is the request|grant|renew CP/AP selector at M10b (was request-only at M10a).
-                "mode": mode if action in ("request", "grant", "renew") else None,
-                "assumed_epoch": assumed_epoch if action in ("grant", "renew") else None,
-                "summary": summary,
-            }.items()
-            if v not in (None, "")
-        },
-    )
-
-    if action == "grant" and not holder:
-        raise KaizenDenied(
-            "DENIED_LEASE_HOLDER_REQUIRED",
-            {"required_action": "resubmit grant with --payload-json '{\"holder\":\"<node_id>\"}'"},
-            exit_code=2,
-        )
-
-    def run(store: fleet_store.FleetStore) -> dict[str, Any]:
-        from . import coordination
-
-        ttl = int(ttl_value) if ttl_value is not None else coordination.DEFAULT_TTL_S
-        if action == "request":
-            return coordination.request_lease(store, scope_key, mode=mode, ttl_s=ttl, summary=summary)
-        if action == "grant":
-            return coordination.grant_lease(
-                store, scope_key, holder, mode=mode, ttl_s=ttl, summary=summary, assumed_epoch=assumed_epoch
-            )
-        if action == "renew":
-            return coordination.renew_lease(
-                store, scope_key, mode=mode, ttl_s=ttl, summary=summary, assumed_epoch=assumed_epoch
-            )
-        if action == "release":
-            return coordination.release_lease(store, scope_key, summary=summary)
-        # handoff: pure-shadow HandoffEngine (allow flags False => patch-artifact, no commit/push).
-        from ..paths import RUNTIME_ROOT
-
-        artifact_dir = RUNTIME_ROOT / "orchestration" / "runtime" / "handoff-artifacts"
-        engine = coordination.HandoffEngine(
-            store,
-            str(REPO_ROOT),
-            allow_wip_commit=False,
-            allow_push=False,
-            artifact_dir=str(artifact_dir),
-        )
-        return engine.shadow_handoff(scope_key)
-
-    return _route(
-        "fleet/lease",
-        {
-            "run": run,
-            "wire": {"action": action, "scope_key": scope_key, "holder": holder, "ttl_s": ttl_s, "mode": mode,
-                     "assumed_epoch": assumed_epoch, "summary": summary},
-        },
-    )
-
-
-# --- D7 remote dispatch --------------------------------------------------------------------------
-
-def remote_dispatch(args: Any) -> dict[str, Any]:
-    """D7: request | accept | start | complete | fail | cancel | apply | list a remote dispatch (M14,
-    plan §B.5, gate F4). Mirrors D4/D5 exactly: _require_dist_mode, validate the payload up front,
-    _route("fleet/dispatch", ...) so a live daemon serves it over loopback and break-glass otherwise.
-
-    --action selects the verb. request needs --scope + --payload-json {target_node, task}; accept/start/
-    complete/fail/cancel/apply need --payload-json {dispatch_id, ...}. apply passes an approvals_lookup
-    that reads the local C4 approval row (kaizen.db) -- the laptop's approval gates the apply into its
-    OWN worktree (§B.5: "apply into the active worktree needs explicit approval")."""
-    _require_dist_mode()
-    action = getattr(args, "action", None)
-    if not action:
-        raise KaizenDenied(
-            "DENIED_DISPATCH_ACTION_REQUIRED",
-            {"required_action": "pass --action request|accept|start|complete|fail|cancel|apply|list"},
-            exit_code=2,
-        )
-    payload = _payload(args)
-    scope_key = getattr(args, "scope", None) or payload.get("scope_key")
-    target_node = payload.get("target_node")
-    task = payload.get("task")
-    dispatch_id = payload.get("dispatch_id") or getattr(args, "id", None)
-    reason = payload.get("reason")
-    summary = getattr(args, "summary", None) or payload.get("summary") or f"Dispatch {action}."
-
-    # Validate the record shape up front (mode-off never reaches here, so this validates a real intent).
-    validate_record(
-        "remote_dispatch",
-        {
-            k: v
-            for k, v in {
-                "action": action,
-                "target_node": target_node if action == "request" else None,
-                "task": task if action == "request" else None,
-                "scope_key": scope_key,
-                "dispatch_id": dispatch_id,
-                "reason": reason if action in ("fail", "cancel") else None,
-                "summary": summary,
-            }.items()
-            if v not in (None, "")
-        },
-    )
-
-    if action == "request" and not (target_node and task and scope_key):
-        raise KaizenDenied(
-            "DENIED_DISPATCH_FIELDS_REQUIRED",
-            {"required_action": "request needs --scope and --payload-json '{\"target_node\":..., \"task\":...}'"},
-            exit_code=2,
-        )
-    if action in ("accept", "start", "complete", "fail", "cancel", "apply") and not dispatch_id:
-        raise KaizenDenied(
-            "DENIED_DISPATCH_ID_REQUIRED",
-            {"required_action": "resubmit with --payload-json '{\"dispatch_id\":\"<id>\"}'"},
-            exit_code=2,
-        )
-    if action == "apply":
-        approval_id = payload.get("approval_id")
-        artifact_path = payload.get("artifact_path")
-        if not (approval_id and artifact_path):
-            raise KaizenDenied(
-                "DENIED_DISPATCH_APPLY_FIELDS_REQUIRED",
-                {"required_action": "apply needs --payload-json '{\"dispatch_id\":..., \"approval_id\":..., \"artifact_path\":...}'"},
-                exit_code=2,
-            )
-
-    def run(store: fleet_store.FleetStore) -> dict[str, Any]:
-        from . import dispatch_remote
-
-        if action == "request":
-            return dispatch_remote.request_dispatch(
-                store, target_node=target_node, task=task, scope_key=scope_key,
-                required_leases=payload.get("required_leases"), summary=summary,
-            )
-        if action == "accept":
-            return dispatch_remote.accept_dispatch(store, dispatch_id, summary=summary)
-        if action == "start":
-            return dispatch_remote.start_dispatch(store, dispatch_id, summary=summary)
-        if action == "complete":
-            return dispatch_remote.complete_dispatch(
-                store, dispatch_id,
-                artifact_name=payload.get("artifact_name"), artifact_sha=payload.get("artifact_sha"),
-                branch=payload.get("branch"), summary=summary,
-            )
-        if action == "fail":
-            return dispatch_remote.fail_dispatch(store, dispatch_id, reason or "unspecified", summary=summary)
-        if action == "cancel":
-            return dispatch_remote.cancel_dispatch(store, dispatch_id, reason=reason, summary=summary)
-        if action == "apply":
-            return dispatch_remote.apply_dispatch(
-                store, None, dispatch_id,
-                artifact_path=payload["artifact_path"],
-                approval_id=payload["approval_id"],
-                approvals_lookup=_local_approval_lookup,
-                repo_root=str(REPO_ROOT),
-                summary=summary,
-            )
-        return dispatch_remote.list_dispatches(store)
-
-    return _route(
-        "fleet/dispatch",
-        {
-            "run": run,
-            "wire": {
-                "action": action, "scope_key": scope_key, "target_node": target_node, "task": task,
-                "dispatch_id": dispatch_id, "reason": reason,
-                "artifact_name": payload.get("artifact_name"), "artifact_sha": payload.get("artifact_sha"),
-                "branch": payload.get("branch"), "required_leases": payload.get("required_leases"),
-                "approval_id": payload.get("approval_id"), "artifact_path": payload.get("artifact_path"),
-                "summary": summary,
-            },
-        },
-        readonly=action == "list",
-    )
-
-
 def _local_approval_lookup(approval_id: str) -> dict[str, Any] | None:
-    """Read a local C4 approval row (kaizen.db) as the ``{state, ...}`` shape apply_dispatch gates on.
+    """Read a local approval row (kaizen.db) as the ``{state, ...}`` shape apply_dispatch gates on.
     The dispatcher's OWN approval (on THIS laptop) authorizes applying a returned patch into THIS
-    worktree -- so the lookup reads kaizen.db (never fleet.db); a missing approval returns None
+    worktree, so the lookup reads kaizen.db (never fleet.db); a missing approval returns None
     (⇒ DENIED_DISPATCH_APPLY_UNAPPROVED)."""
     from .. import db
 
     row = db.fetch_one(
         "SELECT id, session_id, state, decided_by FROM approval_requests "
-        "WHERE id = ? AND is_test = 0",
+        "WHERE id = ?",
         (approval_id,),
     )
     if row is None:
@@ -497,40 +195,38 @@ def _local_approval_lookup(approval_id: str) -> dict[str, Any] | None:
     return {"id": row[0], "session_id": row[1], "state": row[2], "decided_by": row[3]}
 
 
-# --- D9 reconcile --------------------------------------------------------------------------------
+# --- reconcile -----------------------------------------------------------------------------------
 
-def reconcile(args: Any) -> dict[str, Any]:
-    """D9: reconcile after isolation or node loss (M15, plan §B.6). Mirrors D4/D5/D7 exactly:
-    _require_dist_mode, validate the payload up front, _route("fleet/reconcile", ...) so a live daemon
-    serves it over loopback and break-glass otherwise.
+def reconcile(payload: dict[str, Any]) -> dict[str, Any]:
+    """Reconcile after isolation or node loss: validate the body up front, then
+    _route("fleet/reconcile", ...) so a live daemon serves it over loopback and break-glass otherwise.
 
-    --action selects the leg (default ``reconcile``):
-    - ``reconcile`` -- pull the coord ledger, (optionally) git-fetch, then auto-adopt this node's iso
+    ``action`` selects the leg (default ``reconcile``):
+    - ``reconcile``: pull the coord ledger, (optionally) git-fetch, then auto-adopt this node's iso
       scopes or refuse ``DENIED_ISO_CONFLICT`` on overlap (surface-and-confirm);
-    - ``sweep`` -- reclaim heartbeat-stale nodes' leases + cancel their non-terminal dispatches;
-    - ``status`` -- this replica's existing isolation posture without a pull or other mutation.
+    - ``sweep``: reclaim heartbeat-stale nodes' leases + cancel their non-terminal dispatches;
+    - ``status``: this replica's existing isolation posture without a pull or other mutation.
 
-    Payload {hub_remote?, stale_after_s?, skew_margin_s?, allow_publish?}. The git_runner is passed ONLY
-    when a hub_remote is EXPLICITLY provided (payload or the ``KAIZEN_GIT_HUB_REMOTE`` env) -- the public
-    CLI never defaults git operations onto the real repo; with a hub_remote the runner is built on
-    paths.REPO_ROOT and fetch/publish target that explicit operator remote. ``allow_publish`` stays False
-    from the CLI: publication is owner-gated, no CLI flag enables it at M15."""
+    Body {action?, hub_remote?, stale_after_s?, skew_margin_s?, summary?}. The git_runner is passed ONLY
+    when a hub_remote is EXPLICITLY provided (body or the ``KAIZEN_GIT_HUB_REMOTE`` env), the public
+    surface never defaults git operations onto the real repo; with a hub_remote the runner is built on
+    paths.TOOL_ROOT and fetch/publish target that explicit operator remote. ``allow_publish`` stays False
+    from the public surface: publication is owner-gated, no flag enables it."""
     _require_dist_mode()
-    action = getattr(args, "action", None) or "reconcile"
+    action = payload.get("action") or "reconcile"
     if action not in ("reconcile", "sweep", "status"):
         raise KaizenDenied(
             "DENIED_RECONCILE_ACTION_REQUIRED",
-            {"action": action, "required_action": "pass --action reconcile|sweep|status"},
+            {"action": action, "required_action": word('runtime.manage.fleet_messages.input.action', command=command("manage", "fleet", "reconcile"), flag=flag('--input_json'), field=word('field.action'), choices='|'.join((word('choice.fleet_action.reconcile'), word('choice.fleet_action.sweep'), word('choice.fleet_action.status'))))},
             exit_code=2,
         )
-    payload = _payload(args)
-    # hub_remote comes from the payload, falling back to the env the mirror layer reads.
+    # hub_remote comes from the body, falling back to the env the mirror layer reads.
     hub_remote = payload.get("hub_remote") or os.environ.get("KAIZEN_GIT_HUB_REMOTE") or None
     stale_after_s = payload.get("stale_after_s")
     skew_margin_s = payload.get("skew_margin_s")
     stale_value = _integer(stale_after_s, "stale_after_s")
     skew_value = _integer(skew_margin_s, "skew_margin_s")
-    summary = getattr(args, "summary", None) or payload.get("summary") or f"Reconcile {action}."
+    summary = payload.get("summary") or f"Reconcile {action}."
 
     validate_record(
         "fleet_reconcile",
@@ -541,7 +237,7 @@ def reconcile(args: Any) -> dict[str, Any]:
                 "hub_remote": hub_remote if action == "reconcile" else None,
                 "stale_after_s": int(stale_value) if stale_value is not None else None,
                 "skew_margin_s": int(skew_value) if skew_value is not None else None,
-                # allow_publish is owner-gated -- the CLI never enables it, so it is recorded False.
+                # allow_publish is owner-gated, the public surface never enables it, so it is recorded False.
                 "allow_publish": False,
                 "summary": summary,
             }.items()
@@ -562,8 +258,8 @@ def reconcile(args: Any) -> dict[str, Any]:
                 kwargs["skew_margin_s"] = float(skew_value)
             return reconcile_engine.sweep_stale_nodes(store, **kwargs)
         # reconcile: a git_runner is built ONLY when the operator gave an explicit hub_remote (fetch/
-        # publish target that remote); allow_publish stays False from the CLI (owner-gated).
-        git_runner = coordination._default_git_runner(str(REPO_ROOT)) if hub_remote else None
+        # publish target that remote); allow_publish stays False (owner-gated).
+        git_runner = coordination._default_git_runner(str(TOOL_ROOT)) if hub_remote else None
         return reconcile_engine.reconcile(
             store, git_runner, hub_remote=hub_remote, allow_publish=False
         )
@@ -578,91 +274,4 @@ def reconcile(args: Any) -> dict[str, Any]:
             },
         },
         readonly=action == "status",
-    )
-
-
-def hub_exchange(args: Any) -> dict[str, Any]:
-    """D10: push | pull | submit | status | apply the CP-4 star exchange with the current main.
-
-    push/pull move coord_events over the hub's control_http (source_event_id keeps replay
-    idempotent; pull arms the epoch-regression refusal). submit sends a user-named SHA-256 manifest
-    plus its files for staging on main (pure client -- no store handle). status lists the staged
-    submissions on THIS machine. apply is main's user decision to accept a verified submission into
-    staging; it never writes into the working tree -- implementing staged content is a separate
-    SAVMI process on main."""
-    from . import hub
-
-    _require_dist_mode()
-    action = getattr(args, "action", None) or ""
-    hub_url = getattr(args, "hub_url", None)
-    summary = getattr(args, "summary", None) or ""
-
-    if action in ("push", "pull"):
-        if not hub_url:
-            raise KaizenDenied(
-                "DENIED_HUB_URL_REQUIRED",
-                {"required_action": "resubmit with --hub-url http://<main-tailnet-host>:<port>"},
-                exit_code=2,
-            )
-
-        def run(store: fleet_store.FleetStore) -> dict[str, Any]:
-            if action == "push":
-                return hub.push_events(store, hub_url)
-            return hub.pull_events(store, hub_url)
-
-        return _route("fleet/hub", {"run": run, "wire": {"action": action, "hub_url": hub_url}})
-
-    if action == "submit":
-        import platform
-
-        name = getattr(args, "name", None)
-        raw_paths = getattr(args, "paths", None)
-        if not (hub_url and name and (raw_paths or getattr(args, "deletes", None))):
-            raise KaizenDenied(
-                "DENIED_HUB_SUBMIT_FIELDS",
-                {"required_action": "resubmit with --hub-url, --name \"few words\", and --paths (and/or --deletes)"},
-                exit_code=2,
-            )
-        paths = [part.strip() for part in (raw_paths or "").split(",") if part.strip()]
-        deletes = [part.strip() for part in (getattr(args, "deletes", None) or "").split(",") if part.strip()]
-        manifest = hub.build_manifest(REPO_ROOT, name, platform.node(), paths, deletes, summary)
-        result = hub.send_submission(hub_url, REPO_ROOT, manifest)
-        result.setdefault("name", manifest["name"])
-        result.setdefault("files", len(manifest["files"]))
-        return result
-
-    if action == "status":
-        return hub.submission_status(REPO_ROOT)
-
-    if action == "apply":
-        submission_id = getattr(args, "submission_id", None)
-        mode = getattr(args, "mode", None) or "stage"
-        if not submission_id:
-            raise KaizenDenied(
-                "DENIED_HUB_SUBMISSION_ID_REQUIRED",
-                {"required_action": "resubmit with --submission-id <staged directory name>"},
-                exit_code=2,
-            )
-        if mode != "stage":
-            # The exchange stages and gates; it never writes into the working tree. Turning staged
-            # content into repository changes is a SAVMI process the user drives on main.
-            raise KaizenDenied(
-                "DENIED_HUB_APPLY_MODE",
-                {"mode": mode, "required_action": "apply only stages: use --mode stage (default), "
-                                                  "then implement from AI/work/ on main"},
-                exit_code=2,
-            )
-
-        def run(store: fleet_store.FleetStore) -> dict[str, Any]:
-            return hub.apply_submission(store, REPO_ROOT, submission_id, mode)
-
-        return _route(
-            "fleet/hub",
-            {"run": run, "wire": {"action": "apply", "submission_id": submission_id, "mode": mode}},
-        )
-
-    raise KaizenDenied(
-        "DENIED_HUB_ACTION",
-        {"action": action, "required_action": "use --action push|pull|submit|status|apply"},
-        exit_code=2,
     )

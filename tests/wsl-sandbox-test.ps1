@@ -13,11 +13,11 @@
   ISOLATION: with -Source local it stages the CURRENT working tree (including uncommitted changes)
   into a throwaway git repo beneath the inherited or newly allocated test run, and the bootstrap clones THAT into the instance's
   own DEVROOT and hands off to the cloned copy. The installer only ever reads the Windows repo (never
-  writes it), and kaizen.py runs against the instance-local clone -- never the real AI/db.
+  writes it), and kaizen.py runs against the instance-local clone, never the real db/.
 
 .PARAMETER Source
   local  (default) test the current working tree via a staged throwaway repo.
-  github test the published installer (git clone from GitHub) -- exercises committed code only.
+  github test the published installer (git fetch from GitHub), exercises committed code only.
 
 .PARAMETER Ref            Git ref for -Source github (default: main).
 .PARAMETER Rootfs         Explicit path to an Ubuntu rootfs tarball to import (overrides provisioning).
@@ -58,7 +58,7 @@ param(
 # explicitly at every step that matters instead.
 $ErrorActionPreference = 'Continue'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$WorkRoot = (Resolve-Path (Join-Path $RepoRoot 'AI\work')).Path
+$WorkRoot = (Resolve-Path (Join-Path $RepoRoot 'work')).Path
 $RunIdPattern = '^\d{8}T\d{12}Z$'
 $OuterTestRun = $false
 
@@ -81,7 +81,7 @@ function Assert-RunId([string] $Value) {
 }
 
 function Resolve-TestRun {
-  $work = Assert-PhysicalDirectory $WorkRoot 'AI/work root'
+  $work = Assert-PhysicalDirectory $WorkRoot 'work root'
   $systemDrive = ([IO.Path]::GetPathRoot($env:SystemRoot)).TrimEnd('\')
   if (([IO.Path]::GetPathRoot($work)).TrimEnd('\') -ieq $systemDrive) {
     throw "test root must not use the Windows system drive: $work"
@@ -97,7 +97,7 @@ function Resolve-TestRun {
     $candidate = Assert-PhysicalDirectory ((Resolve-Path -LiteralPath $configured).Path) 'inherited test root'
     $expected = Join-Path $work $runId
     if ([IO.Path]::GetFileName($candidate) -cne $runId -or $candidate -ine $expected) {
-      throw 'inherited test root escaped AI/work or its leaf did not exactly equal KAIZEN_TEST_RUN_ID'
+      throw 'inherited test root escaped work/ or its leaf did not exactly equal KAIZEN_TEST_RUN_ID'
     }
     return @($runId, $candidate, $false)
   }
@@ -166,9 +166,9 @@ function Invoke-InInstance([string] $bashCommand, [string] $asUser = 'root', [st
 }
 
 # Best-effort: let a kept instance open in VS Code Remote-WSL without a first-connect download (the
-# sandbox's egress can block it). (1) install the WSL extension host-side -- a missing extension is a
+# sandbox's egress can block it). (1) install the WSL extension host-side, a missing extension is a
 # prime blank-window cause for `--remote`; (2) seed the matching VS Code Server into ~/.vscode-server.
-# Wrapped so it never fails the harness -- on any miss, VS Code falls back to a normal first connect.
+# Wrapped so it never fails the harness, on any miss, VS Code falls back to a normal first connect.
 function Initialize-VsCodeServer([string] $instance, [string] $asUser) {
   try {
     if (-not (Get-Command code -ErrorAction SilentlyContinue)) {
@@ -225,10 +225,11 @@ Write-Host "Run logs : $RunDir"
 # --- Stage the working tree (local source) -----------------------------------
 if ($Source -eq 'local') {
   Write-Section "Stage working tree -> throwaway repo"
-  # Mirror the working tree (minus .git and the private/scratch AI subdirs) into a throwaway repo,
-  # then commit it so the bootstrap's `git clone` picks up the CURRENT (uncommitted) code.
+  # Mirror the working tree (minus .git, the private db and work folders, and the installer's own setup folders) into
+  # a throwaway repo, then commit it so the bootstrap's `git fetch` picks up the CURRENT (uncommitted) code.
   New-Item -ItemType Directory -Path $StageRepo -ErrorAction Stop | Out-Null
-  $exclude = @("$RepoRoot\.git", "$RepoRoot\AI\db", "$RepoRoot\AI\work", "$RepoRoot\AI\vc")
+  $exclude = @("$RepoRoot\.git", "$RepoRoot\db", "$RepoRoot\work", "$RepoRoot\setup\logs", "$RepoRoot\setup\state",
+    "$RepoRoot\setup\downloads")
   if (-not $DryRun) {
     robocopy $RepoRoot $StageRepo /MIR /XD $exclude /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
     if ($LASTEXITCODE -ge 8) { Fail "robocopy failed staging the working tree (code $LASTEXITCODE)." }
@@ -283,7 +284,7 @@ if ($Rootfs) {
 Write-Section "Import instance + provision sudo user"
 if (-not $DryRun) {
   # A fixed -InstanceName can already exist (e.g. from an interrupted run); replace it for a clean
-  # start. Only auto-remove our own throwaway (ak-*) names -- never an existing real distro.
+  # start. Only auto-remove our own throwaway (ak-*) names, never an existing real distro.
   $originalOutputEncoding = [Console]::OutputEncoding
   try {
     [Console]::OutputEncoding = [Text.Encoding]::Unicode
@@ -323,7 +324,7 @@ DEV=`$(ip route show default 2>/dev/null | awk '/default/{print `$5; exit}')
 [ -n "`$DEV" ] && ip link set dev "`$DEV" mtu 1400 2>/dev/null || true
 mkdir -p /etc/apt/apt.conf.d
 printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::http::Pipeline-Depth "0";\nAcquire::Queue-Mode "access";\n' > /etc/apt/apt.conf.d/99agent-kaizen-wsl
-# The staged source repo lives on /mnt (foreign ownership over the 9p mount); let git clone it
+# The staged source repo lives on /mnt (foreign ownership over the 9p mount); let git fetch from it
 # without the "dubious ownership" refusal. Throwaway instance, so trusting all repos is fine.
 printf '[safe]\n\tdirectory = *\n' > /etc/gitconfig
 # Default this instance's login user (so `wsl -d <name>` and VS Code Remote-WSL open as $User, not root).
@@ -364,12 +365,12 @@ set +e
 py="$HOME/dev/Python/venvs/kaizen/bin/python"
 echo "-- turso import --"
 "$py" -c 'import turso; print("turso OK")'; pt=$?
-echo "-- kaizen K1 --"
-"$py" "$HOME/dev/agent-kaizen/kaizen.py" K1 --json >/dev/null 2>&1; k1=$?
+echo "-- kaizen database reconcile --"
+"$py" "$HOME/dev/agent-kaizen/kaizen.py" manage database reconcile --output_json >/dev/null 2>&1; db=$?
 echo "-- persisted env (fresh login shell) --"
 bash -lc 'command -v cargo >/dev/null 2>&1'; cargo=$?
 [ "$cargo" -eq 0 ] && echo cargo-on-path=yes || echo cargo-on-path=no
-echo "RESULT pyturso=$pt kaizen_k1=$k1 cargo=$cargo"
+echo "RESULT pyturso=$pt kaizen_db=$db cargo=$cargo"
 '@
 $acceptOut = ''
 if (-not $DryRun -and -not $Interactive) {
@@ -383,7 +384,7 @@ if (-not $DryRun -and -not $Interactive) {
 if (-not $DryRun) {
   Write-Section "Capture in-instance setup logs"
   $runDirWsl = ConvertTo-WslPath $RunDir
-  Invoke-InInstance "mkdir -p '$runDirWsl/instance-logs'; cp -r ""`$HOME/dev/agent-kaizen-setup/logs/.""  '$runDirWsl/instance-logs/' 2>/dev/null || true; cp ""`$HOME/dev/agent-kaizen-setup/setup-state.json"" '$runDirWsl/' 2>/dev/null || true" $User | Out-Null
+  Invoke-InInstance "mkdir -p '$runDirWsl/instance-logs'; cp -r ""`$HOME/dev/agent-kaizen/setup/logs/.""  '$runDirWsl/instance-logs/' 2>/dev/null || true; cp ""`$HOME/dev/agent-kaizen/setup/state/setup-state.json"" '$runDirWsl/' 2>/dev/null || true" $User | Out-Null
 }
 
 # --- Teardown -----------------------------------------------------------------
@@ -402,7 +403,7 @@ if (-not $keep -and -not $DryRun) {
 } elseif ($keep -and -not $DryRun) {
   # Restart so /etc/wsl.conf takes effect and the next session logs in as $User (not root).
   & wsl.exe --terminate $Instance 2>&1 | Out-Null
-  # Discover the installed workspace file -- the project name may differ from 'agent-kaizen' once the
+  # Discover the installed workspace file, the project name may differ from 'agent-kaizen' once the
   # rename/duplication paths land, so glob rather than hardcode.
   $find = 'ls -1 $HOME/dev/*/_workspace/*.code-workspace 2>/dev/null | head -n1'
   $ws = (& wsl.exe -d $Instance -u $User -e bash -lc $find | Select-Object -Last 1)
@@ -420,12 +421,12 @@ if (-not $keep -and -not $DryRun) {
   Write-Host "  Shell   : wsl -d $Instance" -ForegroundColor Yellow
   if ($ready) {
     # Open from the WINDOWS side via Remote-WSL: Code.exe runs natively, so it needs no in-WSL interop
-    # -- an imported throwaway distro often lacks it, and the in-WSL `code` shim then fails with "Exec
-    # format error". The WSL extension + server are pre-seeded above, so this loads the folders + venv.
+    # (an imported throwaway distro often lacks it, and the in-WSL `code` shim then fails with "Exec
+    # format error"). The WSL extension + server are pre-seeded above, so this loads the folders + venv.
     Write-Host "  VS Code : code --remote wsl+$Instance $ws" -ForegroundColor Yellow
-    Write-Host "  Install : clone + venv + workspace PRESENT -- VS Code will show the folders and the Python venv." -ForegroundColor Green
+    Write-Host "  Install : clone + venv + workspace PRESENT: VS Code will show the folders and the Python venv." -ForegroundColor Green
   } else {
-    Write-Host "  VS Code : (install incomplete -- no workspace/venv found; re-run the install before opening)" -ForegroundColor Red
+    Write-Host "  VS Code : (install incomplete, no workspace/venv found; re-run the install before opening)" -ForegroundColor Red
     Write-Host "  Install : INCOMPLETE in this instance (venv/workspace missing)." -ForegroundColor Red
   }
   Write-Host "  Remove  : wsl --unregister $Instance" -ForegroundColor Yellow
@@ -441,8 +442,8 @@ if ($Interactive) {
 }
 $pass = $true
 if ($installRc -ne 0) { $pass = $false; Write-Host "installer exit $installRc" -ForegroundColor Red }
-if ($acceptOut -match 'RESULT pyturso=0 kaizen_k1=0 cargo=0') {
-  Write-Host "turso import + kaizen K1 + fresh-login cargo path: OK" -ForegroundColor Green
+if ($acceptOut -match 'RESULT pyturso=0 kaizen_db=0 cargo=0') {
+  Write-Host "turso import + kaizen database reconcile + fresh-login cargo path: OK" -ForegroundColor Green
 } else {
   $pass = $false; Write-Host "acceptance checks did not pass:" -ForegroundColor Red; Write-Host $acceptOut
 }

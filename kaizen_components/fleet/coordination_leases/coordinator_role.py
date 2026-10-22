@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from kaizen_components.language_text import word
+from ...paths import shown_error
 from ..coordination_support import (
     DEFAULT_TTL_S,
     KaizenDenied,
@@ -39,17 +43,17 @@ def _fence_check(store: Any, assumed_epoch: int | None, reduced_epoch: int, *, s
     it believes it is acting under; only a declaration equal to the reduced current epoch proceeds.
 
     Two refusals, both exit 2, and both FIRST append the ``conflict/detected`` {would_block} event (the
-    audit trail M10a already wrote) so the denied attempt survives the raise and stays ledger-visible:
+    established audit trail) so the denied attempt survives the raise and stays ledger-visible:
 
     - ``assumed_epoch`` DISAGREES with the reduced epoch => ``DENIED_STALE_FENCE``. A stale controller
-      epoch is split-brain control -- always wrong -- so this fires for EVERY grantor action
+      epoch is split-brain control (always wrong) so this fires for EVERY grantor action
       (transfer/grant/renew/revoke) in BOTH lease modes.
     - ``assumed_epoch`` is MISSING (None) => ``DENIED_FENCE_EPOCH_REQUIRED``. There is no unfenced
       grantor path: a default that disables the check is indistinguishable in effect from having no
       check, so nothing may mutate leadership state without declaring what it believes leadership is.
 
     The parameter is REQUIRED at every call site; ``None`` reaches here only as a caller that supplied
-    no fence data, which is exactly what this refuses. The gate order is deliberate -- callers run
+    no fence data, which is exactly what this refuses. The gate order is deliberate, callers run
     :func:`_require_coordinator` BEFORE this, so a non-coordinator is told it lacks authority rather
     than being asked for an epoch it has no standing to declare."""
     if assumed_epoch is not None and int(assumed_epoch) == int(reduced_epoch):
@@ -67,7 +71,7 @@ def _fence_check(store: Any, assumed_epoch: int | None, reduced_epoch: int, *, s
         else "Epoch-fence denied (stale assumed epoch); split-brain control refused."
     )
     # Record the conflict for the audit trail BEFORE refusing (append-only commits immediately, so the
-    # event survives the raise) -- a denied split-brain attempt is still ledger-visible.
+    # event survives the raise), a denied split-brain attempt is still ledger-visible.
     store.append_coord_event(
         "conflict",
         "detected",
@@ -77,10 +81,10 @@ def _fence_check(store: Any, assumed_epoch: int | None, reduced_epoch: int, *, s
     )
     fields: dict[str, Any] = {"current_epoch": int(reduced_epoch)}
     if missing:
-        fields["required_action"] = "declare assumed_epoch on every grantor mutation: read the current coordinator epoch (fleet digest) and pass it"
+        fields["required_action"] = word('runtime.fleet.required_action.declare_assumed_epoch_every')
     else:
         fields["assumed_epoch"] = int(assumed_epoch)
-        fields["required_action"] = "re-read the current coordinator epoch (fleet digest) and retry; a stale controller epoch is split-brain"
+        fields["required_action"] = word('runtime.fleet.required_action.read_current_coordinator_epoch')
     if scope_key:
         fields["scope_key"] = scope_key
     raise KaizenDenied(code, fields, exit_code=2)
@@ -95,19 +99,19 @@ def _require_coordinator(store: Any) -> dict[str, Any]:
                 "node_id": store.node_id,
                 "current_holder": coord.get("holder"),
                 "current_epoch": coord.get("epoch"),
-                "required_action": "only the coordinator (sole grantor) may grant/renew/revoke/transfer; claim the role first",
+                "required_action": word('runtime.fleet.required_action.coordinator_sole_grantor_may'),
             },
             exit_code=2,
         )
     return coord
 def _iso_sentinel(store: Any) -> str:
-    """The §B.3 ``iso:`` epoch sentinel for an isolated claim/transfer -- a RECORD-level marker that
-    this authority was minted without hub reconciliation (reconcile is M15). Node-tagged so two
+    """The ``iso:`` epoch sentinel for an isolated claim/transfer, a RECORD-level marker that
+    this authority was minted without hub reconciliation (reconcile happens on reconnect). Node-tagged so two
     isolated nodes' sentinels differ."""
     return f"iso:{(store.node_id or '')[-6:]}"
 def _assert_isolated(store: Any) -> None:
     """Verify a caller-asserted isolation on a SYNCED store by the probe ``reconcile.offline_status``
-    uses (a pull): a SUCCESSFUL pull means the hub is reachable ⇒ ``DENIED_NOT_ISOLATED`` -- an iso
+    uses (a pull): a SUCCESSFUL pull means the hub is reachable ⇒ ``DENIED_NOT_ISOLATED``, an iso
     claim asserts a partition and must not mint iso authority on a reachable fleet. Transport failures
     confirm the partition; structured denials from a reachable hub propagate. Local stores skip."""
     if not bool(getattr(store, "hub_attached", False)):
@@ -118,19 +122,19 @@ def _assert_isolated(store: Any) -> None:
         # A reachable hub may return a structured refusal (for example an epoch regression); that is not
         # evidence of a network partition and must remain visible to the caller.
         raise
-    except Exception:  # noqa: BLE001 -- transport/sync failure confirms isolation
+    except Exception:  # noqa: BLE001 (transport/sync failure confirms isolation)
         return
     raise KaizenDenied(
         "DENIED_NOT_ISOLATED",
         {
             "node_id": store.node_id,
-            "required_action": "the hub is reachable; claim without isolated=True (contested rules apply) or transfer the role",
+            "required_action": word('runtime.fleet.required_action.hub_reachable_claim_without'),
         },
         exit_code=2,
     )
 def _coordinator_payload(store: Any, mode: str, *, isolated: bool = False, to_node: str | None = None) -> dict[str, Any]:
     """Build a coordinator claimed/granted payload: {mode[, to_node][, iso, iso_sentinel]}. ``isolated``
-    stamps the §B.3 iso: sentinel (RECORD-level)."""
+    stamps the iso: sentinel (RECORD-level)."""
     payload: dict[str, Any] = {"mode": mode}
     if to_node:
         payload["to_node"] = to_node
@@ -140,24 +144,25 @@ def _coordinator_payload(store: Any, mode: str, *, isolated: bool = False, to_no
     return payload
 def claim_coordinator(store: Any, *, mode: str = "roaming", isolated: bool = False, summary: str | None = None) -> dict[str, Any]:
     """Claim the coordinator role. On a VACANCY (no holder) => self-grant: append claimed + granted at
-    epoch = max_epoch+1 (min 1) carrying ``payload.mode`` (the §B.3 serialized flow degenerates to a
+    epoch = max_epoch+1 (min 1) carrying ``payload.mode`` (the serialized flow degenerates to a
     self-grant with no live holder). Re-claiming when THIS node already holds is a no-op re-affirm.
 
-    CONTESTED (held by ANOTHER node) is mode-sensitive at M10b:
-    - the current coordinator is ROAMING => M10a semantics: append claimed {epoch} + ``conflict/detected``
-      {would_block: CONTESTED_CLAIM} and return ``{status: "RECORDED", contested: True}`` -- never
+    CONTESTED (held by ANOTHER node) is mode-sensitive:
+    - the current coordinator is ROAMING => record-and-return: append claimed {epoch} + ``conflict/detected``
+      {would_block: CONTESTED_CLAIM} and return ``{status: "RECORDED", contested: True}``, never
       displaces (granted stays authoritative), never raises;
-    - the current coordinator is PINNED => split-brain control: refuse ``DENIED_COORD_DIVERGED`` (exit 2)
-      -- a pinned holder is the single source of truth and must not be contested by a bare claim,
+    - the current coordinator is PINNED => split-brain control: refuse ``DENIED_COORD_DIVERGED`` (exit 2)::
+      a pinned holder is the single source of truth and must not be contested by a bare claim,
       ISOLATED OR NOT (a pin survives partitions; iso work under a pinned fleet = held scopes only).
 
-    ``isolated=True`` stamps the §B.3 iso: sentinel {iso, iso_sentinel} on the claimed/granted payload
-    (RECORD-level; reconcile is M15) and asserts a PARTITION: on a synced store the assertion is
-    VERIFIED by a pull probe (hub reachable ⇒ ``DENIED_NOT_ISOLATED``; unsynced stores skip -- the
-    pure-local plane). §B.3 ISOLATED FALLBACK (M15): a VERIFIED-isolated claim against a ROAMING holder
-    ASSUMES the role -- claimed + granted under the iso sentinel at epoch max+1, PLUS the
-    ``conflict/detected`` {would_block: CONTESTED_CLAIM, iso_assumed} audit record -- so a partitioned
-    node can mint fresh iso scope grants (D9 reconcile surfaces the contest on reconnect; the winning
+    ``isolated=True`` stamps the iso: sentinel {iso, iso_sentinel} on the claimed/granted payload
+    (RECORD-level; reconcile happens on reconnect) and asserts a PARTITION: on a synced store the assertion is
+    VERIFIED by a pull probe (hub reachable ⇒ ``DENIED_NOT_ISOLATED``; unsynced stores skip, the
+    pure-local plane). ISOLATED FALLBACK: a VERIFIED-isolated claim against a ROAMING holder
+    ASSUMES the role, claimed + granted under the iso sentinel at epoch max+1, PLUS the
+    ``conflict/detected`` {would_block: CONTESTED_CLAIM, iso_assumed} audit record, so a partitioned
+    node can mint fresh iso scope grants (`manage fleet reconcile` surfaces the contest on reconnect;
+    the winning
     coordinator projection carries {iso, iso_sentinel} for everyone to see)."""
     if isolated:
         _assert_isolated(store)
@@ -177,12 +182,12 @@ def claim_coordinator(store: Any, *, mode: str = "roaming", isolated: bool = Fal
                     "current_holder": holder,
                     "current_epoch": coord.get("epoch"),
                     "current_mode": "pinned",
-                    "required_action": "transfer the role from the pinned holder, or have it unpin (claim roaming) first",
+                    "required_action": word('runtime.fleet.required_action.transfer_role_pinned_holder'),
                 },
                 exit_code=2,
             )
         if isolated:
-            # §B.3 isolated fallback: verified-isolated ⇒ ASSUME the role under the iso sentinel.
+            # Isolated fallback: verified-isolated ⇒ ASSUME the role under the iso sentinel.
             claim_payload = _coordinator_payload(store, payload_mode, isolated=True)
             claimed = store.append_coord_event(
                 "coordinator",
@@ -222,7 +227,7 @@ def claim_coordinator(store: Any, *, mode: str = "roaming", isolated: bool = Fal
                 "claimed_id": claimed["id"],
                 "granted_id": granted["id"],
             }
-        # Roaming: contested claim records the claim + the conflict, does not displace (M10a).
+        # Roaming: contested claim records the claim + the conflict, does not displace.
         claimed = store.append_coord_event(
             "coordinator",
             "claimed",
@@ -282,14 +287,14 @@ def claim_coordinator(store: Any, *, mode: str = "roaming", isolated: bool = Fal
         result["iso_sentinel"] = claim_payload["iso_sentinel"]
     return result
 def transfer_coordinator(store: Any, to_node_id: str, *, isolated: bool = False, summary: str | None = None, assumed_epoch: int | None) -> dict[str, Any]:
-    """GRANTOR-ONLY role transfer (the serialized detach->grant->epoch-bump of §B.3). Refuse
+    """GRANTOR-ONLY role transfer (the serialized detach->grant->epoch-bump). Refuse
     DENIED_NOT_COORDINATOR unless this node is the holder. Appends ``coordinator/released`` {epoch=cur}
     then ``coordinator/granted`` at one above the ledger-wide max epoch, carrying
-    ``payload{mode, to_node[, iso, iso_sentinel]}`` -- the
+    ``payload{mode, to_node[, iso, iso_sentinel]}``, the
     granted's node_id is the APPENDING (old) node, so the reducer reads the new holder from
     ``payload.to_node``. Fence ENFORCED via the REQUIRED ``assumed_epoch``: a stale epoch records the
     conflict then refuses DENIED_STALE_FENCE, a missing one DENIED_FENCE_EPOCH_REQUIRED.
-    ``isolated=True`` stamps the §B.3 iso: sentinel on the granted payload."""
+    ``isolated=True`` stamps the iso: sentinel on the granted payload."""
     coord = _require_coordinator(store)
     cur = int(coord.get("epoch") or 0)
     _fence_check(store, assumed_epoch, cur)
@@ -336,10 +341,10 @@ def release_coordinator(store: Any, *, summary: str | None = None) -> dict[str, 
     )
     return {"status": "OK", "node_id": store.node_id, "epoch": cur, "released_id": released["id"]}
 def request_lease(store: Any, scope_key: str, *, mode: str = "advisory", ttl_s: int = DEFAULT_TTL_S, summary: str | None = None, origin_node: str | None = None) -> dict[str, Any]:
-    """Append ``lease/requested`` {scope_key, payload{mode, ttl_s}} -- UNORDERED, no epoch (any node may
+    """Append ``lease/requested`` {scope_key, payload{mode, ttl_s}}, UNORDERED, no epoch (any node may
     request; the coordinator grants). A request never confers a hold.
 
-    ``origin_node`` (M11, default None = byte-identical pre-M11 behavior): when set, the requesting node
+    ``origin_node``: when set, the requesting node
     is stamped into the payload as ``origin_node``. It may ONLY be passed by a caller that
     CRYPTOGRAPHICALLY verified the origin (the control_http Ed25519 envelope), so a remote peer's request
     is attributed to the peer even though the appender column is truthfully the receiving (daemon) node."""
@@ -372,9 +377,9 @@ def _normalize_lease_mode(mode: str) -> str:
     """Coerce mode to advisory or authoritative, defaulting to advisory."""
     return mode if mode in ("advisory", "authoritative") else "advisory"
 def _authoritative_freshness(store: Any, scope_key: str) -> None:
-    """Authoritative freshness gate (M10b, plan §B.6). On a HUB-ATTACHED store, an authoritative
+    """Authoritative freshness gate. On a HUB-ATTACHED store, an authoritative
     grant/renew must reflect the hub's latest state, so pull_and_reduce() FIRST; ANY pull exception ⇒
-    DENIED_LEASE_HUB_UNREACHABLE (a partition means no authoritative mutation -- CP). No hub
+    DENIED_LEASE_HUB_UNREACHABLE (a partition means no authoritative mutation, CP). No hub
     (local/lab, no partition possible) ⇒ no pull needed. Advisory never calls this (AP: partition-tolerant)."""
     if not bool(getattr(store, "hub_attached", False)):
         return
@@ -382,15 +387,15 @@ def _authoritative_freshness(store: Any, scope_key: str) -> None:
         store.pull_and_reduce()
     except KaizenDenied:
         # A structured denial from the pull path (e.g. DENIED_SYNC_IN_TX, DENIED_EPOCH_REGRESSION) is a
-        # real refusal in its own right -- surface it unchanged, do not mask it as UNREACHABLE.
+        # real refusal in its own right, surface it unchanged, do not mask it as UNREACHABLE.
         raise
-    except Exception as error:  # noqa: BLE001 -- any transport/sync failure = the hub is unreachable
+    except Exception as error:  # noqa: BLE001 (any transport/sync failure = the hub is unreachable)
         raise KaizenDenied(
             "DENIED_LEASE_HUB_UNREACHABLE",
             {
                 "scope_key": scope_key,
-                "reason": str(error)[:180],
-                "required_action": "reconnect to the hub and retry, or use advisory mode (AP) for local-only coordination",
+                "reason": shown_error(error)[:180],
+                "required_action": word('runtime.fleet.required_action.reconnect_hub_retry_use'),
             },
             exit_code=2,
         ) from error

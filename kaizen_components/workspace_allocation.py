@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from kaizen_components import message_display as display
+
 import os
 import re
 import shutil
@@ -11,12 +13,25 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping
 
+from .model_roots import VARIABLE_PREFIX as MODEL_ROOT_PREFIX
 
-RUN_ID_FORMAT = "%Y%m%dT%H%M%S%fZ"
-RUN_ID_PATTERN = re.compile(r"^\d{8}T\d{12}Z$", re.ASCII)
-SUBJECT_PATTERN = re.compile(r"^[a-z]+(?:_[a-z]+){0,3}$", re.ASCII)
-MAX_SUBJECT_LENGTH = 32
-MAX_COLLISION_MICROSECONDS = 999_999
+
+# Two directory grammars are read. A named directory carries its own subject in its name, flat
+# beneath work/: a 12-digit Gregorian UTC minute, an underscore, then 3 to 4 lowercase noun
+# words. A stamp directory is a timestamp alone and holds its subject as a child directory.
+# Only the named grammar is ever allocated.
+STAMP_RUN_ID_FORMAT = "%Y%m%dT%H%M%S%fZ"
+STAMP_RUN_ID_PATTERN = re.compile(r"^\d{8}T\d{12}Z$", re.ASCII)
+WORK_NAME_TIMESTAMP_FORMAT = "%Y%m%d%H%M"
+WORK_NAME_PATTERN = re.compile(
+    r"^(?P<stamp>\d{12})_(?P<subject>[a-z]+(?:_[a-z]+){2,3})$", re.ASCII
+)
+SUBJECT_PATTERN = re.compile(r"^[a-z]+(?:_[a-z]+){2,3}$", re.ASCII)
+MAX_WORK_NAME_LENGTH = 48
+# The stamp is 12 digits and one underscore joins it to the subject.
+MAX_SUBJECT_LENGTH = MAX_WORK_NAME_LENGTH - 13
+MAX_COLLISION_MINUTES = 1_440
+TEST_RUN_SUBJECT = "kaizen_test_run"
 TEST_RUN_ID_ENV = "KAIZEN_TEST_RUN_ID"
 TEST_TEMP_ROOT_ENV = "KAIZEN_TEST_TEMP_ROOT"
 TEST_COMPONENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", re.ASCII)
@@ -48,7 +63,7 @@ _WINDOWS_DEVICE_NAMES = frozenset({"con", "prn", "aux", "nul"}) | frozenset(
 
 @dataclass(frozen=True)
 class WorkAllocation:
-    """One newly allocated ordinary work directory."""
+    """One newly allocated ordinary work directory. run_id is the directory name."""
 
     run_id: str
     subject: str
@@ -64,37 +79,78 @@ class TestRunContext:
     outer: bool
 
 
-def format_run_id(value: datetime) -> str:
-    """Format one timezone-aware instant as the exact UTC run-id grammar."""
+def format_stamp_run_id(value: datetime) -> str:
+    """Format one timezone-aware instant as a stamp run id, to the microsecond."""
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("run-id time must be timezone-aware")
-    return value.astimezone(timezone.utc).strftime(RUN_ID_FORMAT)
+    return value.astimezone(timezone.utc).strftime(STAMP_RUN_ID_FORMAT)
 
 
-def parse_run_id(value: str) -> datetime:
-    """Strictly parse a run ID and prove an exact Gregorian round trip."""
-    if not isinstance(value, str) or RUN_ID_PATTERN.fullmatch(value) is None:
-        raise ValueError("run ID must match yyyyMMddTHHmmssffffffZ exactly")
+def parse_stamp_run_id(value: str) -> datetime:
+    """Strictly parse a stamp run id and prove an exact Gregorian round trip."""
+    if not isinstance(value, str) or STAMP_RUN_ID_PATTERN.fullmatch(value) is None:
+        raise ValueError("stamp run id must match yyyyMMddTHHmmssffffffZ exactly")
     try:
-        parsed = datetime.strptime(value, RUN_ID_FORMAT).replace(tzinfo=timezone.utc)
+        parsed = datetime.strptime(value, STAMP_RUN_ID_FORMAT).replace(tzinfo=timezone.utc)
     except ValueError as error:
-        raise ValueError("run ID must contain a valid Gregorian UTC timestamp") from error
-    if format_run_id(parsed) != value:
-        raise ValueError("run ID did not round-trip exactly")
+        raise ValueError("stamp run id must contain a valid Gregorian UTC timestamp") from error
+    if format_stamp_run_id(parsed) != value:
+        raise ValueError("stamp run id did not round-trip exactly")
     return parsed
 
 
 def validate_subject(subject: str) -> str:
-    """Accept an exact lowercase ASCII one-to-four-word work subject; never normalize it."""
+    """Accept an exact lowercase ASCII three-or-four-noun work subject; never normalize it."""
     if not isinstance(subject, str):
         raise ValueError("work subject must be a string")
     if len(subject) > MAX_SUBJECT_LENGTH:
-        raise ValueError("work subject must be at most 32 characters")
+        raise display.exception(ValueError, 'core.savmi.allocation_errors.subject.length', maximum=display.capture(MAX_SUBJECT_LENGTH))
     if SUBJECT_PATTERN.fullmatch(subject) is None:
-        raise ValueError("work subject must be 1-4 lowercase ASCII words joined by single underscores")
-    if subject in _WINDOWS_DEVICE_NAMES:
-        raise ValueError("work subject must not be a Windows device name")
+        raise display.exception(ValueError, 'core.savmi.allocation_errors.subject.grammar')
+    if subject in _WINDOWS_DEVICE_NAMES or any(part in _WINDOWS_DEVICE_NAMES for part in subject.split("_")):
+        raise display.exception(ValueError, 'core.savmi.allocation_errors.subject.device')
     return subject
+
+
+def format_work_name(subject: str, value: datetime) -> str:
+    """Compose the exact work-directory name for one UTC minute."""
+    exact_subject = validate_subject(subject)
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("work-name time must be timezone-aware")
+    stamp = value.astimezone(timezone.utc).strftime(WORK_NAME_TIMESTAMP_FORMAT)
+    name = f"{stamp}_{exact_subject}"
+    if len(name) > MAX_WORK_NAME_LENGTH:
+        raise ValueError(f"work-directory name must be at most {MAX_WORK_NAME_LENGTH} characters")
+    return name
+
+
+def parse_work_name(value: str) -> tuple[str, datetime]:
+    """Strictly parse a named work-directory name and prove an exact round trip."""
+    if not isinstance(value, str) or len(value) > MAX_WORK_NAME_LENGTH:
+        raise ValueError(f"work-directory name must be a string of at most {MAX_WORK_NAME_LENGTH} characters")
+    match = WORK_NAME_PATTERN.fullmatch(value)
+    if match is None:
+        raise ValueError("work-directory name must match <yyyyMMddHHmm>_<3-4 nouns> exactly")
+    subject, stamp = match.group("subject"), match.group("stamp")
+    validate_subject(subject)
+    try:
+        parsed = datetime.strptime(stamp, WORK_NAME_TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc)
+    except ValueError as error:
+        raise ValueError("work-directory name must contain a valid Gregorian UTC minute") from error
+    if format_work_name(subject, parsed) != value:
+        raise ValueError("work-directory name did not round-trip exactly")
+    return subject, parsed
+
+
+def parse_any_run_id(value: str) -> str:
+    """Accept either directory grammar and name which one it is: "named" or "stamp"."""
+    try:
+        parse_work_name(value)
+        return "named"
+    except ValueError:
+        pass
+    parse_stamp_run_id(value)
+    return "stamp"
 
 
 def _absolute(path: str | os.PathLike[str]) -> Path:
@@ -120,11 +176,11 @@ def _is_reparse(path: Path) -> bool:
     return bool(getattr(path, "is_junction", lambda: False)())
 
 
-def _assert_physical_directory(path: Path, label: str) -> None:
+def _assert_physical_directory(path: Path, label: str | display.Message) -> None:
     if not path.is_dir() or _is_reparse(path):
-        raise RuntimeError(f"{label} must be a physical directory: {path}")
+        raise display.exception(RuntimeError, 'core.savmi.allocation_errors.directory.physical', label=display.capture(label), path=display.capture(path))
     if not _same_path(Path(os.path.realpath(path)), path):
-        raise RuntimeError(f"{label} must not traverse a link or junction: {path}")
+        raise display.exception(RuntimeError, 'core.savmi.allocation_errors.directory.redirect', label=display.capture(label), path=display.capture(path))
 
 
 def _reject_system_drive(path: Path) -> None:
@@ -138,39 +194,79 @@ def _reject_system_drive(path: Path) -> None:
         raise RuntimeError(f"test root must not use the Windows system drive: {path}")
 
 
+def _work_root_for(repo: Path) -> Path:
+    """The work tree that belongs to one root, the data root's when that root is the tool root or the engine root.
+
+    ``paths`` already resolves where this project's work goes, so a caller naming the tool root
+    reads that answer rather than spelling ``work`` and landing a declared project's test runs in
+    the engine's own tree. The test runner names the engine root, which is the tool root unless
+    KAIZEN names another folder. Any other root is a scratch tree the caller built for one case, and
+    composing beneath it is what that caller means.
+
+    The import is function-local: ``paths`` imports ``test_data_store`` at module scope, and this
+    module is beneath it, so a top-level import would close the loop.
+    """
+
+    from .paths import ENGINE_ROOT, TOOL_ROOT, WORK_ROOT
+
+    if _same_path(repo, _absolute(TOOL_ROOT)) or _same_path(repo, _absolute(ENGINE_ROOT)):
+        return WORK_ROOT
+    return repo / "work"
+
+
 def _validated_work_root(work_root: str | os.PathLike[str]) -> Path:
     root = _absolute(work_root)
     if not root.is_absolute():
-        raise RuntimeError("AI/work root must be absolute")
-    _assert_physical_directory(root, "AI/work root")
+        raise RuntimeError("work root must be absolute")
+    _assert_physical_directory(root, display.text('core.savmi.allocation_errors.label.root'))
     return root
 
 
-def allocate_run_directory(
-    work_root: str | os.PathLike[str],
-    *,
-    now: datetime | None = None,
-) -> tuple[str, Path]:
-    """Atomically allocate ``AI/work/<run-id>`` within one logical UTC second."""
-    root = _validated_work_root(work_root)
-    logical_start = now or datetime.now(timezone.utc)
-    if logical_start.tzinfo is None or logical_start.utcoffset() is None:
-        raise ValueError("allocation time must be timezone-aware")
-    logical_start = logical_start.astimezone(timezone.utc)
-    for offset in range(MAX_COLLISION_MICROSECONDS + 1):
-        try:
-            candidate_time = logical_start + timedelta(microseconds=offset)
-        except OverflowError as error:
-            raise FileExistsError("collision window exceeded the valid Gregorian run-ID range") from error
-        run_id = format_run_id(candidate_time)
-        candidate = root / run_id
-        try:
-            candidate.mkdir(exist_ok=False)
-        except FileExistsError:
-            continue
-        _assert_physical_directory(candidate, "allocated run root")
-        return run_id, candidate
-    raise FileExistsError("no free run ID remained in the bounded one-second logical allocation window")
+class WorkContainmentError(ValueError):
+    """A write location lies outside every allocated folder of the anchor checked."""
+
+
+def require_work_descendant(
+    path: str | os.PathLike[str], anchor: str | os.PathLike[str] | None = None,
+) -> Path:
+    """Return a write location, absolute and normalized, only when an allocated folder of the anchor holds it.
+
+    Every writer whose location a caller names asks this before its first write. The anchor is the
+    data root's work folder unless the caller names another, such as the reprose campaigns folder.
+    The location must be absolute and lie at or beneath an existing
+    ``<anchor>/<yyyyMMddHHmm>_<3-4 nouns>`` folder, with no link or junction on the way down to its
+    deepest existing part. A relative path, the data root, the anchor itself, an unallocated
+    name and another drive all raise ``WorkContainmentError``. Callers write beneath the returned
+    path, whose ``..`` segments are already resolved.
+
+    The import is function-local for the reason ``_work_root_for`` gives.
+    """
+
+    from .paths import WORK_ROOT, shown_path
+
+    raw = os.fspath(path)
+    if not Path(raw).is_absolute():
+        raise display.exception(WorkContainmentError, 'core.savmi.allocation_errors.containment.absolute', path=display.capture(raw))
+    candidate = _absolute(raw)
+    work_root = _absolute(WORK_ROOT if anchor is None else anchor)
+    outside = display.text('core.savmi.allocation_errors.containment.outside', root=display.capture(shown_path(work_root)), path=display.capture(shown_path(candidate)))
+    if not _strict_descendant(work_root, candidate):
+        raise display.attach(WorkContainmentError(outside.canonical), outside)
+    folder = work_root / candidate.parts[len(work_root.parts)]
+    try:
+        parse_work_name(folder.name)
+    except ValueError as error:
+        raise display.attach(WorkContainmentError(outside.canonical), outside) from error
+    if not folder.is_dir():
+        raise display.attach(WorkContainmentError(outside.canonical), outside)
+    below = candidate.parts[len(folder.parts):]
+    for depth in range(len(below) + 1):
+        current = folder.joinpath(*below[:depth])
+        if not os.path.lexists(current):
+            break
+        if _is_reparse(current) or not _same_path(Path(os.path.realpath(current)), current):
+            raise display.exception(WorkContainmentError, 'core.savmi.allocation_errors.containment.redirect', path=display.capture(shown_path(current)))
+    return candidate
 
 
 def allocate_work_directory(
@@ -179,21 +275,46 @@ def allocate_work_directory(
     *,
     now: datetime | None = None,
 ) -> WorkAllocation:
-    """Allocate ``AI/work/<run-id>/<subject>`` without slugification, reuse, or randomness."""
+    """Atomically allocate ``work/<yyyyMMddHHmm>_<subject>``.
+
+    Collisions advance the minute value boundedly; no slugification, reuse,
+    process ids, UUIDs, or randomness."""
     exact_subject = validate_subject(subject)
-    run_id, run_root = allocate_run_directory(work_root, now=now)
-    destination = run_root / exact_subject
-    try:
-        destination.mkdir(exist_ok=False)
-    except BaseException:
-        run_root.rmdir()
-        raise
-    _assert_physical_directory(destination, "allocated work directory")
-    return WorkAllocation(run_id=run_id, subject=exact_subject, path=destination)
+    root = _validated_work_root(work_root)
+    logical_start = now or datetime.now(timezone.utc)
+    if logical_start.tzinfo is None or logical_start.utcoffset() is None:
+        raise ValueError("allocation time must be timezone-aware")
+    logical_start = logical_start.astimezone(timezone.utc)
+    for offset in range(MAX_COLLISION_MINUTES + 1):
+        try:
+            candidate_time = logical_start + timedelta(minutes=offset)
+        except OverflowError as error:
+            raise FileExistsError("collision window exceeded the valid Gregorian range") from error
+        if candidate_time.year > 9999:
+            raise FileExistsError("collision window exceeded the valid Gregorian range")
+        name = format_work_name(exact_subject, candidate_time)
+        candidate = root / name
+        try:
+            candidate.mkdir(exist_ok=False)
+        except FileExistsError:
+            continue
+        _assert_physical_directory(candidate, display.text('core.savmi.allocation_errors.label.allocated'))
+        return WorkAllocation(run_id=name, subject=exact_subject, path=candidate)
+    raise display.exception(FileExistsError, 'core.savmi.allocation_errors.allocation.exhausted')
+
+
+def allocate_run_directory(
+    work_root: str | os.PathLike[str],
+    *,
+    now: datetime | None = None,
+) -> tuple[str, Path]:
+    """Atomically allocate an outer test-run root beneath ``work/``."""
+    allocation = allocate_work_directory(work_root, TEST_RUN_SUBJECT, now=now)
+    return allocation.run_id, allocation.path
 
 
 def _validate_inherited_context(work_root: Path, run_id: str, raw_root: str) -> TestRunContext:
-    parse_run_id(run_id)
+    parse_any_run_id(run_id)
     configured = Path(raw_root)
     if not configured.is_absolute():
         raise RuntimeError(f"{TEST_TEMP_ROOT_ENV} must be absolute")
@@ -203,7 +324,9 @@ def _validate_inherited_context(work_root: Path, run_id: str, raw_root: str) -> 
         raise RuntimeError(f"{TEST_TEMP_ROOT_ENV} leaf must exactly equal {TEST_RUN_ID_ENV}")
     expected = work_root / run_id
     if not _same_path(candidate, expected) or not _strict_descendant(work_root, candidate):
-        raise RuntimeError(f"inherited test root escaped AI/work: {candidate}")
+        raise RuntimeError(
+            f"inherited test root escaped the work root {work_root}: {candidate}"
+        )
     _assert_physical_directory(candidate, "inherited test root")
     return TestRunContext(run_id=run_id, root=candidate, outer=False)
 
@@ -223,7 +346,7 @@ def resolve_inherited_test_context(
         raise RuntimeError(f"{TEST_RUN_ID_ENV} and {TEST_TEMP_ROOT_ENV} must be supplied together")
     if run_id == "" or temp_root == "":
         raise RuntimeError(f"{TEST_RUN_ID_ENV} and {TEST_TEMP_ROOT_ENV} must not be empty")
-    work_root = _validated_work_root(_absolute(repo_root) / "AI" / "work")
+    work_root = _validated_work_root(_work_root_for(_absolute(repo_root)))
     _reject_system_drive(work_root)
     return _validate_inherited_context(work_root, run_id, temp_root)
 
@@ -239,7 +362,7 @@ def resolve_test_context(
     inherited = resolve_inherited_test_context(repo, environment=environment)
     if inherited is not None:
         return inherited
-    work_root = _validated_work_root(repo / "AI" / "work")
+    work_root = _validated_work_root(_work_root_for(repo))
     _reject_system_drive(work_root)
     allocated_id, allocated_root = allocate_run_directory(work_root, now=now)
     return TestRunContext(run_id=allocated_id, root=allocated_root, outer=True)
@@ -250,8 +373,13 @@ def test_child_environment(
     *,
     base: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Return a child-only environment overlay that confines common test writers to the run root."""
-    env = dict(os.environ if base is None else base)
+    """Return a child-only environment overlay that confines common test writers to the run root.
+
+    The overlay drops every declared model root, so a test child never reaches the machine's model folders; a test that
+    needs a model root declares one inside its run root.
+    """
+    env = {name: value for name, value in (os.environ if base is None else base).items()
+           if not name.startswith(MODEL_ROOT_PREFIX)}
     root = os.fspath(context.root)
     routed = {
         TEST_RUN_ID_ENV: context.run_id,
@@ -290,9 +418,21 @@ def test_child_environment(
     return env
 
 
+_COMPONENT_CATEGORY_PATTERN = re.compile(r"^[a-z]+(?:_[a-z]+){0,3}$", re.ASCII)
+
+
+def _validate_component_category(category: str) -> str:
+    """Component categories are run-root-internal names, not work subjects."""
+    if not isinstance(category, str) or len(category) > 32 or _COMPONENT_CATEGORY_PATTERN.fullmatch(category) is None:
+        raise ValueError("test component category must be 1-4 lowercase ASCII words joined by single underscores")
+    if category in _WINDOWS_DEVICE_NAMES:
+        raise ValueError("test component category must not be a Windows device name")
+    return category
+
+
 def allocate_test_component(context: TestRunContext, category: str, prefix: str = "case-") -> Path:
     """Atomically allocate a deterministic numbered component beneath an inherited run root."""
-    validate_subject(category)
+    _validate_component_category(category)
     if TEST_COMPONENT_PATTERN.fullmatch(prefix) is None or prefix in {".", ".."}:
         raise ValueError("test component prefix must be a safe filename prefix")
     _assert_physical_directory(context.root, "test run root")
@@ -390,7 +530,7 @@ def cleanup_test_context(context: TestRunContext) -> None:
     """Remove exactly an outer-owned run root; every cleanup error is a test failure."""
     if not context.outer:
         raise RuntimeError("nested test runners must not remove the inherited run root")
-    parse_run_id(context.run_id)
+    parse_any_run_id(context.run_id)
     if context.root.name != context.run_id:
         raise RuntimeError("test cleanup target leaf no longer matches its run ID")
     if not os.path.lexists(context.root):

@@ -1,35 +1,36 @@
-"""Engine-enforced governed SAVMI task mode (D-v7-04, loopback op ``session/govern``).
+"""Plan-owned task attachment for the ``session/govern`` loopback operation.
 
-Opt-in per conversation: ``start`` writes the W1 scope record (title, scope, acceptance criteria)
-through the deterministic record layer and atomically binds ``agent_sessions.task_id`` +
-``agent_runs.task_id``; every governed turn appends one W2 ledger row carrying its turn id; ``close``
-writes the Q2 verification (the SAVMI go/no-go) and transitions the task. An externally requested
-``session/close`` on a governed conversation refuses ``DENIED_GOVERNED_VERIFICATION_REQUIRED`` until
-a verification record exists — the deterministic Verify gate the method requires. Free chat is
-untouched: an unbound session has no task_id and every gate here no-ops.
-
-No new schema: tasks/task_revision, ledger_events, verification_events, and the existing
-``agent_sessions.task_id`` / ``agent_runs.task_id`` columns carry all state (D-v7-09 authorizes only
-the op + denial codes).
+The boundary accepts only the exact current revision of an open plan-owned task and stores the
+session relationship in ``session_task``. Task completion and abandonment remain on
+`adapt task complete` and `adapt task abandon`, so this runtime path cannot bypass the deterministic
+planning lifecycle.
 """
 
 from __future__ import annotations
 
-import json
-from types import SimpleNamespace
 from typing import Any, Callable, Mapping
 
-from .. import proof_artifacts, task_records
-from ..db import fetch_one, write_tx
+from kaizen_components.language_text import word
+from ..db import read_retry, write_tx
+from ..denials import KaizenDenied
+from ..model_execution_completion import complete_model_execution_conn
+from ..model_execution_records import validate_active_implementation_model_execution_conn
+from ..session_attachment_records import (
+    attach_governed_session_task_conn,
+    validate_session_attachment_conn,
+)
 
 DENIED_GOVERNED_ALREADY = "DENIED_GOVERNED_ALREADY"
+DENIED_GOVERNED_BINDING_AMBIGUOUS = "DENIED_GOVERNED_BINDING_AMBIGUOUS"
+DENIED_GOVERNED_BINDING_INVALID = "DENIED_GOVERNED_BINDING_INVALID"
+DENIED_GOVERNED_TASK_OPEN = "DENIED_GOVERNED_TASK_OPEN"
 DENIED_GOVERNED_TURN_ACTIVE = "DENIED_GOVERNED_TURN_ACTIVE"
-DENIED_GOVERNED_VERIFICATION_REQUIRED = "DENIED_GOVERNED_VERIFICATION_REQUIRED"
 DENIED_GOVERNED_FIELDS = "DENIED_GOVERNED_FIELDS"
 DENIED_GOVERNED_NOT_GOVERNED = "DENIED_GOVERNED_NOT_GOVERNED"
+DENIED_GOVERNED_PLAN_OWNED_TASK_REQUIRED = "DENIED_GOVERNED_PLAN_OWNED_TASK_REQUIRED"
+DENIED_GOVERNED_MODEL_EXECUTION_REQUIRED = "DENIED_GOVERNED_MODEL_EXECUTION_REQUIRED"
 
-# Q2 conclusions that transition the governed task to done; every other valid conclusion blocks it.
-_DONE_CONCLUSIONS = {"VERIFIED_ACCEPTABLE", "ACCEPTABLE_WITH_CONCERNS"}
+_ONE_TASK = "repair the session so exactly one governed task is attached"
 
 
 def _deny(code: str, required_action: str, **fields: Any) -> dict[str, Any]:
@@ -37,172 +38,289 @@ def _deny(code: str, required_action: str, **fields: Any) -> dict[str, Any]:
     return {"status": "DENIED", "code": code, "required_action": required_action, **fields}
 
 
-def governed_task_id(session_id: str | None) -> str | None:
-    """Return the session's bound governing task id, or ``None`` for free chat."""
-    if not session_id:
+def _task_head_conn(conn: Any, task_revision_id: str) -> dict[str, Any] | None:
+    """The revision's task head: which revision is current, and the task's state."""
+
+    row = conn.execute(
+        "SELECT tr.task_id,tr.plan_id,t.title,t.current_revision_id,t.state "
+        "FROM task_revision tr JOIN tasks t ON t.id=tr.task_id WHERE tr.id=?",
+        (task_revision_id,),
+    ).fetchone()
+    if row is None:
         return None
-    row = fetch_one("SELECT task_id FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,))
-    return str(row[0]) if row and row[0] else None
+    return {
+        "task_revision_id": task_revision_id,
+        "task_id": str(row[0]),
+        "plan_id": str(row[1]),
+        "task_title": row[2],
+        "current": row[3] == task_revision_id,
+        "state": row[4],
+    }
 
 
-def task_verified(task_id: str) -> bool:
-    """True once any Q2 verification row links the task — the go/no-go exists, pass or fail."""
-    row = fetch_one(
-        "SELECT 1 FROM verification_events WHERE task_id = ? AND is_test = 0 LIMIT 1",
-        (task_id,),
-    )
-    return row is not None
+def _governed_bindings_conn(conn: Any, session_id: str | None) -> list[dict[str, Any]]:
+    """Return hash-checked governed bindings, each with its task's head state, on one snapshot."""
+
+    if not session_id:
+        return []
+    attachment_rows = conn.execute(
+        "SELECT id FROM session_task WHERE session_id=? AND role='governed' ORDER BY attached_at,id",
+        (session_id,),
+    ).fetchall()
+    bindings: list[dict[str, Any]] = []
+    for row in attachment_rows:
+        attachment = validate_session_attachment_conn(conn, "session_task", str(row[0]))
+        task = _task_head_conn(conn, str(attachment["task_revision_id"]))
+        if task is None:
+            raise KaizenDenied(
+                DENIED_GOVERNED_BINDING_INVALID,
+                {
+                    "session_id": session_id,
+                    "attachment_id": attachment["id"],
+                    "required_action": word('runtime.orchestration.required_action.repair_governed_attachment_name'),
+                },
+                exit_code=2,
+            )
+        bindings.append({"attachment_id": attachment["id"], **task})
+    return bindings
+
+
+def _governed_bindings(session_id: str | None) -> list[dict[str, Any]]:
+    return read_retry(lambda conn: _governed_bindings_conn(conn, session_id))
+
+
+def governed_task_id(session_id: str | None) -> str | None:
+    """Return the one typed governing task id."""
+
+    bindings = _governed_bindings(session_id)
+    if len(bindings) > 1:
+        raise KaizenDenied(
+            DENIED_GOVERNED_BINDING_AMBIGUOUS,
+            {
+                "session_id": session_id,
+                "attachment_ids": [item["attachment_id"] for item in bindings],
+                "required_action": _ONE_TASK,
+            },
+            exit_code=2,
+        )
+    return str(bindings[0]["task_id"]) if bindings else None
 
 
 def close_gate(session_id: str | None) -> dict[str, Any] | None:
-    """Refuse an external close of a governed, still-unverified conversation (the Verify gate)."""
-    task_id = governed_task_id(session_id)
-    if task_id is None or task_verified(task_id):
+    """Refuse closing while the attached task is neither completed nor abandoned."""
+
+    bindings = _governed_bindings(session_id)
+    if not bindings:
+        return None
+    if len(bindings) > 1:
+        return _deny(
+            DENIED_GOVERNED_BINDING_AMBIGUOUS,
+            _ONE_TASK,
+            session_id=session_id,
+            attachment_ids=[item["attachment_id"] for item in bindings],
+        )
+    binding = bindings[0]
+    if binding["state"] != "ready":
         return None
     return _deny(
-        DENIED_GOVERNED_VERIFICATION_REQUIRED,
-        "record the go/no-go first: session/govern close writes the Q2 verification, then close",
-        task_id=task_id,
+        DENIED_GOVERNED_TASK_OPEN,
+        word('runtime.orchestration.required_action.complete_abandon_task_through'),
+        task_id=binding["task_id"],
+        task_revision_id=binding["task_revision_id"],
     )
 
 
 def govern_start(args: Mapping[str, Any], *, get_driven: Callable[[str], Any]) -> dict[str, Any]:
-    """Bind a live driven conversation to a fresh engine-written W1 scope record."""
-    allowed = {"action", "agent_run_id", "title", "scope", "acceptance_criteria"}
+    """Attach a live conversation to the exact current revision of an open plan-owned task."""
+
+    allowed = {"action", "agent_run_id", "task_revision_id", "model_execution_id"}
     if not isinstance(args, Mapping) or not set(args) <= allowed:
-        return _deny(DENIED_GOVERNED_FIELDS, "provide action, agent_run_id, title, scope, acceptance_criteria")
+        return _deny(
+            DENIED_GOVERNED_FIELDS,
+            word('runtime.orchestration.required_action.provide_action_agent_run'),
+            unsupported_fields=sorted(set(args) - allowed) if isinstance(args, Mapping) else [],
+        )
     agent_run_id = str(args.get("agent_run_id") or "")
-    title = str(args.get("title") or "").strip()
-    scope = str(args.get("scope") or "").strip()
-    acceptance = str(args.get("acceptance_criteria") or "").strip()
-    if not agent_run_id or not title or not acceptance:
-        return _deny(DENIED_GOVERNED_FIELDS, "agent_run_id, title, and acceptance_criteria are required")
+    task_revision_id = str(args.get("task_revision_id") or "").strip()
+    model_execution_id = str(args.get("model_execution_id") or "").strip()
+    if not agent_run_id or not task_revision_id or not model_execution_id:
+        return _deny(
+            DENIED_GOVERNED_MODEL_EXECUTION_REQUIRED,
+            word('runtime.orchestration.required_action.name_tasks_current_revision'),
+        )
     session = get_driven(agent_run_id)
     if session is None:
-        return _deny(DENIED_GOVERNED_FIELDS, "govern a live driven conversation", agent_run_id=agent_run_id)
+        return _deny(DENIED_GOVERNED_FIELDS, word('runtime.orchestration.required_action.govern_live_driven_conversation'), agent_run_id=agent_run_id)
     session_id = str(session.session_id)
-    if governed_task_id(session_id) is not None:
-        return _deny(DENIED_GOVERNED_ALREADY, "this conversation already has a governing task",
-                     agent_run_id=agent_run_id)
-    body = f"Scope: {scope or '(conversation-defined)'}\nAcceptance criteria: {acceptance}"
-    created = task_records.add_lifecycle_record("tasks", SimpleNamespace(
-        title=title,
-        summary="Governed conversation scope record written by the engine.",
-        body=body,
-        scope="project",
-        status="active",
-        writer_role="engine",
-        operation="session/govern",
-    ))
-    task_id = str(created["id"])
 
-    def bind(conn: Any, _attempt: int) -> None:
-        conn.execute(
-            "UPDATE agent_sessions SET task_id = ? WHERE id = ? AND is_test = 0",
-            (task_id, session_id),
+    def bind(conn: Any, _attempt: int) -> dict[str, Any]:
+        existing = conn.execute(
+            "SELECT id FROM session_task WHERE session_id=? AND role='governed' ORDER BY attached_at,id",
+            (session_id,),
+        ).fetchall()
+        if existing:
+            return _deny(
+                DENIED_GOVERNED_ALREADY,
+                word('runtime.orchestration.required_action.conversation_already_governed_task'),
+                agent_run_id=agent_run_id,
+                attachment_ids=[row[0] for row in existing],
+            )
+        task = _task_head_conn(conn, task_revision_id)
+        if task is None:
+            return _deny(
+                DENIED_GOVERNED_PLAN_OWNED_TASK_REQUIRED,
+                word('runtime.orchestration.required_action.attach_exact_current_revision'),
+                task_revision_id=task_revision_id,
+            )
+        if not task["current"] or task["state"] != "ready":
+            return _deny(
+                DENIED_GOVERNED_PLAN_OWNED_TASK_REQUIRED,
+                word('runtime.orchestration.required_action.attach_tasks_current_revision'),
+                task_revision_id=task_revision_id,
+                task_id=task["task_id"],
+                current=task["current"],
+                state=task["state"],
+            )
+        model_execution = validate_active_implementation_model_execution_conn(
+            conn, model_execution_id, session_id=session_id,
         )
-        conn.execute(
-            "UPDATE agent_runs SET task_id = ? WHERE id = ? AND is_test = 0",
-            (task_id, agent_run_id),
+        attached = attach_governed_session_task_conn(
+            conn, session_id=session_id, task_revision_id=task_revision_id,
         )
+        return {
+            "status": "OK",
+            "agent_run_id": agent_run_id,
+            "session_id": session_id,
+            "attachment_id": attached["id"],
+            "task_id": task["task_id"],
+            "task_revision_id": task_revision_id,
+            "model_execution_id": model_execution["id"],
+            "plan_id": task["plan_id"],
+        }
 
-    write_tx(bind)
-    task_records.add_ledger_event(
-        SimpleNamespace(task_id=task_id, operation="session/govern", writer_role="engine",
-                        status="noted"),
-        title="governed conversation opened",
-        body=json.dumps({"session_id": session_id, "agent_run_id": agent_run_id}),
-    )
-    return {"status": "OK", "task_id": task_id, "session_id": session_id, "agent_run_id": agent_run_id}
+    return write_tx(bind)
 
 
 def govern_status(args: Mapping[str, Any], *, get_driven: Callable[[str], Any]) -> dict[str, Any]:
     """Project the governed binding for one live conversation (free chat reports governed false)."""
     agent_run_id = str(args.get("agent_run_id") or "")
     if not agent_run_id:
-        return _deny(DENIED_GOVERNED_FIELDS, "agent_run_id is required")
+        return _deny(DENIED_GOVERNED_FIELDS, word('runtime.orchestration.required_action.agent_run_id_required'))
     session = get_driven(agent_run_id)
     if session is None:
-        return _deny(DENIED_GOVERNED_FIELDS, "govern status needs a live conversation", agent_run_id=agent_run_id)
-    task_id = governed_task_id(str(session.session_id))
-    if task_id is None:
+        return _deny(DENIED_GOVERNED_FIELDS, word('runtime.orchestration.required_action.govern_status_needs_live'), agent_run_id=agent_run_id)
+    bindings = _governed_bindings(str(session.session_id))
+    if not bindings:
         return {"status": "OK", "governed": False, "agent_run_id": agent_run_id}
-    task = fetch_one("SELECT status, title FROM tasks WHERE id = ? AND is_test = 0", (task_id,))
-    ledger = fetch_one("SELECT COUNT(*) FROM ledger_events WHERE task_id = ? AND is_test = 0", (task_id,))
-    return {
-        "status": "OK", "governed": True, "agent_run_id": agent_run_id, "task_id": task_id,
-        "task_status": str(task[0]) if task else None,
-        "task_title": str(task[1]) if task else None,
-        "ledger_count": int(ledger[0]) if ledger else 0,
-        "verified": task_verified(task_id),
-    }
+    if len(bindings) > 1:
+        return _deny(
+            DENIED_GOVERNED_BINDING_AMBIGUOUS,
+            _ONE_TASK,
+            agent_run_id=agent_run_id,
+            attachment_ids=[item["attachment_id"] for item in bindings],
+        )
+    return {"status": "OK", "governed": True, "agent_run_id": agent_run_id, **bindings[0]}
 
 
 def govern_close(args: Mapping[str, Any], *, get_driven: Callable[[str], Any]) -> dict[str, Any]:
-    """Write the Q2 go/no-go for the governing task, then transition the task done or blocked."""
-    allowed = {"action", "agent_run_id", "conclusion", "summary", "evidence"}
+    """Refuse task transitions here; the adapt task verbs remain the sole lifecycle mutation surface."""
+
+    allowed = {"action", "agent_run_id"}
     if not isinstance(args, Mapping) or not set(args) <= allowed:
-        return _deny(DENIED_GOVERNED_FIELDS, "provide action, agent_run_id, conclusion, summary, evidence")
+        return _deny(
+            DENIED_GOVERNED_FIELDS,
+            word('runtime.orchestration.required_action.provide_action_agent_run_id'),
+            unsupported_fields=sorted(set(args) - allowed) if isinstance(args, Mapping) else [],
+        )
     agent_run_id = str(args.get("agent_run_id") or "")
-    conclusion = str(args.get("conclusion") or "")
-    summary = str(args.get("summary") or "").strip()
-    if not agent_run_id or not conclusion or not summary:
-        return _deny(DENIED_GOVERNED_FIELDS, "agent_run_id, conclusion, and summary are required")
+    if not agent_run_id:
+        return _deny(DENIED_GOVERNED_FIELDS, word('runtime.orchestration.required_action.agent_run_id_required'))
     session = get_driven(agent_run_id)
     if session is None:
-        return _deny(DENIED_GOVERNED_FIELDS, "govern close needs a live conversation", agent_run_id=agent_run_id)
+        return _deny(DENIED_GOVERNED_FIELDS, word('runtime.orchestration.required_action.govern_close_needs_live'), agent_run_id=agent_run_id)
     if getattr(session, "turn_state", None) == "running":
-        return _deny(DENIED_GOVERNED_TURN_ACTIVE, "stop or finish the running turn before closing the task",
+        return _deny(DENIED_GOVERNED_TURN_ACTIVE, word('runtime.orchestration.required_action.stop_finish_running_turn'),
                      agent_run_id=agent_run_id)
-    task_id = governed_task_id(str(session.session_id))
-    if task_id is None:
-        return _deny(DENIED_GOVERNED_NOT_GOVERNED, "this conversation has no governing task",
+    bindings = _governed_bindings(str(session.session_id))
+    if not bindings:
+        return _deny(DENIED_GOVERNED_NOT_GOVERNED, word('runtime.orchestration.required_action.conversation_governing_task'),
                      agent_run_id=agent_run_id)
-    evidence = args.get("evidence")
-    verification = proof_artifacts.add_verification(SimpleNamespace(
-        task_id=task_id,
-        conclusion=conclusion,
-        summary=summary,
-        evidence=json.dumps(evidence) if isinstance(evidence, list) else None,
-        operation="session/govern",
-    ))
-    task_status = "done" if conclusion in _DONE_CONCLUSIONS else "blocked"
-    task_records.update_lifecycle_record("tasks", SimpleNamespace(
-        id=task_id, status=task_status, operation="session/govern",
-    ))
-    return {"status": "OK", "task_id": task_id, "verification_id": verification["id"],
-            "conclusion": conclusion, "task_status": task_status}
+    if len(bindings) > 1:
+        return _deny(
+            DENIED_GOVERNED_BINDING_AMBIGUOUS,
+            _ONE_TASK,
+            agent_run_id=agent_run_id,
+            attachment_ids=[item["attachment_id"] for item in bindings],
+        )
+    binding = bindings[0]
+    return _deny(
+        DENIED_GOVERNED_PLAN_OWNED_TASK_REQUIRED,
+        word('runtime.orchestration.required_action.use_adapt_task_complete'),
+        task_id=binding["task_id"],
+        task_revision_id=binding["task_revision_id"],
+    )
 
 
 def record_turn_ledger(session_id: str | None, agent_run_id: str, turn_id: str | None,
                        result_status: str, log: Callable[[str], None]) -> None:
-    """Append one W2 ledger row for a governed turn; never fail the turn on ledger errors."""
-    try:
-        task_id = governed_task_id(session_id)
-        if task_id is None:
+    """Close exactly one active implementation invocation for each governed turn."""
+
+    del agent_run_id, turn_id, result_status, log
+    if not session_id:
+        return
+
+    def close_invocation(conn: Any, _attempt: int) -> None:
+        bindings = _governed_bindings_conn(conn, session_id)
+        if not bindings:
             return
-        task_records.add_ledger_event(
-            SimpleNamespace(task_id=task_id, operation="session/govern", writer_role="engine",
-                            status="noted"),
-            title=f"governed turn {result_status.lower()}",
-            body=json.dumps({"agent_run_id": agent_run_id, "turn_id": turn_id,
-                             "result_status": result_status}),
-        )
-    except Exception as error:  # noqa: BLE001 -- ledger bookkeeping must not affect the turn
-        log(f"governed turn ledger failed ({agent_run_id}): {type(error).__name__}")
+        if len(bindings) != 1:
+            raise KaizenDenied(
+                DENIED_GOVERNED_BINDING_AMBIGUOUS,
+                {
+                    "session_id": session_id,
+                    "attachment_ids": [item["attachment_id"] for item in bindings],
+                    "required_action": _ONE_TASK,
+                },
+                exit_code=2,
+            )
+        rows = conn.execute(
+            "SELECT id FROM model_execution WHERE session_id=? AND execution_role='implementation' "
+            "AND completed_at IS NULL ORDER BY created_at,id",
+            (session_id,),
+        ).fetchall()
+        if len(rows) != 1:
+            raise KaizenDenied(
+                DENIED_GOVERNED_MODEL_EXECUTION_REQUIRED,
+                {
+                    "session_id": session_id,
+                    "active_model_execution_ids": [row[0] for row in rows],
+                    "required_action": (
+                        word('runtime.orchestration.required_action.create_exactly_active_implementation')
+                    ),
+                },
+                exit_code=2,
+            )
+        model_execution_id = str(rows[0][0])
+        validate_active_implementation_model_execution_conn(conn, model_execution_id, session_id=session_id)
+        complete_model_execution_conn(conn, model_execution_id)
+
+    write_tx(close_invocation)
 
 
 __all__ = [
     "DENIED_GOVERNED_ALREADY",
+    "DENIED_GOVERNED_BINDING_AMBIGUOUS",
+    "DENIED_GOVERNED_BINDING_INVALID",
     "DENIED_GOVERNED_FIELDS",
     "DENIED_GOVERNED_NOT_GOVERNED",
+    "DENIED_GOVERNED_MODEL_EXECUTION_REQUIRED",
+    "DENIED_GOVERNED_PLAN_OWNED_TASK_REQUIRED",
+    "DENIED_GOVERNED_TASK_OPEN",
     "DENIED_GOVERNED_TURN_ACTIVE",
-    "DENIED_GOVERNED_VERIFICATION_REQUIRED",
     "close_gate",
     "govern_close",
     "govern_start",
     "govern_status",
     "governed_task_id",
     "record_turn_ledger",
-    "task_verified",
 ]

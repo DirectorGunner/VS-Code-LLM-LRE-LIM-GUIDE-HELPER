@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Sequence
+
+from kaizen_components.language_text import word
 from ..dispatch_support import (
     DENIED_WRITE_TOOL_IN_READONLY_LANE,
     DispatchError,
@@ -21,7 +24,7 @@ def lane_from_local_llm(adapter: Any, *, name: str, read_only: bool) -> _Adapter
     status: result['status']}``.
 
     ``read_only`` is DECLARATIVE: the CALLER builds the adapter with read-only tools. When read_only is
-    asserted here, no tool in the adapter's registry may carry a write/exec verb -- an offending tool
+    asserted here, no tool in the adapter's registry may carry a write/exec verb, an offending tool
     raises DENIED_WRITE_TOOL_IN_READONLY_LANE at construction (belt-and-suspenders over the policy gate,
     which would also deny a write, so a compare candidate genuinely cannot mutate the tree)."""
     if read_only:
@@ -35,8 +38,7 @@ def lane_from_local_llm(adapter: Any, *, name: str, read_only: bool) -> _Adapter
                 DENIED_WRITE_TOOL_IN_READONLY_LANE,
                 lane=name,
                 offending_tools=offending,
-                required_action="a read-only lane's adapter must carry no file_write/exec/spawn/git/net "
-                                "tool; build the adapter with a read-only tool set",
+                required_action=word('runtime.orchestration.required_action.read_lanes_adapter_carry'),
             )
 
     def _run(prompt: str) -> dict[str, Any]:
@@ -52,15 +54,15 @@ def lane_from_codex(adapter: Any, events: list[dict[str, Any]], *, name: str, re
                     timeout: float = 45.0) -> _AdapterLane:
     """Wrap a :class:`codex.CodexAdapter` as a lane. ``run(prompt)`` starts a thread on first use
     (``sandbox='read-only'`` when the lane is read_only), starts one turn, then POLLS the shared
-    ``events`` list (the adapter's recorder sink) until that turn id reaches a terminal event -- a
-    ``turn`` close marker or a ``finalization`` close -- or ``timeout`` elapses.
+    ``events`` list (the adapter's recorder sink) until that turn id reaches a terminal event (a
+    ``turn`` close marker or a ``finalization`` close) or ``timeout`` elapses.
 
     The Codex adapter returns NO answer text: raw notifications reach ``on_event`` only, and the fake
     app-server emits no prose. So the lane harvests any ``agentMessage`` delta text from the raw
     notifications (registered ONCE per lane construction) and, when none is present (the fake case),
     falls back to ``f'[codex turn <status>]'``. ``turns_used`` is 1 (one turn per lane run).
 
-    ``read_only`` is DECLARATIVE too: it selects the thread sandbox; the M4 policy chokepoint still
+    ``read_only`` is DECLARATIVE too: it selects the thread sandbox; the policy chokepoint still
     gates every approval the turn raises."""
     harvested: dict[str, list[str]] = {}
     state: dict[str, Any] = {"thread_started": False}
@@ -68,7 +70,7 @@ def lane_from_codex(adapter: Any, events: list[dict[str, Any]], *, name: str, re
 
     def _on_event(raw: Mapping[str, Any]) -> None:
         # Harvest agentMessage delta text off the raw notification stream (best-effort; the fake emits
-        # none). Model text is DATA -- it is only string-joined for the answer, never executed.
+        # none). Model text is DATA, it is only string-joined for the answer, never executed.
         method = raw.get("method") if isinstance(raw, Mapping) else None
         params = raw.get("params") if isinstance(raw, Mapping) else None
         if not isinstance(params, Mapping):
@@ -154,7 +156,7 @@ def borda_winner(totals: Mapping[str, int]) -> str | None:
     return sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
 def _unwrap_single_fence(text: str) -> str | None:
     """If ``text`` is exactly one ``` / ```json fenced block, return its inner body; else None. Mirrors
-    :func:`local_llm._unwrap_single_fence` -- the ONLY tolerated deviation from raw ``json.loads`` (no
+    :func:`local_llm._unwrap_single_fence`, the ONLY tolerated deviation from raw ``json.loads`` (no
     regex extraction of an array embedded in prose)."""
     stripped = text.strip()
     if not stripped.startswith("```") or not stripped.endswith("```") or len(stripped) < 6:
@@ -201,7 +203,7 @@ def _default_git_runner(args: list[str], cwd: str) -> subprocess.CompletedProces
     output. Never shells out to anything but git; used by :class:`WorktreeManager` unless a runner is
     injected (tests inject spies/failures for determinism)."""
     git = shutil.which("git") or "git"
-    return subprocess.run(  # noqa: S603 -- git-only, cwd-scoped, injected in tests
+    return subprocess.run(  # noqa: S603 (git-only, cwd-scoped, injected in tests)
         [git, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
 def _index_to_label(index: int) -> str:
@@ -215,7 +217,7 @@ def _index_to_label(index: int) -> str:
             break
     return label
 def _format_anonymized(label_to_text: Mapping[str, str]) -> str:
-    """Render the anonymized answer block for a ranker prompt. The candidate TEXT is untrusted DATA --
+    """Render the anonymized answer block for a ranker prompt. The candidate TEXT is untrusted DATA:
     it is only string-concatenated under a label header, never executed/templated."""
     parts = []
     for label in sorted(label_to_text.keys()):
@@ -235,7 +237,7 @@ def _rank_prompt(task: str, anonymized_block: str, labels: list[str]) -> str:
         f"Task:\n{task}\n\n{anonymized_block}"
     )
 def _delegate_exec_prompt(task: str, plan_text: str) -> str:
-    """Compose the executor prompt: OUR instruction + the plan text AS DATA. The plan is untrusted -- it
+    """Compose the executor prompt: OUR instruction + the plan text AS DATA. The plan is untrusted, it
     is string-embedded into the prompt only (inert), never eval/exec/templated as code."""
     return (
         "Execute the following task by carrying out the plan below. The plan is guidance produced by a "

@@ -8,11 +8,10 @@ from .skill_context_support import (
     KaizenDenied,
     Path,
     PurePosixPath,
-    REPO_ROOT,
+    TOOL_ROOT,
     SkillManagementError,
     _HEX64,
     _HOSTS,
-    _POLICY_STATES,
     _PUBLICATION_STATUSES,
     _QUERY_STOPWORDS,
     _SAFE_REASON,
@@ -28,7 +27,6 @@ from .skill_context_support import (
     now,
     os,
     plan_sha256,
-    policy_status,
     re,
     read_retry,
     schema_status,
@@ -41,7 +39,6 @@ from .skill_context_management.inventory import (
     _hosts,
     _inventory_material,
     _normalize_inventory,
-    _policy_states,
     _portable_errors,
     _portable_orphan_surfaces,
     _portable_relative,
@@ -60,11 +57,6 @@ from .skill_context_management.planning import (
 from .skill_context_management.sync import (
     context_sync,
 )
-from .skill_context_management.query import (
-    _live_skill,
-    _score,
-    context_query,
-)
 from .skill_context_management.status import (
     context_status,
 )
@@ -75,10 +67,9 @@ __all__ = [
     "KaizenDenied",
     "Path",
     "PurePosixPath",
-    "REPO_ROOT",
+    "TOOL_ROOT",
     "SkillManagementError",
     "annotations",
-    "context_query",
     "context_status",
     "context_sync",
     "discover_skills",
@@ -88,7 +79,6 @@ __all__ = [
     "now",
     "os",
     "plan_sha256",
-    "policy_status",
     "re",
     "read_retry",
     "schema_status",

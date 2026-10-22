@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, NoReturn
+
+from kaizen_components.json_text import json_text
 from ..workflow_contract_support import (
     Mapping,
     PINNED_CLAUDE_SDK_VERSION,
@@ -14,7 +17,6 @@ from ..workflow_contract_support import (
     _TERMINAL_STATES,
     copy,
     hashlib,
-    json,
 )
 from .probe_validation import (
     _identifier,
@@ -135,17 +137,13 @@ def validate_workflow_relaunch_intent(value: Any) -> dict[str, Any]:
 def workflow_relaunch_intent_sha256(value: Any) -> str:
     """Hash one validated relaunch intent as canonical sorted compact JSON."""
 
-    payload = json.dumps(
-        validate_workflow_relaunch_intent(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-    ).encode("utf-8")
+    payload = json_text(validate_workflow_relaunch_intent(value), sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 def workflow_relaunch_prompt(value: Any) -> str:
     """Return the deterministic model instruction whose callback is guarded by the staged latch."""
 
     intent = validate_workflow_relaunch_intent(value)
-    encoded_input = json.dumps(
-        intent["expected_input"], ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-    ).replace("@", "\\u0040")
+    encoded_input = json_text(intent["expected_input"], sort_keys=True, separators=(",", ":")).replace("@", "\\u0040")
     return (
         "KAIZEN_WORKFLOW_RELAUNCH_V1\n"
         f"Route: {intent['route']}\n"
@@ -172,12 +170,7 @@ def canonical_workflow_probe_input(probe_id: str) -> dict[str, Any]:
 def workflow_probe_input_sha256(probe_id: str) -> str:
     """Return the cross-runtime canonical SHA-256 for the exact private live-probe input."""
 
-    payload = json.dumps(
-        canonical_workflow_probe_input(probe_id),
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    payload = json_text(canonical_workflow_probe_input(probe_id), sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 def validate_canonical_workflow_probe_input(value: Any, *, probe_id: str) -> dict[str, Any]:
     """Return the exact live-probe input or deny any extra, altered, or cross-probe field."""
@@ -186,7 +179,7 @@ def validate_canonical_workflow_probe_input(value: Any, *, probe_id: str) -> dic
     if clean != canonical_workflow_probe_input(probe_id):
         raise WorkflowServiceError("DENIED_WORKFLOW_LIVE_PROBE_REQUIRED", "workflow.input")
     return clean
-def revision_route_proofs(*, probe_id: str) -> dict[str, dict[str, Any]]:
+def revision_route_proofs(*, probe_id: str) -> NoReturn:
     """Reject synthetic Save/Edit proofs; only WorkflowJournal may derive durable revision evidence."""
 
     _identifier(probe_id, "probe_id")
@@ -197,7 +190,7 @@ def workflow_capabilities(
     workflow_probe: Mapping[str, Any] | None = None,
     route_probes: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return every D10/D11 route explicitly, enabling only pinned-runtime semantics proven by exact bounded evidence."""
+    """Return every workflow route explicitly, enabling only pinned-runtime semantics proven by exact bounded evidence."""
 
     pinned = sdk_version == PINNED_CLAUDE_SDK_VERSION
     workflow_proven = False

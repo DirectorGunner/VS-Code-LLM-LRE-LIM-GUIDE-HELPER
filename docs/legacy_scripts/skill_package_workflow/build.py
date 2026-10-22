@@ -25,10 +25,10 @@ from skill_package_prompt_base import (
     TOPICS_SCHEMA,
     category_label,
     resolved_observation_method,
+    OrderedDict,
 )
 from skill_package_prompt_support import (
-    CANONICAL_CLAUDE_USAGE_CHECKER,
-    CANONICAL_CODEX_USAGE_CHECKER,
+    RunEntry,
 )
 def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int) -> str:
     """Render the paste-ready skill-package build-prompt for a run.
@@ -45,7 +45,7 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
     agents_abs, claude_abs = memory_paths()
     # The single agent that will EXECUTE this prompt, derived from target_agents:
     # Codex-only -> Codex; Claude-only or both -> Claude. The prompt is tailored to it
-    # (identity, memory file, native tools, usage-monitoring method).
+    # (identity, memory file, native tools).
     executor = "Claude" if run.target_agents in ("Claude", "both") else "Codex"
     if executor == "Codex":
         memory_line = (
@@ -65,16 +65,16 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
     claude_skills_dir = abs_repo_path(".claude/skills")
     skill_drafting_dir = abs_repo_path(".agents/skills/skill-drafting")
     claude_skill_drafting_dir = abs_repo_path(".claude/skills/skill-drafting")
-    work_dir = abs_repo_path("AI/work")
-    fetch_dir = abs_repo_path(f"AI/work/{slug}-docs")
+    work_dir = abs_repo_path("work")
+    fetch_dir = abs_repo_path(f"work/{slug}-docs")
     # Point at the full Kaizen System file for complete context, but only when it exists at the
     # repo root AND it is not already a registered source (avoid duplicate declarations).
-    method_file = "Kaizen_System.md"
+    method_file = "docs/KAIZEN_SYSTEM.md"
     method_in_sources = any(method_file in (src.location or "") for src in run.sources)
     if local_path_exists(method_file) and not method_in_sources:
         kaizen_system_ref = (
             "\n- Full system: READ THIS FILE for the complete Kaizen System (the lines above are only a "
-            f"summary) — {abs_repo_path(method_file)}"
+            f"summary): {abs_repo_path(method_file)}"
         )
     else:
         kaizen_system_ref = ""
@@ -83,8 +83,8 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
     risk_guidance = RISK_GUIDANCE.get(run.risk_level, RISK_GUIDANCE[DEFAULT_RISK])
     license_mode = LICENSE_MODE_BY_LICENSE.get(run.source_license, "inspiration")
     license_guidance = LICENSE_GUIDANCE.get(run.source_license, LICENSE_GUIDANCE[DEFAULT_SOURCE_LICENSE])
-    verifier_path = abs_repo_path(f"AI/work/verify_{slug_us}.py")
-    ledger_path = abs_repo_path(f"AI/work/{slug_us}_build_ledger.md")
+    verifier_path = abs_repo_path(f"work/verify_{slug_us}.py")
+    ledger_path = abs_repo_path(f"work/{slug_us}_build_ledger.md")
     observation_method = resolved_observation_method(run)
     category = category_label(run.skill_category)
 
@@ -130,10 +130,10 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
     if build_needs_ledger(run):
         ledger_reasons_text = "; ".join(ledger_reasons(run))
         ledger_block = (
-            "\n## Resumable ledger (large / multi-batch ingestion — MANDATORY here)\n"
+            "\n## Resumable ledger (large / multi-batch ingestion, MANDATORY here)\n"
             f"- This build ingests large sources ({ledger_reasons_text}), so it will not fit in one pass. "
             f"Keep a resumable progress ledger at {ledger_path} (under {work_dir}, gitignored, build-time "
-            "only — NOT part of the shipped skill package).\n"
+            "only, NOT part of the shipped skill package).\n"
             "- Seed it during Pass 1 with one row per planned reference/topic, then UPDATE it as you go. Each "
             "row records: topic, target reference file, which source section(s) / page-range it covers, and a "
             "status of `pending` -> `drafting` -> `drafted` -> `verified`.\n"
@@ -141,8 +141,8 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
             "before starting the next, so progress is never held only in your context.\n"
             "- On resume (a new session, or after a usage/context limit) re-read the ledger FIRST and continue "
             "from the first row that is not `verified`; never restart completed work or silently skip a row.\n"
-            "- Tie this to Usage monitoring below: as you near a limit, finish the current reference, update its "
-            "ledger row, checkpoint, and pause at a clean row boundary.\n"
+            "- As you near a limit, finish the current reference, update its ledger row, checkpoint, and pause "
+            "at a clean row boundary.\n"
         )
     else:
         ledger_block = ""
@@ -161,7 +161,7 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
         worker = ""
     if worker:
         parallelism_block = (
-            "\n## Agent parallelism (a registered source is large — partition and parallelize)\n"
+            "\n## Agent parallelism (a registered source is large, so partition and parallelize)\n"
             "- A registered source is large; do not ingest it all yourself in one sequential pass. Act as the "
             "ORCHESTRATOR.\n"
             "- First enumerate the source's table of contents / index, then partition it into DISJOINT topic "
@@ -173,7 +173,7 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
             "write into the shipped skill package.\n"
             "- The ORCHESTRATOR owns ALL writes: review each draft, write/normalize the reference files, maintain "
             "the ledger, assemble SKILL.md / INDEX.md / topics.json, reconcile cross-references, and run the "
-            "verifier — this avoids write races and keeps one consistent voice.\n"
+            "verifier; this avoids write races and keeps one consistent voice.\n"
             "- Keep batches disjoint; after each wave, update the ledger, run the verifier on what exists, and "
             "check usage before dispatching the next wave.\n"
         )
@@ -191,7 +191,7 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
 
     if license_mode == "digest":
         attribution_files_line = (
-            "- `references/source-map.json` — attribution metadata (schema below): one entry per "
+            "- `references/source-map.json`: attribution metadata (schema below), one entry per "
             "reference file mapping it to the source(s) it draws from."
         )
         attribution_self_check = (
@@ -214,10 +214,10 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
         no_dump_clause = "Reproduce no source text at all (inspiration-only mode); write original prose."
         pass1_sourcemap = ""
         originality_block = (
-            "\n## Originality (inspiration-only mode — write original content informed by the sources)\n"
+            "\n## Originality (inspiration-only mode: write original content informed by the sources)\n"
             "- Treat the registered sources as inspiration, not copy material (see the license posture "
             "stated above).\n"
-            "- This is a HOW-TO-WRITE rule, not a stop: still build the full skill — just express it in "
+            "- This is a HOW-TO-WRITE rule, not a stop: still build the full skill, and just express it in "
             "your own words and structure instead of copying the source text. Do not refuse, water down, "
             "or add disclaimers; produce complete, useful references.\n"
             "- Write every reference from understanding, in your own words; reproduce no sentences, "
@@ -230,67 +230,6 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
             "content is original, then one bullet per source naming it as inspiration only.\n"
         )
 
-    if executor == "Claude":
-        usage_block = (
-            "\n## Usage monitoring (for a long or batched build)\n"
-            "- This can be a multi-batch job; watch your remaining model usage and checkpoint before you "
-            "run out, rather than stopping mid-write.\n"
-            "- Prefer a bundled read-only checker if present. Run the first existing script after each "
-            "batch/pass: "
-            f"`{skill_drafting_dir}/scripts/claude_usage_check.py` or "
-            f"`{claude_skill_drafting_dir}/scripts/claude_usage_check.py`.\n"
-            f"- If neither bundled script exists, write the fallback below to `{work_dir}/claude_usage_check.py` "
-            "and run it after each batch/pass. It calls `https://api.anthropic.com/api/oauth/usage` with "
-            "`anthropic-beta: oauth-2025-04-20` and prints only known utilization windows such as "
-            "`five_hour` and `seven_day`.\n"
-            "- SECURITY (mandatory): the credentials file and token are SECRET. Read them ONLY to call "
-            "the usage endpoint. NEVER print, echo, log, commit, or write the token or the raw "
-            "credentials into any file or the work log; surface only the resulting percentages. Treat "
-            "`~/.claude/.credentials.json` as read-only and follow loaded private policy context.\n"
-            "```python\n"
-            f"{CANONICAL_CLAUDE_USAGE_CHECKER}\n"
-            "```\n"
-        )
-    else:
-        usage_block = (
-            "\n## Usage monitoring (for a long or batched build)\n"
-            "- This can be a multi-batch job; watch your remaining model usage and checkpoint before you "
-            "run out, rather than stopping mid-write.\n"
-            "- Prefer a bundled read-only checker if present. Run the first existing script after each "
-            "batch/pass: "
-            f"`{skill_drafting_dir}/scripts/codex_usage_check.py` or "
-            f"`{claude_skill_drafting_dir}/scripts/codex_usage_check.py`.\n"
-            f"- If neither bundled script exists, write the fallback below to `{work_dir}/codex_usage_check.py` "
-            "and run it after each batch/pass. It launches `codex app-server --listen stdio://`, sends "
-            "the JSON-RPC method `account/rateLimits/read`, and prints `usedPercent`, "
-            "`windowDurationMins`, `resetsAt`, optional `credits`, and plan metadata from the returned "
-            "rate-limit buckets. Ref: https://developers.openai.com/codex/app-server\n"
-            "- Default behavior is read-only. Use `--login` only when the user explicitly asks to "
-            "authenticate; it runs `codex login --device-auth` first, then retries the read. Device-code "
-            "login requires ChatGPT Settings -> Codex -> `Enable device code authorization for Codex` "
-            "to be enabled. Use `--login-new-window` only when the user needs a separate Windows Command "
-            "Prompt for the login ceremony.\n"
-            "- The Codex agent sandbox blocks direct egress to `https://chatgpt.com/backend-api/wham/usage` by default, so an in-sandbox agent cannot read Codex usage on its own; ask the "
-            "user to run the sibling `codex_usage_bridge.cmd` launcher or "
-            "`python codex_usage_check.py --run-bridge --login-if-needed`. The one-click launcher "
-            "uses `--login-if-needed`, so a first-time user gets the device-code login before the "
-            "bridge starts. The bridge starts `codex app-server --listen ws://127.0.0.1:17342`, "
-            "writes `AI/work/codex-usage-bridge.json`, stays visible so the user can minimize it, "
-            "and stops when the user presses any key in that window. Normal checker runs auto-detect "
-            "that status file and query the user's authenticated local app-server over loopback; "
-            "callers can also pass `--app-server-url ws://127.0.0.1:17342` explicitly.\n"
-            "- For a shared repo-local login, the user can run the checker with `--repo-local-home "
-            "--login`; the agent can then retry with `--repo-local-home`. This persists Codex state "
-            "under `AI/work/codex-home-agent`. Before writing local Codex state, the checker creates "
-            "or repairs `AI/work/.gitignore` so `AI/work` contents stay untracked by default.\n"
-            "- SECURITY (mandatory): never print, echo, log, commit, or write tokens, raw credentials, "
-            "or raw app-server responses. Surface only the formatted utilization fields, or use "
-            "`--show-response-shape` for a sanitized shape tree while validating response changes.\n"
-            "```python\n"
-            f"{CANONICAL_CODEX_USAGE_CHECKER}\n"
-            "```\n"
-        )
-
     if run.target_agents == "Codex":
         discoverability_line = f"- Confirm the skill is discoverable by Codex under {agents_skills_dir}."
     elif run.target_agents == "Claude":
@@ -301,24 +240,24 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry, run_number: int
     else:
         discoverability_line = (
             f"- Confirm the skill is discoverable by Codex (under {agents_skills_dir}) and by Claude "
-            f"(under {claude_skills_dir}) — the same copy via per-skill junctions."
+            f"(under {claude_skills_dir}), the same copy via per-skill junctions."
         )
 
     header = f"""You are working in this VS Code repository as {executor}. You can read and write files in this repository.
 
 ## Goal
-Author a high-quality skill package for "{run.skill_name}" at {skill_dir}. The skill must give an agent {run.skill_purpose}. The core of the work is DEEPLY DIGESTED, TASK-ORGANIZED documentation: study the registered sources and rewrite them into concise, LLM-optimized Markdown references organized by the skill's concerns — never raw dumps, never one flat file per source, never padding.
+Author a high-quality skill package for "{run.skill_name}" at {skill_dir}. The skill must give an agent {run.skill_purpose}. The core of the work is DEEPLY DIGESTED, TASK-ORGANIZED documentation: study the registered sources and rewrite them into concise, LLM-optimized Markdown references organized by the skill's concerns, never raw dumps, never one flat file per source, never padding.
 
 {intent_line}
 
 ## Problem this solves
-Generic "make me a skill" output is shallow: a thin SKILL.md and un-digested references that waste tokens and under-inform the agent. Worse, a careless rewrite silently RENAMES real identifiers, invents facts, or flips directions — the failure that ruined earlier documentation skills in this repo. This prompt forces research, faithful re-expression, task organization, and verification instead of copy-paste.
+Generic "make me a skill" output is shallow: a thin SKILL.md and un-digested references that waste tokens and under-inform the agent. Worse, a careless rewrite silently RENAMES real identifiers, invents facts, or flips directions, the failure that ruined earlier documentation skills in this repo. This prompt forces research, faithful re-expression, task organization, and verification instead of copy-paste.
 
 ## Context and required repo inspection
 {memory_line}
 - Inspect the existing skills under {agents_skills_dir} first (for example powershell-vsdevshell and cli-design) to match structure and quality, but do not copy any other skill's internal details into this one.
 - Use the skill-drafting contract as the quality bar: read {skill_drafting_dir}/SKILL.md and its relevant references ({claude_skill_drafting_dir} is the same file via Claude's per-skill junction).
-- For each URL source below, FETCH it and follow its relevant in-domain links deeply, saving the extracted notes under {fetch_dir}/ before you digest. Use only real content (fetched pages or local files) — do not invent facts, flags, names, or numbers.
+- For each URL source below, FETCH it and follow its relevant in-domain links deeply, saving the extracted notes under {fetch_dir}/ before you digest. Use only real content (fetched pages or local files); do not invent facts, flags, names, or numbers.
 
 ## Kaizen System operating model
 {KAIZEN_SYSTEM_SUMMARY}{kaizen_system_ref}
@@ -341,32 +280,32 @@ Subagent review policy is {run.subagent_review_policy}.
 ## Registered sources (study each; organize the OUTPUT by topic, not by source)
 {sources_block}
 
-## Fidelity — re-express prose, preserve facts verbatim (READ TWICE)
+## Fidelity: re-express prose, preserve facts verbatim (READ TWICE)
 - ABSOLUTE RULE: code is never recontextualized. Recontextualization and condensation apply ONLY to explanatory prose. Reproduce VERBATIM, character-for-character, never paraphrased, modernized, reformatted, re-indented, or pluralized: API/class/method/property/function names; function signatures, parameter names, and parameter order; \
 manifest keys; permission strings; enum/constant/config-key/schema-key values; CLI commands/subcommands/flags; environment variables; file paths and extensions; version values; numeric values WITH their units; UI labels; keyboard shortcuts; exit codes; formulas; and ENTIRE runnable code blocks (JS/TS/JSON/HTML/shell/Python or similar). Copy code blocks; do not rewrite them. One altered token is a real coding error.
-- You MAY freely rewrite sentences and reorganize. You MUST carry these across UNCHANGED — never renamed, "modernized", pluralized, abbreviated, or paraphrased into a near-synonym: proper names; API/class/method/property names; command names, subcommands, and flags; UI/menu/option/mode labels; keyboard shortcuts; file paths and extensions; environment variables; formulas; numeric values WITH their units; enum/constant values; exit codes; version numbers.
+- You MAY freely rewrite sentences and reorganize. You MUST carry these across UNCHANGED (never renamed, "modernized", pluralized, abbreviated, or paraphrased into a near-synonym): proper names; API/class/method/property names; command names, subcommands, and flags; UI/menu/option/mode labels; keyboard shortcuts; file paths and extensions; environment variables; formulas; numeric values WITH their units; enum/constant values; exit codes; version numbers.
 - Never invert or alter a direction, comparison, ordering, default, unit, or cause-and-effect relationship.
 - Apply the STRICTEST fidelity to `api` and `official-docs` sources (their names, signatures, and numbers are load-bearing); `tutorial`/`note` sources may be summarized more loosely but still must not rename or fabricate.
-- If a source lacks something, write a `TODO:` note — never fill the gap with a plausible-sounding invention.
+- If a source lacks something, write a `TODO:` note; never fill the gap with a plausible-sounding invention.
 
-## Pass 0 — build a preserve-glossary first
+## Pass 0: build a preserve-glossary first
 Before writing any reference, extract from the sources a "preserve list": every identifier, command/flag, signature, parameter name/order, runnable code block, manifest key, permission string, config key, labelled UI element, enum/constant value, schema key, formula, path, version, and number-with-unit that must appear verbatim. Keep it as a working artifact (record it in the work log). \
 Author the references, then in Pass 2 confirm each glossary term still appears unchanged. This is your own ground truth against accidental renaming.
 
 ## Files to create under {skill_dir}
-- `SKILL.md` — YAML front matter with `name` and a trigger-rich `description`; a body with when-to-use triggers, a task-router table, the runtime workflow, and Verification notes. Keep the body focused and short (aim for ≤ ~500 lines). Respect progressive disclosure: the YAML name+description always load, the SKILL.md body loads when the skill triggers, and references load only when the router points to them — so put routing in SKILL.md and depth in references.
-- `references/` — the documentation folder, organized BY TOPIC/CONCERN (one file per coherent concern). A reference may synthesize several sources, and one source may feed several references; do NOT mechanically emit one file per source.
-- `references/INDEX.md` — a start-here index listing every reference file with a one-line summary.
-- `references/topics.json` — topic metadata (schema below).
+- `SKILL.md`: YAML front matter with `name` and a trigger-rich `description`; a body with when-to-use triggers, a task-router table, the runtime workflow, and Verification notes. Keep the body focused and short (aim for ≤ ~500 lines). Respect progressive disclosure: the YAML name+description always load, the SKILL.md body loads when the skill triggers, and references load only when the router points to them, so put routing in SKILL.md and depth in references.
+- `references/`: the documentation folder, organized BY TOPIC/CONCERN (one file per coherent concern). A reference may synthesize several sources, and one source may feed several references; do NOT mechanically emit one file per source.
+- `references/INDEX.md`: a start-here index listing every reference file with a one-line summary.
+- `references/topics.json`: topic metadata (schema below).
 {attribution_files_line}
-- `{verifier_path}` — a small stdlib-only ground-truth verifier that checks structural invariants (every reference is in INDEX.md and has exactly one topics.json entry; cross-links resolve; each reference has its required sections) and greps the Pass-0 preserve-glossary terms against the shipped references; reference it from SKILL.md "Verification notes".
+- `{verifier_path}`: a small stdlib-only ground-truth verifier that checks structural invariants (every reference is in INDEX.md and has exactly one topics.json entry; cross-links resolve; each reference has its required sections) and greps the Pass-0 preserve-glossary terms against the shipped references; reference it from SKILL.md "Verification notes".
 Requested file set from the user (advisory; the set above is mandatory): {run.files_to_generate}.
 
 ## SKILL.md description and triggers
 - Make the `description` deliberately pushy and trigger-rich so the agent does not under-trigger the skill. Name the task AND concrete trigger phrases, tool/library names, and file types that should fire it EVEN WHEN the user never says the skill's name.
 - Frontmatter must be valid YAML for strict skill loaders. Use `name` as kebab-case matching the folder. Keep the rendered `description` at or below 1024 characters unless the target runtime documents a different limit. Use folded scalar YAML (`description: >-`) for multi-clause descriptions, especially descriptions containing colons, quotes, commas, paths, API names, file names, or negative-trigger boundaries. \
 Verify the frontmatter parses cleanly before claiming the skill package is loadable; move excess trigger detail into the body or references instead of overloading `description`.
-- Example shape (adapt, do not copy): "Use when <doing X> — <subtask a>, <subtask b>, ...; also fires when working with <concrete tool/library/file-type names>, even when the user never says \\"{run.skill_name}\\"."
+- Example shape (adapt, do not copy): "Use when <doing X>: <subtask a>, <subtask b>, ...; also fires when working with <concrete tool/library/file-type names>, even when the user never says \\"{run.skill_name}\\"."
 - Triggers to encode: {run.trigger_conditions}.
 - Trigger examples to use in tests: {run.example_tasks}.
 - Negative triggers / overlap boundaries to encode: {run.negative_triggers}.
@@ -394,7 +333,7 @@ Verify the frontmatter parses cleanly before claiming the skill package is loada
 
     if license_mode == "digest":
         schema_block = (
-            "## JSON schemas — use these shapes verbatim\n"
+            "## JSON schemas: use these shapes verbatim\n"
             + SOURCE_MAP_SCHEMA
             + "\n\n"
             + TOPICS_SCHEMA
@@ -402,7 +341,7 @@ Verify the frontmatter parses cleanly before claiming the skill package is loada
         )
     else:
         schema_block = (
-            "## JSON schema — use this shape verbatim (inspiration mode ships NO source-map.json)\n"
+            "## JSON schema: use this shape verbatim (inspiration mode ships NO source-map.json)\n"
             + TOPICS_SCHEMA
             + "\n"
         )
@@ -429,7 +368,7 @@ List any altered token and either revert it or justify it in the work log.
 ## Privacy and secret handling
 - {run.privacy_constraints}.
 - Memory-file assessment: inspect AGENTS.md and CLAUDE.md for skill routing, tool enablement, hooks, guardrails, and permission rules. Apply the memory-file policy above; unless explicitly approved, propose memory-file changes in the spec or final report instead of editing them.
-- This applies to EVERY file you create — references, metadata, examples, and the work log; never paste a real secret/token/credential into an example, and note any redaction.
+- This applies to EVERY file you create (references, metadata, examples, and the work log); never paste a real secret/token/credential into an example, and note any redaction.
 
 ## Final discoverability self-check
 - Confirm the SKILL.md `description` would trigger for the listed conditions even when the user does not name the skill.
@@ -437,16 +376,16 @@ List any altered token and either revert it or justify it in the work log.
 - Confirm `references/INDEX.md` and the SKILL.md task-router table give a clear start-here path into the docs.
 {claude_adaptation_note(run.target_agents, slug)}
 ## Tooling discipline (avoid needless approval prompts)
-- Create and edit EVERY file through {native_tools} — NOT by shelling out. Do not pipe or redirect into files or use ad-hoc shell utilities (`sed`, `awk`, `tee`, `echo >`, `Set-Content`, `>`/`>>`) to write or mutate files; those trigger repeated permission prompts and are error-prone.
+- Create and edit EVERY file through {native_tools}, NOT by shelling out. Do not pipe or redirect into files or use ad-hoc shell utilities (`sed`, `awk`, `tee`, `echo >`, `Set-Content`, `>`/`>>`) to write or mutate files; those trigger repeated permission prompts and are error-prone.
 - Prefer your native Read/search tools over shell `cat`/`grep` for inspection. Use the shell only when genuinely required (e.g., running the verifier script), and batch such commands.
 - This keeps edits reviewable and avoids interrupting me for approval on every file operation.
 
 ## Build in passes
 - Pass 0: extract the preserve-glossary from the sources (see Fidelity above).
 - Pass 1: organize references by topic, then draft SKILL.md (with the task-router table), every reference file, `references/topics.json`{pass1_sourcemap}, and the verifier script.
-- Pass 2: run the binary self-checks above — including the fidelity diff and the verifier script — and fix every gap before presenting. Report pass/fail per check.
+- Pass 2: run the binary self-checks above (including the fidelity diff and the verifier script) and fix every gap before presenting. Report pass/fail per check.
 - Pass 3 (for a complex or high-stakes skill): run the finished package past a second model (or this repo's Codex plugin) and reconcile any disagreement before presenting.
-{subagent_review_block}{parallelism_block}{ledger_block}{usage_block}
+{subagent_review_block}{parallelism_block}{ledger_block}
 ## Prompt/result logging for this run
 - Save the exact prompt you received to {prompt_archive_path}.
 - After completing the work, write a Markdown work log to {result_log_path} (include the preserve-glossary and the fidelity-diff results).

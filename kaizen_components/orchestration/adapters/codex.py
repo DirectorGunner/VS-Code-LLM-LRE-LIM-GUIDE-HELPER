@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+from kaizen_components.message_display import capture as owned_capture, text as owned_text
+from kaizen_components.orchestration.capability_display import availability as owned_availability
+
 from .codex_support import (
     API_KEY_FILE_ENV,
     APPROVAL_METHOD,
@@ -118,6 +122,7 @@ from .codex_schema_probe import (
     schema_capabilities_from_installed,
     schema_from_live_dump,
 )
+from ...paths import DATA_ROOT
 
 DENIED_MODEL_REQUIRED = "DENIED_MODEL_REQUIRED"
 
@@ -143,6 +148,7 @@ def probe_exact_capability(
     cmd: list[str] | tuple[str, ...],
     *,
     workspace_root: str | os.PathLike[str],
+    data_root: str | os.PathLike[str] | None = None,
     transport_id: str,
     timeout: float = 30.0,
     spawner: Callable[..., children.OwnedChild] | None = None,
@@ -154,10 +160,14 @@ def probe_exact_capability(
     The probe runs generated-schema safety, app-server initialize, model/list, config/read, and Windows
     readiness, then proves owned-child cleanup. Exact provider wire is intentionally discarded here:
     capability discovery has no durable run identity and must not require provider-capture persistence.
+    The probe's homes live beneath ``data_root``'s runtime folder (the process's project data root when
+    None); the source workspace is only the child's working directory.
     """
 
     direct = list(cmd)
     workspace = Path(workspace_root).resolve()
+    data_root_path = Path(data_root if data_root is not None else DATA_ROOT).resolve()
+    probe_runtime = data_root_path / "runtime" / "orchestration" / "runtime"
     if transport_id not in ("codex-cli", "codex-vscode") \
             or not direct \
             or any(not isinstance(value, str) or not value or "\x00" in value for value in direct) \
@@ -198,7 +208,7 @@ def probe_exact_capability(
         "provenance": provenance,
     }
     schema_command = direct[:-1] if direct[-1] == "app-server" else direct
-    schema_runtime = workspace / "AI" / "runtime" / "orchestration" / "runtime" / "codex-capability-schema"
+    schema_runtime = probe_runtime / "codex-capability-schema"
     adapter: CodexAdapter | None = None
     try:
         schema = schema_capabilities_from_installed(
@@ -214,9 +224,9 @@ def probe_exact_capability(
             recorder=lambda _event: None,
             logger=logger or (lambda _message: None),
             env=env,
-            codex_home=str(
-                workspace / "AI" / "runtime" / "orchestration" / "runtime" / "codex-capability"
-            ),
+            workspace_root=workspace,
+            data_root=data_root_path,
+            codex_home=str(probe_runtime / "codex-capability"),
             request_timeout=float(timeout),
             turn_timeout=float(timeout),
             schema_capabilities=schema,
@@ -226,7 +236,7 @@ def probe_exact_capability(
         if started.get("observe_only") is True:
             raise CodexAdapterError(
                 DENIED_CODEX_VERSION,
-                required_action="upgrade Codex to the supported app-server version floor",
+                required_action=word('runtime.orchestration.adapters.required_action.upgrade_codex_supported_app'),
             )
         models, config = adapter._probe_runtime_catalog()
         modes = permission_modes_for_capabilities(
@@ -257,7 +267,7 @@ def probe_exact_capability(
         if closed.get("status") != "OK" or closed.get("termination_proven") is not True:
             raise CodexAdapterError(
                 RUNTIME_CLEANUP_FAILED,
-                required_action="repair Codex owned-child cleanup before discovery",
+                required_action=word('runtime.orchestration.adapters.required_action.repair_codex_owned_child'),
             )
         adapter = None
         if not models:
@@ -267,7 +277,7 @@ def probe_exact_capability(
                 "availability": {
                     "state": "degraded",
                     "code": DENIED_MODEL_REQUIRED,
-                    "message": "Codex reported no exact selectable models.",
+                    "message": word('runtime.orchestration.adapters.answer.codex_reported_exact_selectable'),
                 },
                 "permission_modes": modes,
                 "provenance": provenance,
@@ -282,7 +292,7 @@ def probe_exact_capability(
             "permission_modes": modes,
             "provenance": provenance,
         }
-    except Exception as error:  # noqa: BLE001 -- capability discovery is a non-throwing API surface
+    except Exception as error:  # noqa: BLE001 (capability discovery is a non-throwing API surface)
         code = error.code if isinstance(error, CodexAdapterError) else DENIED_ENGINE_UNAVAILABLE
         return {
             **base,
@@ -290,7 +300,7 @@ def probe_exact_capability(
             "availability": {
                 "state": "unavailable",
                 "code": code,
-                "message": f"Codex exact capability probe failed ({type(error).__name__})",
+                "message": word('runtime.orchestration.adapters.answer.codex_exact_capability_probe', name=type(error).__name__),
             },
             "provenance": provenance,
         }
@@ -306,8 +316,8 @@ def installed_capability(
 ) -> dict[str, Any]:
     """Return the canonical capability descriptor from the non-turn installed-schema probe.
 
-    A schema pass is reported ``degraded`` rather than drivable because model/config, sandbox readiness,
-    and session-hook loading still run at ``open``. A schema failure is an exact fail-closed denial. The
+    A schema pass is reported ``degraded`` rather than drivable because model/config and sandbox
+    readiness still run at ``open``. A schema failure is an exact fail-closed denial. The
     installed 0.130 build lands on the bounded-read denial and therefore never starts app-server here.
     """
     base = {
@@ -321,15 +331,11 @@ def installed_capability(
     }
     try:
         caps = schema_capabilities_from_installed(codex_cmd, runtime_dir=runtime_dir)
-    except Exception as error:  # noqa: BLE001 -- capability discovery is a non-throwing API surface
+    except Exception as error:  # noqa: BLE001 (capability discovery is a non-throwing API surface)
         return {
             **base,
             "drivable": False,
-            "availability": {
-                "state": "unavailable",
-                "code": DENIED_ENGINE_UNAVAILABLE,
-                "message": f"Codex schema probe failed ({type(error).__name__})",
-            },
+            "availability": owned_availability(state="unavailable", code=DENIED_ENGINE_UNAVAILABLE, message=owned_text('daemon.availability.schema_failed', error_type=owned_capture(type(error).__name__))),
             "permission_modes": [],
             "warnings": ["No authenticated turn was started."],
         }
@@ -338,27 +344,16 @@ def installed_capability(
         return {
             **base,
             "drivable": False,
-            "availability": {
-                "state": "policy_gate_unavailable",
-                "code": DENIED_POLICY_GATE_UNAVAILABLE,
-                "message": f"Codex app-server is missing required methods: {', '.join(missing)}",
-            },
+            "availability": owned_availability(state="policy_gate_unavailable", code=DENIED_POLICY_GATE_UNAVAILABLE, message=owned_text('daemon.availability.missing_methods', methods=owned_capture(', '.join(missing)))),
             "permission_modes": [],
-            "warnings": ["Upgrade Codex before enabling driven sessions."],
+            "warnings": ["Upgrade Codex before enabling harness-driven sessions."],
         }
     modes = permission_modes_for_capabilities(caps)
     if not modes:
         return {
             **base,
             "drivable": False,
-            "availability": {
-                "state": "policy_gate_unavailable",
-                "code": DENIED_POLICY_GATE_UNAVAILABLE,
-                "message": (
-                    "Installed Codex cannot boundary-gate outside-workspace reads; PreToolUse remains "
-                    "defense-in-depth and cannot substitute for readOnly.access/workspaceWrite.readOnlyAccess"
-                ),
-            },
+            "availability": owned_availability(state="policy_gate_unavailable", code=DENIED_POLICY_GATE_UNAVAILABLE, message=owned_text('daemon.availability.bounded_reads')),
             "permission_modes": [],
             "warnings": [
                 "Upgrade to a Codex app-server build with bounded read access. Full remains unsupported."
@@ -367,20 +362,13 @@ def installed_capability(
     warnings = ["Full is unavailable because it cannot preserve the invariant floor."]
     if "agent" not in modes:
         warnings.append(
-            "Agent is unavailable: this Codex build declares no PostToolUse command hook, so a "
-            "mutation-capable turn cannot be post-attested."
-            if not caps.get("post_tool_command_hook") else
             "Agent is unavailable: this platform exposes no sandbox readiness probe, so a "
             "mutation-capable turn cannot pass the containment gate."
         )
     return {
         **base,
         "drivable": False,
-        "availability": {
-            "state": "degraded",
-            "code": "DENIED_ENGINE_DEGRADED",
-            "message": "Schema safety passed; runtime model/config, sandbox readiness, and hook loading validate at start",
-        },
+        "availability": owned_availability(state="degraded", code="DENIED_ENGINE_DEGRADED", message=owned_text('daemon.availability.schema_passed')),
         "permission_modes": modes,
         "warnings": warnings,
     }

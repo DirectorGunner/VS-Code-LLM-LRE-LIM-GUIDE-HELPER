@@ -1,285 +1,444 @@
-"""Authoritative module ownership for the canonical test runner's explicit lanes."""
+"""Lane ownership for tests/run_tests.py: every test module and the lane that runs it."""
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
-
-TEST_ROOT = Path(__file__).resolve().parent
-
 LANE_DESCRIPTIONS = {
-    "core": "fast deterministic unit, static, schema, and contract tests (default)",
-    "platform": "bounded Windows/POSIX filesystem, process, installer, and transport contracts",
-    "slow": "subprocess-heavy, concurrency, timeout, benchmark, and integration tests (explicit only)",
-    "live": "provider and live-service tests (explicit only; individual environment gates still apply)",
-    "extension": "unreleased extension foundation tests (local explicit only)",
+    "core": "control-record and unit modules over in-memory test_ tables and small scratch files (default)",
+    "platform": "vector shard, transcript and knowledge graph browser modules that build shards, files, pages and links under the run root",
 }
 
-CORE_MODULES = {
-    "test_apply_evidence",
-    "test_artifact_cache",
-    "test_aux",
-    "test_claude_sdk_adapter",
-    "test_claude_worker_protocol",
-    "test_code_line_audit",
-    "test_code_vectors_scope",
-    "test_code_vectors_cli",
-    "test_code_vector_config",
-    "test_code_audit_rules",
-    "test_code_audit_cli",
-    "test_code_audit_reviewer",
-    "test_code_audit_projection",
-    "test_code_audit_typescript",
-    "test_context_minify",
-    "test_contract_contextifier",
-    "test_continuation",
-    "test_contract_lint",
-    "test_connection_service",
-    "test_conversation_service",
-    "test_diff_snapshots",
-    "test_fixture_isolation",
-    "test_fleet_reducers",
-    "test_history_service",
-    "test_import_guard",
-    "test_local_model_io",
-    "test_local_runtime_pointer",
-    "test_legacy_test_exclusion",
-    "test_model_io",
-    "test_model_pins",
-    "test_orchestration_modes",
-    "test_output",
-    "test_policy",
-    "test_provider_io",
-    "test_retired_product_absence",
-    "test_redaction",
-    "test_repository_structure",
-    "test_release_cleanup",
-    "test_release_validation",
-    "test_schema",
-    "test_security_hardening",
-    "test_capability_snapshot_read",
-    "test_session_artifacts",
-    "test_session_reads",
-    "test_skill_ops",
-    "test_skill_management",
-    "test_skill_publication",
-    "test_assembly_retirement",
-    "test_streaming",
-    "test_test_runner",
-    "test_retained_test_data",
-    "test_release_validation",
-    "test_validate_dco",
-    "test_vectors",
-    "test_workspace_code_audit",
-    "test_workflow_static",
-    "test_workflow_control",
-    "test_workflow_history",
-    "test_workflow_service",
-    "test_yt_transcript",
-}
+RECORDS_MODULES = (
+    "records.test_language_metadata",
+    "records.test_language_inventory",
+    "records.test_manage_languages_map",
+    "records.test_vector_funnel_language",
+    "records.test_pack_data",
+    "records.test_vector_build_language",
+    "records.test_backend_messages",
+    "records.test_monitor_messages",
+    "records.test_model_monitor_stop",
+    "records.test_integrity_messages",
+    "records.test_projection_messages",
+    "records.test_shared_residual",
+    "records.test_machine_messages",
+    "records.test_source_workflow",
+    "records.test_generation_messages",
+    "records.test_setup_python_language",
+    "records.test_installer_catalogue",
+    "records.test_installer_powershell",
+    "records.test_installer_bash",
+    "records.test_installer_cmd",
+    "records.test_publication_messages",
+    "records.test_source_messages",
+    "records.test_capability_store_language",
+    "records.test_bootstrap_messages",
+    "records.test_allocation_messages",
+    "records.test_retained_messages",
+    "records.test_code_classification",
+    "records.test_reviewer_errors",
+    "records.test_control_language",
+    "records.test_control_storage",
+    "records.test_audit_errors",
+    "records.test_fleet_messages",
+    "records.test_launcher_console",
+    "records.test_doctrine_authoring",
+    "records.test_transcript_display",
+    "records.test_vector_runtime",
+    "records.test_vector_selection",
+    "records.test_retry_display",
+    "records.test_database_language",
+    "records.test_completion_language",
+    "records.test_restore_display",
+    "records.test_model_catalog_language",
+    "records.test_neutral_language",
+    "records.test_restore_language",
+    "records.test_payload_display",
+    "records.test_source_language",
+    "records.test_pii_language",
+    "records.test_hash_language",
+    "records.test_model_root_language",
+    "records.test_denial_display",
+    "records.test_lane_messages",
+    "records.test_graph_invariant_language",
+    "records.test_rollback_messages",
+    "records.test_recovery_messages",
+    "records.test_launch_messages",
+    "records.test_guard_language",
+    "records.test_discovery_language",
+    "records.test_template_authority",
+    "records.test_template_validation",
+    "records.test_test_timing",
+    "records.test_provider_messages",
+    "records.test_campaign_helpers",
+    "records.test_campaign_validation",
+    "records.test_reprose_settings_language",
+    "records.test_evidence_language",
+    "records.test_path_language",
+    "records.test_specification_language",
+    "records.test_schema_language",
+    "records.test_core_recovery",
+    "records.test_adapter_messages",
+    "records.test_session_messages",
+    "records.test_session_intake",
+    "records.test_session_lifecycle",
+    "records.test_operation_messages",
+    "records.test_record_messages",
+    "records.test_annotation_proximity",
+    "records.test_answers",
+    "records.test_approvals",
+    "records.test_blocker_evaluations",
+    "records.test_bootstrap_sync",
+    "records.test_campaign_groups",
+    "records.test_cited_files",
+    "records.test_claude_import",
+    "records.test_claude_structure",
+    "records.test_code_relocations",
+    "records.test_codex_import",
+    "records.test_codex_structure",
+    "records.test_completion",
+    "records.test_create_leaves",
+    "records.test_delegation",
+    "records.test_delegation_check",
+    "records.test_delegation_conversion",
+    "records.test_delegation_purge",
+    "records.test_delegation_reads",
+    "records.test_delegation_surface",
+    "records.test_design_specs",
+    "records.test_design_specs_reconcile",
+    "records.test_design_specs_recovery",
+    "records.test_draft_verbs",
+    "records.test_draft_check",
+    "records.test_draft_promote",
+    "records.test_run_completion",
+    "records.test_batch_abandon_revise",
+    "records.test_lint_record",
+    "records.test_test_run_targets",
+    "records.test_task_search_status",
+    "records.test_endpoint_probe",
+    "records.test_evidence_domains",
+    "records.test_evidence_receipts",
+    "records.test_evidence_surface",
+    "records.test_generation_prune",
+    "records.test_goal_work",
+    "records.test_gotcha_permission",
+    "records.test_harness_status",
+    "records.test_help_colors",
+    "records.test_source_sync",
+    "records.test_import_integrity",
+    "records.test_import_reads",
+    "records.test_import_schema",
+    "records.test_intake",
+    "records.test_intake_evidence",
+    "records.test_intake_parser",
+    "records.test_intake_store",
+    "records.test_json_text",
+    "records.test_lab_cases",
+    "records.test_language_packs",
+    "records.test_language_pools",
+    "records.test_startup_pools",
+    "records.test_catalogue_validation",
+    "records.test_catalogue_metadata",
+    "records.test_language_references",
+    "records.test_spanish_language",
+    "records.test_translated_payloads",
+    "records.test_language_choices",
+    "records.test_language_output",
+    "records.test_error_display",
+    "records.test_graph_language",
+    "records.test_bootstrap_language",
+    "records.test_runtime_language_messages",
+    "records.test_boundary_messages",
+    "records.test_daemon_language",
+    "records.test_daemon_requests",
+    "records.test_daemon_availability",
+    "records.test_daemon_profiles",
+    "records.test_daemon_sessions",
+    "records.test_codex_channel",
+    "records.test_planning_language_messages",
+    "records.test_campaign_cli", "records.test_engine_messages",
+    "records.test_campaign_messages",
+    "records.test_lesson_records",
+    "records.test_plan_abandon",
+    "records.test_plan_design_specs",
+    "records.test_plan_doctrine_ids",
+    "records.test_plan_read_memory",
+    "records.test_plan_revision_archive",
+    "records.test_plan_states",
+    "records.test_plan_types",
+    "records.test_plan_work_files",
+    "records.test_program_abandon",
+    "records.test_program_order",
+    "records.test_purges",
+    "records.test_blocker_purge",
+    "records.test_reads",
+    "records.test_record_modules",
+    "records.test_rehash",
+    "records.test_schema_document",
+    "records.test_session_campaign_storage",
+    "records.test_situation_delegations",
+    "records.test_situation_report",
+    "records.test_skill_core_language",
+    "records.test_skill_links",
+    "records.test_skill_metadata",
+    "records.test_spec_backup",
+    "records.test_targets",
+    "records.test_task_actions",
+    "records.test_task_batch",
+    "records.test_task_delete",
+    "records.test_task_order",
+    "records.test_task_revise",
+    "records.test_terminal_answers",
+    "records.test_text_limits",
+    "records.test_title_target_limits",
+    "records.test_transaction_cleanup",
+    "records.test_unanswered_questions",
+    "records.test_work_allocation_prune",
+)
 
-PLATFORM_MODULES = {
-    "test_children",
-    "test_claude_runtime_setup",
-    "test_codex_observed_hooks",
-    "test_composer_profile_store",
-    "test_installer_claude_runtime",
-    "test_installer_sh_static",
-    "test_installer_static",
-    "test_installer_repairs",
-    "test_import_read_purity",
-    "test_loopback_transport",
-    "test_model_catalog",
-    "test_otel_rx",
-    "test_p0_transport_integration",
-    "test_proposal_executor",
-    "test_provider_targets",
-    "test_provider_transport",
-    "test_transcript_research",
-    "test_workspace_path_authority",
-    "test_workspace_allocation",
-    "test_yt_transcript_migration",
-}
+DATABASE_EXPLORER_CORE_MODULES = (
+    "database_explorer.test_catalog_model",
+    "database_explorer.test_catalog_pane",
+    "database_explorer.test_column_kinds",
+    "database_explorer.test_engine_selection",
+    "database_explorer.test_engine_sqlite",
+    "database_explorer.test_explorer_commands",
+    "database_explorer.test_explorer_recent",
+    "database_explorer.test_explorer_settings",
+    "database_explorer.test_explorer_theme",
+    "database_explorer.test_explorer_window",
+    "database_explorer.test_inspector_pane",
+    "database_explorer.test_jump_box",
+    "database_explorer.test_record_projection",
+    "database_explorer.test_rows_model",
+    "database_explorer.test_schema_pane",
+)
 
-SLOW_MODULES = {
-    "test_agent_runs",
-    "test_approval_broker",
-    "test_backend_registry",
-    "test_backends",
-    "test_bench_smoke",
-    "test_claude_runtime",
-    "test_cli_wiring",
-    "test_code_vectors_storage",
-    "test_code_vectors_runtime",
-    "test_code_vectors_reset",
-    "test_codex_adapter",
-    "test_comfy_mcp",
-    "test_comfy_runtime",
-    "test_comfyui",
-    "test_control_http",
-    "test_db_backup",
-    "test_db_retry",
-    "test_dedup",
-    "test_diff_approval",
-    "test_dispatch",
-    "test_doc_examples",
-    "test_fleet_authoritative",
-    "test_fleet_coordination",
-    "test_fleet_core",
-    "test_fleet_hub",
-    "test_fleet_metrics",
-    "test_fleet_ops",
-    "test_governed_mode",
-    "test_hooked_governor",
-    "test_input_hardening",
-    "test_integration_chains",
-    "test_irl_ops",
-    "test_judge",
-    "test_lab_misc_ops",
-    "test_learning_ops",
-    "test_local_llm_adapter",
-    "test_migration_ops",
-    "test_mirror",
-    "test_mode_profiles",
-    "test_model_candidates",
-    "test_model_monitor",
-    "test_model_monitor_gui",
-    "test_multimodel_vectors",
-    "test_observed_claude_hooks",
-    "test_op_coverage",
-    "test_output_validate",
-    "test_pii_scan",
-    "test_plan_packet_ops",
-    "test_policy_ops",
-    "test_pytorch",
-    "test_quality_ops",
-    "test_reconcile",
-    "test_records",
-    "test_remote_dispatch",
-    "test_report_ops",
-    "test_reports",
-    "test_retrieval",
-    "test_search_escaping",
-    "test_session_artifact_flow",
-    "test_session_drive",
-    "test_session_records",
-    "test_skill_context",
-    "test_supervisor",
-    "test_tool_gateway",
-    "test_transformers_backend",
-    "test_vector_funnel_lifecycle",
-    "test_vendor_supervisor",
-}
+RULES_MODULES = (
+    "test_machine_identity",
+    "test_source_attributes",
+    "records.test_authored_workflow",
+    "test_database_scope_reads",
+    "records.test_generated_report_routes",
+    "records.test_manage_help",
+    "records.test_instruction_retirement",
+    "records.test_rules_surface",
+    "records.test_rule_deletion",
+    "records.test_published_import",
+    "records.test_instruction_preservation",
+    "records.test_source_migration",
+    "records.test_application_selection", "records.test_item_authoring", "records.test_item_integrity",
+    "records.test_item_sync", "records.test_item_layout", "records.test_item_queries", "records.test_publication_engine",
+    "records.test_manifest_publication",
+    "records.test_empty_planning",
+    "records.test_portable_publication",
+    "records.test_publication_recovery",
+    "records.test_publication_cutover", "test_preserved_document",
+    "records.test_document_moves",
+    "records.test_machine_rule_runtime",
+    "records.test_published_generation",
+    "records.test_machine_publication",
+    "records.test_doctrine_authoring_schema", "records.test_item_drafts", "records.test_publication_journal",
+    "test_authored_hashes", "test_exact_packets", "test_item_references", "test_machine_rule_sources",
+    "test_portable_discovery", "test_portable_metadata", "test_source_ownership", "test_structural_sources",
+    "test_document_operations", "test_disclosure_render", "test_item_comparison", "test_machine_rule_selection",
+    "test_bootstrap_template",
+)
 
-LIVE_MODULES = {
-    "test_backends_live",
-    "test_claude_live",
-    "test_codex_live",
-    "test_comfyui_live",
-    "test_model_integration",
-    "test_observed_claude_live",
-    "test_session_artifacts_live",
-}
+KNOWLEDGE_GRAPH_CORE_MODULES = (
+    "knowledge_graph.test_benchmark",
+    "knowledge_graph.test_folders",
+    "knowledge_graph.test_frames",
+    "knowledge_graph.test_wiki",
+    "knowledge_graph.test_dependencies",
+    "knowledge_graph.test_evidence",
+    "knowledge_graph.test_inputs",
+    "knowledge_graph.test_page",
+    "knowledge_graph.test_project",
+    "knowledge_graph.test_publication",
+    "knowledge_graph.test_reads",
+    "knowledge_graph.test_registration",
+    "knowledge_graph.test_viewer_folders",
+    "knowledge_graph.test_resolver",
+    "knowledge_graph.test_source_policy",
+    "knowledge_graph.test_store",
+)
 
-LIVE_EXTRA_SELECTORS = {
-    "test_session_drive.LiveDrivenSmokeTest",
-    "test_streaming.LiveOllamaStreamingTest",
-}
+KNOWLEDGE_GRAPH_PLATFORM_MODULES = ("knowledge_graph.test_browser", "knowledge_graph.test_view")
 
-# Selectors pulled INTO core out of a slow module, the same shape LIVE_EXTRA_SELECTORS uses to pull
-# a class out of test_session_drive. Plan items 2.1 and 2.6 had every proof inside a SLOW module, so
-# "the core lane is green" was zero evidence for either. Promoting the modules wholesale was measured
-# and rejected: test_cli_wiring 90.7s, test_op_coverage 53.5s, test_db_backup 41.8s, i.e. +81% on a
-# 231s lane. These four selectors carry the proofs and cost 3.4s together (the two parity classes
-# 0.001s, the coverage matrix 0.444s, the schema proof 2.919s), so core gains the evidence at +1.5%.
-#
-# What stays slow, so no claim reads wider than its evidence: the CLI dispatch matrix over every op
-# (test_cli_wiring.DispatchTest) and the hermetic op-surface smoke (test_op_coverage's other two
-# tests) are subprocess-per-op by construction, and 2.3/2.4/2.4a/2.7's restore, rollback and terminal
-# drills are the rest of test_db_backup. Those items must be claimed with `--lane slow` or a named
-# selector, never with "core lane green".
-CORE_EXTRA_SELECTORS = {
-    "test_cli_wiring.ParityTest",
-    "test_cli_wiring.RegistryParityTest",
-    "test_op_coverage.OpCoverageTest.test_every_alias_op_is_exercised_by_the_suite",
-    "test_db_backup.BackupWithoutSchemaAdvancementTest",
-}
+REPROSE_MODULES = (
+    "reprose.test_conformance_structure",
+    "reprose.test_conformance_pipeline",
+    "reprose.test_conformance_refresh",
+    "reprose.test_conformance_deployment_passes",
+    "reprose.test_conformance_example_order",
+    "reprose.test_current_campaign",
+    "reprose.test_campaign_adjustment_boundaries",
+    "reprose.test_codex_home_environment",
+    "reprose.test_conformance_retirement_merge",
+    "reprose.test_conformance_output_merge",
+    "reprose.test_conformance_entrypoint_body",
+    "reprose.test_conformance_metadata",
+    "reprose.test_conformance_splitting",
+    "reprose.test_conformance_clutter",
+    "reprose.test_conformance_review_fixes",
+    "reprose.test_conformance_application",
+    "reprose.test_conformance_session",
+    "reprose.test_conformance_provider",
+    "reprose.test_decompose_scope",
+    "reprose.test_conformance_gui",
+    "reprose.test_conformance_naming",
+    "reprose.test_conformance_defects",
+    "reprose.test_conformance_code_language",
+    "reprose.test_conformance_navigation",
+    "reprose.test_conformance_skill_profile",
+    "reprose.test_conformance_templates",
+    "reprose.test_conformance_campaign",
+    "reprose.test_ai_controller_accounting",
+    "reprose.test_annotated_declarations",
+    "reprose.test_background_interruption",
+    "reprose.test_background_startup",
+    "reprose.test_bootstrap_refusal",
+    "reprose.test_call_context",
+    "reprose.test_campaign_bounds",
+    "reprose.test_campaign_database",
+    "reprose.test_campaign_launch",
+    "reprose.test_campaign_layout",
+    "reprose.test_campaign_lifecycle",
+    "reprose.test_campaign_roots",
+    "reprose.test_campaign_listing",
+    "reprose.test_candidate_content",
+    "reprose.test_child_admission",
+    "reprose.test_completion_reprocessing",
+    "reprose.test_content_activation",
+    "reprose.test_content_catalog",
+    "reprose.test_content_ranges",
+    "reprose.test_content_repair_targets",
+    "reprose.test_content_runner_identity",
+    "reprose.test_content_templates",
+    "reprose.test_context_forms",
+    "reprose.test_controller_admission",
+    "reprose.test_controller_claim_guard",
+    "reprose.test_controller_commands",
+    "reprose.test_controller_presence",
+    "reprose.test_controller_readiness",
+    "reprose.test_controller_terminology",
+    "reprose.test_cross_provider_join",
+    "reprose.test_declaration_type_keywords",
+    "reprose.test_default_phrasings",
+    "reprose.test_discovery",
+    "reprose.test_encoding_drift",
+    "reprose.test_file_assessment",
+    "reprose.test_file_outcome_supervision",
+    "reprose.test_filler_boundaries",
+    "reprose.test_first_campaign_skill",
+    "reprose.test_general_literals",
+    "reprose.test_historical_replay",
+    "reprose.test_launch_reconciliation",
+    "reprose.test_launcher_binding",
+    "reprose.test_launcher_interrupted",
+    "reprose.test_launcher_job",
+    "reprose.test_launcher_refusal",
+    "reprose.test_launcher_transaction",
+    "reprose.test_live_call_activity",
+    "reprose.test_meaning_words",
+    "reprose.test_modal_classes",
+    "reprose.test_monitor_ai_controller",
+    "reprose.test_monitor_call_counts",
+    "reprose.test_monitor_close",
+    "reprose.test_monitor_read_failure",
+    "reprose.test_monitor_settings",
+    "reprose.test_monitor_spans",
+    "reprose.test_negation_idioms",
+    "reprose.test_negative_compounds",
+    "reprose.test_nested_link_spans",
+    "reprose.test_numeric_legend",
+    "reprose.test_operator_articles",
+    "reprose.test_parenthetical_declarators",
+    "reprose.test_parenthetical_prose",
+    "reprose.test_permission_voice",
+    "reprose.test_pragma_default",
+    "reprose.test_preserved_repetition",
+    "reprose.test_prose_abbreviations",
+    "reprose.test_prose_eligibility",
+    "reprose.test_prose_punctuation",
+    "reprose.test_provider_controller",
+    "reprose.test_provider_executable",
+    "reprose.test_provider_interruption",
+    "reprose.test_provider_role_settings",
+    "reprose.test_punctuation_submission",
+    "reprose.test_quoted_literal_pairing",
+    "reprose.test_recovery_action",
+    "reprose.test_reference_prose",
+    "reprose.test_repair_findings",
+    "reprose.test_replay_recovery",
+    "reprose.test_runner_archive_interruption",
+    "reprose.test_runner_characters",
+    "reprose.test_runner_cleanup",
+    "reprose.test_runner_launch",
+    "reprose.test_runner_prelint",
+    "reprose.test_runtime_settings",
+    "reprose.test_scheduler_processes",
+    "reprose.test_semantic_recasts",
+    "reprose.test_semantic_units",
+    "reprose.test_session_archive",
+    "reprose.test_settings",
+    "reprose.test_span_aliases",
+    "reprose.test_preparation_generalization",
+        "reprose.test_fidelity_review",
+        "reprose.test_fidelity_evaluation",
+    "reprose.test_stop_idle",
+    "reprose.test_supervision_policy",
+    "reprose.test_supervisor_settings",
+    "reprose.test_table_deprecation",
+    "reprose.test_table_queue_prose",
+    "reprose.test_table_value_clause",
+    "reprose.test_template_authoring",
+    "reprose.test_template_generality",
+    "reprose.test_timestamp_filler",
+    "reprose.test_two_passes",
+    "reprose.test_unit_runners",
+    "reprose.test_write_containment",
+)
 
-EXTENSION_MODULES = {
-    "extension.test_build_vsix",
-}
+CORE_MODULES = RECORDS_MODULES + DATABASE_EXPLORER_CORE_MODULES + RULES_MODULES + ("test_doctrine_documents", "test_doctrine_markdown",
+                                                                   "test_framework_rules", "test_gui_leaves",
+                                                                   "test_audit_bindings", "test_audit_data_folders", "test_pyrefly_check", "test_typescript_check",
+                                                                   "test_model_availability", "test_runtime_process_gate",
+                                                                   "test_path_roots", "test_project_selection",
+                                                                   "test_project_head", "test_project_check",
+                                                                   "test_project_registry", "test_project_initialize", "test_project_vscode",
+                                                                   "test_configuration_overlay", "test_project_schema",
+                                                                   "test_project_children", "test_project_runtime",
+                                                                   "test_path_display", "test_work_containment")
+CORE_MODULES += KNOWLEDGE_GRAPH_CORE_MODULES + REPROSE_MODULES + ("test_lane_manifest",)
 
+PLATFORM_MODULES = ("database_explorer.test_engine_turso", "test_vector_profile_prune", "test_vector_test_embeds", "test_vector_generation",
+                    "test_yt_transcript") + KNOWLEDGE_GRAPH_PLATFORM_MODULES
 
-def root_test_modules() -> set[str]:
-    """Return root test modules; nested extension tests remain explicitly owned."""
-    return {path.stem for path in TEST_ROOT.glob("test_*.py")}
+LANES = {"core": CORE_MODULES, "platform": PLATFORM_MODULES}
 
 
 def lane_modules(name: str) -> tuple[str, ...]:
-    """Resolve a lane to sorted unittest module selectors."""
-    configured = {
-        "core": CORE_MODULES,
-        "platform": PLATFORM_MODULES,
-        "slow": SLOW_MODULES,
-        "live": LIVE_MODULES,
-        "extension": EXTENSION_MODULES,
-    }
-    selected = configured[name]
-    if name == "live":
-        selected = selected | LIVE_EXTRA_SELECTORS
-    if name == "core":
-        selected = selected | CORE_EXTRA_SELECTORS
-    return tuple(sorted(selected))
+    """Answer one lane's module selectors, relative to the tests directory, in sorted order."""
+    return tuple(sorted(LANES[name]))
 
 
-def _undeclared_selectors(selectors: set[str]) -> list[str]:
-    """``module.Class`` or ``module.Class.method`` selectors whose source no longer declares them."""
-    absent = []
-    for selector in sorted(selectors):
-        module, _, rest = selector.partition(".")
-        source = TEST_ROOT / f"{module}.py"
-        text = source.read_text(encoding="utf-8") if source.is_file() else ""
-        class_name, _, method = rest.partition(".")
-        declared = bool(text) and f"class {class_name}(" in text
-        if declared and method:
-            declared = f"def {method}(" in text
-        if not declared:
-            absent.append(selector)
-    return absent
+def discovered_modules() -> tuple[str, ...]:
+    """List source test modules without importing tests or allocating fixtures."""
+    root = Path(__file__).resolve().parent
+    return tuple(sorted(path.relative_to(root).with_suffix("").as_posix().replace("/", ".")
+                        for path in root.rglob("test_*.py") if path.is_file()))
 
 
-def validate_manifest() -> None:
-    """Fail if root ownership is missing, overlapping, or references a missing module."""
-    explicit = {
-        "core": CORE_MODULES,
-        "platform": PLATFORM_MODULES,
-        "slow": SLOW_MODULES,
-        "live": LIVE_MODULES,
-        "extension": EXTENSION_MODULES & root_test_modules(),
-    }
-    names = tuple(explicit)
-    for index, left in enumerate(names):
-        for right in names[index + 1:]:
-            overlap = explicit[left] & explicit[right]
-            if overlap:
-                raise RuntimeError(f"test lane overlap {left}/{right}: {sorted(overlap)}")
-    configured_root = set().union(*explicit.values())
-    missing = root_test_modules() - configured_root
-    if missing:
-        raise RuntimeError(f"test lane modules are unclassified: {sorted(missing)}")
-    unknown = configured_root - root_test_modules()
-    if unknown:
-        raise RuntimeError(f"test lane modules do not exist: {sorted(unknown)}")
-    nested_missing = [
-        selector for selector in EXTENSION_MODULES
-        if selector not in root_test_modules() and not (TEST_ROOT / Path(*selector.split(".")).with_suffix(".py")).is_file()
-    ]
-    if nested_missing:
-        raise RuntimeError(f"nested test lane modules do not exist: {nested_missing}")
-    for lane, selectors in (("live", LIVE_EXTRA_SELECTORS), ("core", CORE_EXTRA_SELECTORS)):
-        absent = _undeclared_selectors(selectors)
-        if absent:
-            raise RuntimeError(f"{lane} test selectors do not exist: {absent}")
-
-
-validate_manifest()
+def manifest_findings(discovered=None, lanes=None) -> list[str]:
+    """Report omissions, stale names and duplicate ownership before a lane runs."""
+    discovered = set(discovered_modules() if discovered is None else discovered)
+    lanes = LANES if lanes is None else lanes
+    counts = Counter(module for modules in lanes.values() for module in modules)
+    findings = [f"unregistered test module: {name}" for name in sorted(discovered - counts.keys())]
+    findings += [f"lane member without a test file: {name}" for name in sorted(counts.keys() - discovered)]
+    findings += [f"test module occurs {count} times in lanes: {name}" for name, count in sorted(counts.items()) if count != 1]
+    return findings

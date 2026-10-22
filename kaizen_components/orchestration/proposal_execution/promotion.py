@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+from pathlib import Path
+
 from .recovery_and_validation import ProposalExecutorRecoveryAndValidation
 from ..proposal_executor_support import (
     Mapping,
@@ -14,8 +17,13 @@ from ..proposal_executor_support import (
     json,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.proposal_executor_shared import WorkspaceProposalExecutorShared
+else:
+    WorkspaceProposalExecutorShared = object
 
-class ProposalExecutorPromotion:
+
+class ProposalExecutorPromotion(WorkspaceProposalExecutorShared):
 
     def _promote_staged(self, item: _StagedFile) -> None:
         try:

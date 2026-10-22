@@ -29,7 +29,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import IO, Any, Iterator
 
 
 MAX_AUTHORITY_BYTES = 64 * 1024 * 1024
@@ -79,8 +79,8 @@ class StableRead:
 class WorkspaceProcessLock:
     """One nonblocking OS byte-range/flock held until explicit close."""
 
-    def __init__(self, handle: object) -> None:
-        self._handle = handle
+    def __init__(self, handle: IO[bytes]) -> None:
+        self._handle: IO[bytes] | None = handle
         self._closed = False
 
     def close(self) -> None:
@@ -91,11 +91,33 @@ class WorkspaceProcessLock:
         if handle is None:
             return
         try:
-            from .claude_runtime import _release_file_lock
-
             _release_file_lock(handle)
         finally:
             handle.close()
+
+
+def _try_file_lock(handle: Any) -> None:
+    handle.seek(0)
+    if os.name == "nt":
+        import msvcrt
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _release_file_lock(handle: Any) -> None:
+    handle.seek(0)
+    if os.name == "nt":
+        import msvcrt
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _identity(info: os.stat_result) -> FileIdentity:
@@ -381,4 +403,29 @@ class _WindowsApi:
 
 
 
-__all__ = tuple(name for name in globals() if not name.startswith("__"))
+__all__ = [
+    "FileIdentity",
+    "MAX_AUTHORITY_BYTES",
+    "MAX_RELATIVE_BYTES",
+    "MAX_RELATIVE_PARTS",
+    "Path",
+    "StableRead",
+    "WorkspacePathError",
+    "WorkspaceProcessLock",
+    "_SHA256",
+    "_WindowsApi",
+    "_WindowsHandleError",
+    "_WorkspaceRecoveryRequired",
+    "_bound",
+    "_directory",
+    "_identity",
+    "_read_fd",
+    "_regular",
+    "_relative_parts",
+    "_try_file_lock",
+    "contextmanager",
+    "hashlib",
+    "os",
+    "secrets",
+    "threading",
+]

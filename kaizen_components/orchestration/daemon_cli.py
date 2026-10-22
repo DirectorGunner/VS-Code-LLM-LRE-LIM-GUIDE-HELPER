@@ -1,17 +1,16 @@
-"""``kaizen.py daemon`` subcommand (v8 M1 runtime; M14 control verbs).
+"""``kaizen.py daemon`` subcommand.
 
 ``daemon run`` starts the per-workspace supervisor (single-instance, boot orphan-sweep,
-loopback control channel, owned children); ``daemon status`` is a loopback client. The M14
-control verbs -- ``steer``, ``approve``, ``cancel``, ``attach``, ``dispatch-poll``,
-``orchestrate`` -- are ALSO thin loopback clients (they resolve the control token like
+loopback control channel, owned children); ``daemon status`` is a loopback client. The live
+control verbs (``steer``, ``approve``, ``cancel``, ``attach``, ``dispatch-poll``,
+``orchestrate``) are ALSO thin loopback clients (they resolve the control token like
 ``status`` and send one JSON-lines request to the live daemon; a clean 'not running' payload
 when no daemon listens, never a traceback). These are the open-source, user-controlled ingress
-the Control-Ingress invariant mandates and the real F4 prerequisite (plan §D).
+the Control-Ingress invariant mandates.
 
-NONE of these verbs is an operation code in ``args.ALIASES``/``REGISTRY``: the daemon is a
-long-lived process manager, not a record verb, so it sits OUTSIDE the public op-coverage matrix
-by design (documented daemon rationale, plan §4). The D7 ``remote-dispatch`` op IS the public
-record verb; these subcommands are its live loopback drivers.
+None of these verbs is a SAVMI leaf: the daemon is a long-lived process manager, not a record
+verb, so it sits outside the SAVMI command map by design. These subcommands are the live loopback
+drivers for the remote dispatch engine.
 
 ``run`` accepts ``--exit-after-boot`` (an undocumented test seam): boot + sweep + exit,
 so a CLI-level test can exercise the invariant without backgrounding a live daemon.
@@ -24,8 +23,14 @@ import json
 import os
 import sys
 from pathlib import Path
+from functools import partial
 
-from ..output import emit, emit_error
+from ..output import emit_error_warned, emit_warned
+from ..denials import KaizenDenied
+from ..paths import shown_error
+from kaizen_components.denial_display import render_denial
+from ..savmi.catalogue import active_language, json_requested, word
+from .daemon_language import HelpRequested, build_parser, flag_word, selected_help
 
 # `session events` long-polls up to SESSION_LONG_POLL_MAX_S (25s) server-side; the loopback client
 # timeout MUST exceed that (send_control default is ~5s) or a legitimate long-poll would time out on the
@@ -38,142 +43,50 @@ def _load_answers_file(path: str) -> dict[str, object]:
     """Read one bounded UTF-8 JSON object for requestUserInput answer transport."""
     raw = Path(path).read_bytes()
     if len(raw) > _ANSWERS_FILE_MAX_BYTES:
-        raise ValueError("answers file exceeds 256 KiB")
+        raise ValueError(word("daemon.answers.size"))
     value = json.loads(raw.decode("utf-8"))
     if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
-        raise ValueError("answers file must contain a JSON object with string question ids")
+        raise ValueError(word("daemon.answers.shape"))
     return value
 
 
 def build_daemon_parser() -> argparse.ArgumentParser:
-    """Returns the fully-populated top-level `daemon` argparse parser (run/status + M14 control verbs + H0 session subtree + hooks subtree). Low priority; signature self-describing."""
-    parser = argparse.ArgumentParser(
-        prog="kaizen.py daemon",
-        description="Kaizen supervisor daemon: owns vendor children truthfully (M1); live control verbs (M14).",
-        allow_abbrev=False,
-    )
-    common = argparse.ArgumentParser(add_help=False)
-    # Keep --json valid after any subcommand without letting an omitted inner copy overwrite an
-    # explicitly true outer value. argparse.SUPPRESS leaves the earlier parser's value untouched.
-    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
-                        help="emit machine-readable JSON")
-    sub = parser.add_subparsers(dest="daemon_command")
-    run = sub.add_parser("run", parents=[common], help="run the per-workspace supervisor daemon")
-    run.add_argument("--workspace-root", help="bind this daemon to one canonical governed workspace")
-    # Undocumented test seam: boot + orphan-sweep + exit, no run loop.
-    run.add_argument("--exit-after-boot", action="store_true", help=argparse.SUPPRESS)
-    # Hidden D21 seam: run as the silent extension-owned engine -- start the stdin-EOF watch thread and
-    # enable the keepalive-refcount self-quiesce exit rule (owner provenance "extension-silent"). An
-    # OPTIONAL value carries the OWNING pid (the extension host's process.pid) so the parent-death watch
-    # tracks that pid rather than a stale construction-time ppid; bare --parent-watch (no value) keeps the
-    # historical manual-run behavior (watch the construction-time parent).
-    run.add_argument(
-        "--parent-watch", dest="parent_watch", nargs="?", const=True, default=False,
-        metavar="OWNER_PID", help=argparse.SUPPRESS,
-    )
-    sub.add_parser("status", parents=[common], help="query the local daemon over loopback")
-
-    # --- M14 live control verbs (loopback clients; excluded from op-coverage per the daemon rationale) --
-    steer = sub.add_parser("steer", parents=[common], help="steer a live run/session (loopback)")
-    steer.add_argument("--run", dest="run_id", help="agent run id to steer")
-    steer.add_argument("--session", dest="session_id", help="session id to steer (records a C2 instruction)")
-    steer.add_argument("--instruction", required=True, help="the steering instruction text")
-
-    approve = sub.add_parser("approve", parents=[common], help="decide a live approval (loopback)")
-    approve.add_argument("--approval-id", dest="approval_id", help="the C4 approval id")
-    approve.add_argument("--correlation-id", dest="correlation_id",
-                         help="H0 alt-key: the approval/open stream correlation_id (race-free; pair with --session)")
-    approve.add_argument("--session", dest="session_id", help="H0 alt-key: the driven session id (pair with --correlation-id)")
-    approve.add_argument("--decision", choices=["approve", "deny"], required=True, help="approve or deny")
-    approve.add_argument("--answers-json-file", dest="answers_json_file", help="requestUserInput only: bounded UTF-8 JSON object mapping every free-text question id to its answer")
-
-    cancel = sub.add_parser("cancel", parents=[common], help="truthfully cancel a run (loopback)")
-    cancel.add_argument("--run", dest="run_id", required=True, help="agent run id to cancel")
-
-    attach = sub.add_parser("attach", parents=[common], help="cross-machine attach a session (loopback)")
-    attach.add_argument("--session", dest="session_id", required=True, help="session id to attach")
-    attach.add_argument("--expected-node", dest="expected_node", required=True, help="the session's current owning node")
-    attach.add_argument("--expected-epoch", dest="expected_epoch", type=int, required=True, help="the session's current node epoch")
-
-    sub.add_parser("dispatch-poll", parents=[common], help="run one dispatch executor cycle (loopback)")
-
-    orchestrate = sub.add_parser("orchestrate", parents=[common], help="self-dispatch + poll: the headless start-work verb (loopback)")
-    orchestrate.add_argument("--task", required=True, help="the task token to dispatch to this node")
-    orchestrate.add_argument("--scope", required=True, help="the lease scope this node must hold")
-
-    # --- H0 driven-session verbs (loopback clients; the app-server drives a local-LLM turn under the
-    # ledger). Excluded from op-coverage per the daemon rationale, like steer/approve. `session events`
-    # long-polls up to the 25s server cap, so its client timeout MUST exceed that (send_control default
-    # is ~5s) -- see _SESSION_EVENTS_TIMEOUT below.
-    session = sub.add_parser("session", parents=[common], help="drive a multi-turn conversation under one ledger run (loopback)")
-    session_sub = session.add_subparsers(dest="session_command")
-    s_caps = session_sub.add_parser("capabilities", parents=[common], help="list per-engine capabilities (cached; --refresh reprobes)")
-    s_caps.add_argument("--refresh", action="store_true", help="rebuild the capability cache (reprobe the model catalog)")
-    s_start = session_sub.add_parser("start", parents=[common], help="start a driven local-LLM session + first turn")
-    s_start.add_argument("--engine", required=True, help="the local-LLM engine lane (see session capabilities)")
-    s_start.add_argument("--prompt", required=True, help="the first-turn prompt")
-    s_start.add_argument("--model", help="the model id (adapter default when omitted)")
-    s_start.add_argument("--permission-mode", dest="permission_mode", choices=["plan", "ask", "agent", "full"],
-                         help="the UI permission mode (server default: plan)")
-    s_start.add_argument("--auth-mode", dest="auth_mode", choices=["none", "subscription", "api-key"],
-                         help="the billing/auth mode (local_llm: none)")
-    s_start.add_argument("--reasoning-effort", dest="reasoning_effort", help="the reasoning effort (vendor lanes only)")
-    s_start.add_argument("--full-opt-in", dest="full_opt_in", action="store_true",
-                         help="the fresh, never-persisted confirmation Full mode requires")
-    s_start.add_argument("--max-turns", dest="max_turns", type=int, help="turn ceiling override")
-    s_start.add_argument("--approval-timeout", dest="approval_timeout", type=float, help="approval wait seconds (server default: 300)")
-    s_start.add_argument("--workspace-root", help="the exact workspace root attested by session capabilities")
-    s_turn = session_sub.add_parser("turn", parents=[common], help="submit the next prompt to an idle conversation")
-    s_turn.add_argument("--run", dest="run_id", required=True, help="the driven agent run id")
-    s_turn.add_argument("--prompt", required=True, help="the next-turn prompt")
-    s_close = session_sub.add_parser("close", parents=[common], help="close an idle conversation and write its sole success finalization")
-    s_close.add_argument("--run", dest="run_id", required=True, help="the driven agent run id")
-    s_list = session_sub.add_parser("list", parents=[common], help="list conversations with ordered linked runs")
-    s_list.add_argument("--controller", choices=["driven", "observed"], help="filter by conversation controller")
-    s_list.add_argument("--limit", type=int, help="maximum sessions (1..1000; default 100)")
-    s_events = session_sub.add_parser("events", parents=[common], help="replay a driven or observed run's ledger events (long-poll)")
-    s_events.add_argument("--run", dest="run_id", required=True, help="the conversation agent run id")
-    s_events.add_argument("--since", type=int, default=0, help="return events after this sequence_no cursor (0 = full history)")
-    s_events.add_argument("--wait", type=float, default=0.0, help="long-poll seconds to wait for new events (server-capped at 25s)")
-    s_events.add_argument("--limit", type=int, help="max events per response")
-    s_steer = session_sub.add_parser("steer", parents=[common], help="inject a mid-turn steer into a driven run")
-    s_steer.add_argument("--run", dest="run_id", required=True, help="the driven agent run id")
-    s_steer.add_argument("--instruction", required=True, help="the steering instruction text")
-    s_interrupt = session_sub.add_parser("interrupt", parents=[common], help="interrupt a driven run at the next loop top")
-    s_interrupt.add_argument("--run", dest="run_id", required=True, help="the driven agent run id")
-    s_kill = session_sub.add_parser("kill", parents=[common], help="permanently stop a driven run")
-    s_kill.add_argument("--run", dest="run_id", required=True, help="the driven agent run id")
-
-    # --- M-CLAUDE (M5b) hooked-governor install verbs (loopback clients; excluded from op-coverage per
-    # the daemon rationale, like steer/approve). Manage the workspace-local .claude/settings.local.json
-    # six-hook block that points Claude Code's policy and lifecycle hooks at the orchestration-owned shim.
-    hooks = sub.add_parser("hooks", parents=[common], help="manage workspace provider governor and observed-capture hooks (loopback)")
-    hooks_sub = hooks.add_subparsers(dest="hooks_command")
-    hooks_install = hooks_sub.add_parser("install", parents=[common], help="install provider hooks into its workspace configuration (idempotent)")
-    hooks_install.add_argument("--mode", choices=["hooked-strict", "hooked-observe"],
-                               help="Claude only: hooked-strict fails CLOSED on an unreachable daemon; hooked-observe passes through")
-    hooks_verify = hooks_sub.add_parser("verify", parents=[common], help="report whether marker-owned provider hooks exactly match the current shim")
-    hooks_remove = hooks_sub.add_parser("remove", parents=[common], help="remove marker-owned provider hooks from workspace configuration (idempotent)")
-    for hooks_parser in (hooks_install, hooks_verify, hooks_remove):
-        hooks_parser.add_argument("--provider", choices=["claude", "codex"], default="claude",
-                                  help="provider hook surface (default: claude)")
-    return parser
+    """Build the localized public parser with canonical dispatch destinations."""
+    return build_parser()
 
 
 def daemon_main(argv: list[str]) -> int:
     """Parses `argv`, lazily imports the supervisor runtime, dispatches the resolved subcommand to a loopback control call (or boots the daemon on bare `run`), and returns a process exit code (0 OK / non-zero DENIED). Exit-code contract is the load-bearing detail."""
-    parser = build_daemon_parser()
-    args = parser.parse_args(argv)
-    if not args.daemon_command:
-        parser.print_help()
-        return 0
+    as_json = json_requested(argv)
+    try:
+        parser = build_daemon_parser()
+        args = parser.parse_args(argv)
+    except HelpRequested as requested:
+        return emit_warned({"status": "OK", "message": requested.parser.format_help()}, as_json=as_json)
+    except KaizenDenied as denied:
+        payload = denied.payload() if as_json else render_denial(denied)
+        payload["exit_code"] = denied.exit_code
+        if not as_json:
+            detail = payload.get("message") or payload.get("reason") or payload.get("field")
+            parts = [value for value in (detail, payload.get("diagnostic"), payload.get("usage")) if value]
+            if parts:
+                payload["message"] = "\n".join(str(value) for value in parts)
+        return emit_error_warned(payload, as_json=as_json)
+    help_parser = selected_help(parser, args)
+    if help_parser is not None:
+        emit_warned({"status": "OK", "message": help_parser.format_help()}, as_json=as_json)
+        return 2 if args.daemon_command == "session" else 0
 
-    # Import the runtime lazily so a bare `daemon` / `daemon --help` never pays the cost
-    # (and never touches the DB / ctypes surface just to print help).
+    # Every help-only path returns before importing the supervisor or touching runtime state.
     from .supervisor import query_status, run_daemon, send_control
 
+    if not args.json and args.daemon_command != "run":
+        language = active_language()
+        query_status = partial(query_status, presentation_language=language)
+        send_control = partial(send_control, presentation_language=language)
+
     if args.daemon_command == "status":
-        emit(query_status(), as_json=args.json)
+        emit_warned(query_status(), as_json=args.json)
         return 0
 
     if args.daemon_command == "steer":
@@ -185,18 +98,19 @@ def daemon_main(argv: list[str]) -> int:
         return _emit_control(send_control(op="steer", args=control_args), args.json)
 
     if args.daemon_command == "approve":
-        # Exactly one selector: C4 approval_id or H0 alt-key (correlation_id + session_id).
+        # Exactly one selector: approval_id or the alternate key (correlation_id + session_id).
         has_approval_id = bool(getattr(args, "approval_id", None))
         has_correlation_id = bool(getattr(args, "correlation_id", None))
         has_session_id = bool(getattr(args, "session_id", None))
         valid_selector = has_approval_id and not has_correlation_id and not has_session_id \
             or not has_approval_id and has_correlation_id and has_session_id
         if not valid_selector:
-            return emit_error(
+            return emit_error_warned(
                 {
                     "status": "DENIED",
                     "code": "DENIED_APPROVE_FIELDS_REQUIRED",
-                    "required_action": "pass --approval-id alone, or pass both --correlation-id and --session",
+                    "required_action": word("daemon.approve.action", approval=flag_word("approval-id"),
+                                            correlation=flag_word("correlation-id"), session=flag_word("session")),
                     "exit_code": 2,
                 },
                 as_json=args.json,
@@ -210,12 +124,12 @@ def daemon_main(argv: list[str]) -> int:
             try:
                 approve_args["answers"] = _load_answers_file(args.answers_json_file)
             except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
-                return emit_error(
+                return emit_error_warned(
                     {
                         "status": "DENIED",
                         "code": "DENIED_USER_INPUT_ANSWERS_INVALID",
-                        "reason": str(error),
-                        "required_action": "pass --answers-json-file with a bounded UTF-8 JSON object",
+                        "reason": shown_error(error),
+                        "required_action": word("daemon.answers.action", flag=flag_word("answers-json-file")),
                     },
                     as_json=args.json,
                 )
@@ -242,9 +156,6 @@ def daemon_main(argv: list[str]) -> int:
 
     if args.daemon_command == "session":
         session_command = getattr(args, "session_command", None)
-        if not session_command:
-            _print_subparser_help(parser, "session")
-            return 2
         if session_command == "capabilities":
             return _emit_control(
                 send_control(op="session/capabilities", args={"refresh": bool(getattr(args, "refresh", False))}),
@@ -254,7 +165,7 @@ def daemon_main(argv: list[str]) -> int:
             control_args: dict = {"engine": args.engine, "prompt": args.prompt}
             if getattr(args, "model", None):
                 control_args["model"] = args.model
-            # H2.1 profile: pack the mode/auth/effort flags into the profile object the supervisor validates.
+            # profile: pack the mode/auth/effort flags into the profile object the supervisor validates.
             profile: dict = {}
             if getattr(args, "permission_mode", None):
                 profile["permission_mode"] = args.permission_mode
@@ -307,30 +218,9 @@ def daemon_main(argv: list[str]) -> int:
             return _emit_control(send_control(op="session/interrupt", args={"agent_run_id": args.run_id}), args.json)
         if session_command == "kill":
             return _emit_control(send_control(op="session/kill", args={"agent_run_id": args.run_id}), args.json)
-        return emit_error(
+        return emit_error_warned(
             {"status": "DENIED", "code": "DENIED_SESSION_COMMAND_INVALID", "exit_code": 2}, as_json=args.json,
         )
-
-    if args.daemon_command == "hooks":
-        hooks_command = getattr(args, "hooks_command", None)
-        if not hooks_command:
-            _print_subparser_help(parser, "hooks")
-            return 2
-        control_args: dict = {"provider": args.provider}
-        if hooks_command == "install":
-            if args.provider == "codex" and args.mode is not None:
-                return emit_error(
-                    {
-                        "status": "DENIED",
-                        "code": "DENIED_HOOK_MODE_PROVIDER_INVALID",
-                        "required_action": "omit --mode when --provider codex is selected",
-                        "exit_code": 2,
-                    },
-                    as_json=args.json,
-                )
-            if args.provider == "claude":
-                control_args["mode"] = args.mode or "hooked-strict"
-        return _emit_control(send_control(op=f"hooks/{hooks_command}", args=control_args), args.json)
 
     # --parent-watch is False (absent), True (bare flag), or a string OWNER_PID. Split it into the
     # boolean mode flag and an optional owning pid the parent-death watch tracks (invalid pids degrade to
@@ -349,12 +239,8 @@ def daemon_main(argv: list[str]) -> int:
         parent_watch=bool(parent_watch_value),
         owner_pid=owner_pid,
     )
-    # ``--json`` uses argparse.SUPPRESS, so it is absent unless explicitly passed; a --parent-watch engine
-    # that self-quiesces reaches this return (the fleet daemon historically ran until killed), so read the
-    # flag defensively rather than assume the attribute exists.
-    as_json = getattr(args, "json", False)
-    exit_code = emit_error(payload, as_json=as_json) if payload.get("status") == "DENIED" else emit(payload, as_json=as_json)
-    # fix daemon-lifecycle: a --parent-watch engine that quiesced via the parent-pid poll (not stdin-EOF)
+    exit_code = _emit_control(payload, args.json)
+    # A --parent-watch engine that quiesced via the parent-pid poll (not stdin-EOF)
     # still has its stdin-watch daemon thread parked inside a blocking read; normal interpreter finalization
     # then deadlocks on that stdin buffer lock (a fatal _enter_buffered_busy at shutdown), corrupting the
     # exit code. After the payload is emitted, flush and hard-exit so the parked reader cannot wedge the
@@ -364,27 +250,15 @@ def daemon_main(argv: list[str]) -> int:
         for stream in (sys.stdout, sys.stderr):
             try:
                 stream.flush()
-            except Exception:  # noqa: BLE001 -- a flush failure must not block the escape hatch
+            except Exception:  # noqa: BLE001 (a flush failure must not block the escape hatch)
                 pass
         os._exit(exit_code)
     return exit_code
-
-
-def _print_subparser_help(parser: argparse.ArgumentParser, name: str) -> None:
-    """Print a named subparser's help WITHOUT argparse's ``--help`` SystemExit (mirrors the top-level
-    no-command ``parser.print_help()`` path). Falls back to the top-level help if the subparser is not
-    found (defensive; the name is a literal we control)."""
-    for action in parser._actions:
-        choices = getattr(action, "choices", None)
-        if isinstance(choices, dict) and name in choices:
-            choices[name].print_help()
-            return
-    parser.print_help()
 
 
 def _emit_control(payload: dict, as_json: bool) -> int:
     """Emit a loopback control response: a DENIED payload exits non-zero (its exit_code or 1), an
     OK/not-running payload exits 0."""
     if payload.get("status") == "DENIED":
-        return emit_error(payload, as_json=as_json)
-    return emit(payload, as_json=as_json)
+        return emit_error_warned(payload, as_json=as_json)
+    return emit_warned(payload, as_json=as_json)

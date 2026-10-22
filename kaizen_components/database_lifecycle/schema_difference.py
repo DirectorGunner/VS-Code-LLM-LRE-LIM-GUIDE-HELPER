@@ -1,4 +1,4 @@
-"""Classify the difference between the engine's declared control schema and a live database (ARC-067).
+"""Classify the difference between the engine's declared control schema and a live database.
 
 A schema difference is not one fault. Four classes behave differently and only one of them may stop
 work: an object the engine declares and the database lacks is APPLIED; an object the database holds
@@ -9,19 +9,19 @@ identity that differs while every declared object matches its declared shape REC
 Object comparison is the authority here and the stored manifest hash is only a fast path. The hash
 covers the engine's DDL *text* plus its input set, so removing an input shifts it while leaving every
 table byte-identical. A classifier that read the hash as the verdict would call that a fault; reading
-the objects says what it is -- an identity-input change -- and it reconciles. This is the load-bearing
-half of ARC-067's "Classification MUST be over declared and live objects rather than over the stored
-identity hash", and it is why ``reconcilable`` ignores the hash entirely.
+the objects says what it is (an identity-input change) and it reconciles. This is the load-bearing
+half of classifying over declared and live objects rather than over the stored identity hash,
+and it is why ``reconcilable`` ignores the hash entirely.
 
 The declared side is obtained by MATERIALISING the DDL into an in-memory database and reading it back
 through ``PRAGMA table_info``, not by parsing SQL text. The comparison is then between two databases
 built by the same driver, so a shape the driver accepts one way and reports another cannot produce a
 phantom divergence. The additive overlay (``ADDITIVE_COLUMNS`` / ``ADDITIVE_INDEX_SQL``) is applied
 to that in-memory database too: those columns are deliberately outside ``ddl_sha256``, but they are
-still declared, and omitting them would report every ``is_test`` column as unexpected.
+still declared, and omitting them would report each of them as unexpected.
 
 Scope, stated rather than implied. Tables, views (by presence), and table columns are compared.
-Indexes are not: every declared index is re-issued as ``CREATE INDEX IF NOT EXISTS`` on every K1, so a
+Indexes are not: every declared index is re-issued as ``CREATE INDEX IF NOT EXISTS`` on every reconcile, so a
 missing one is already applied, and the report vocabulary this feeds names tables and columns only.
 """
 
@@ -35,12 +35,11 @@ from ..db_support import (
     ADDITIVE_INDEX_SQL,
     DDL,
     INDEXES,
-    _PROVIDER_IO_LEGACY_TABLE,
 )
 
 # Condition codes carried into the partitioned integrity report and rendered in the notification
-# centre. Deliberately DISJOINT from the Q12 `vector-*` set: the Bell is one surface fed by several
-# authorities (UIX-063), and a schema fact routed through a vector status action would be attributed
+# centre. Deliberately DISJOINT from the code-vector `vector-*` set: the Bell is one surface fed by several
+# authorities, and a schema fact routed through a vector status action would be attributed
 # to an authority that does not own it.
 UNEXPECTED_TABLE = "schema-unexpected-table"
 UNEXPECTED_COLUMN = "schema-unexpected-column"
@@ -51,10 +50,7 @@ CONDITION_CODES: tuple[str, ...] = (UNEXPECTED_TABLE, UNEXPECTED_COLUMN, SHAPE_D
 # widen a notification payload. The full counts travel beside the bounded list.
 MAX_CONDITIONS = 16
 
-# Not an object anybody declared or failed to declare: this is the rename target
-# ``_migrate_provider_io_entries`` holds between its RENAME and its DROP, so a classification taken
-# mid-migration would otherwise report the engine's own scaffolding as an undeclared table.
-_TRANSIENT_TABLES = frozenset({_PROVIDER_IO_LEGACY_TABLE})
+_TRANSIENT_TABLES: frozenset[str] = frozenset()
 
 _declared_cache: dict[str, Any] | None = None
 
@@ -80,8 +76,8 @@ class Divergence(NamedTuple):
 class SchemaDifference(NamedTuple):
     """Every difference between the declared schema and one live database, classified.
 
-    The four classes are not mutually exclusive -- a database can hold an undeclared table AND a
-    divergent column -- so this carries the findings and derives the two verdicts callers need
+    The four classes are not mutually exclusive (a database can hold an undeclared table AND a
+    divergent column) so this carries the findings and derives the two verdicts callers need
     (``blocking`` for the write gate, ``reconcilable`` for the stamp) rather than collapsing to a
     single label that would have to pick a winner.
     """
@@ -95,7 +91,7 @@ class SchemaDifference(NamedTuple):
 
     @property
     def blocking(self) -> bool:
-        """Divergent shape alone stops work (ARC-067); nothing else in this report may."""
+        """Divergent shape alone stops work; nothing else in this report may."""
 
         return bool(self.divergent)
 
@@ -107,7 +103,7 @@ class SchemaDifference(NamedTuple):
     def reconcilable(self) -> bool:
         """Every declared object present with its declared shape.
 
-        Undeclared objects deliberately do NOT block reconciliation: ARC-067 scopes the reconcile
+        Undeclared objects deliberately do NOT block reconciliation: KAI-328 scopes the reconcile
         precondition to *declared* objects, and a database carrying an extra table says nothing about
         whether the engine's own declarations are satisfied.
         """
@@ -120,7 +116,7 @@ class SchemaDifference(NamedTuple):
 
     @property
     def classes(self) -> tuple[str, ...]:
-        """The difference classes present, in the order ARC-067 states them."""
+        """The difference classes present, in their declared order."""
 
         found = []
         if self.missing:
@@ -132,7 +128,7 @@ class SchemaDifference(NamedTuple):
         return tuple(found)
 
 
-#: No difference at all -- the answer for a database that does not exist yet.
+#: No difference at all, the answer for a database that does not exist yet.
 EMPTY = SchemaDifference((), (), (), (), (), ())
 
 
@@ -176,7 +172,7 @@ def declared_objects() -> dict[str, Any]:
         try:
             for statement in DDL:
                 conn.execute(statement)
-            # Mirrors schema_lifecycle._apply_additive_columns, including its skip-on-failure: an
+            # Mirrors schema_initialize._apply_additive_columns, including its skip-on-failure: an
             # entry the engine silently declines to apply to a real database is equally not declared
             # here, so the two sides cannot disagree about the overlay.
             for table, column, coldef in ADDITIVE_COLUMNS:
@@ -184,7 +180,7 @@ def declared_objects() -> dict[str, Any]:
                     existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
                     if column not in existing:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {coldef}")
-                except Exception:  # noqa: BLE001 -- an undeclarable overlay entry is not declared
+                except Exception:  # noqa: BLE001 (an undeclarable overlay entry is not declared)
                     continue
             for statement in (*INDEXES, *ADDITIVE_INDEX_SQL):
                 conn.execute(statement)
@@ -230,7 +226,7 @@ def _column_declaration(shape: ColumnShape) -> str:
     """The ``ADD COLUMN`` body for a declared column, on the axes this module compares.
 
     Type, nullability and default are reproduced exactly. A CHECK constraint written inside a CREATE
-    TABLE body is NOT reconstructed -- ``PRAGMA table_info`` does not report one, and parsing the
+    TABLE body is NOT reconstructed, ``PRAGMA table_info`` does not report one, and parsing the
     stored SQL to recover it would make this module a SQL parser. The repository's own convention is
     that any column which must reach a warm database is declared in ``ADDITIVE_COLUMNS`` with its
     full text; this path exists for the columns that convention missed.
@@ -251,7 +247,7 @@ def apply_missing_columns(conn: Any, difference: SchemaDifference) -> tuple[str,
     only the hand-maintained overlay, so a column added to a CREATE TABLE body reaches fresh
     databases and no warm one. This closes that gap using the same ALTER the overlay uses.
 
-    A column SQLite cannot add this way -- a PRIMARY KEY, or NOT NULL with no default -- is left
+    A column SQLite cannot add this way (a PRIMARY KEY, or NOT NULL with no default) is left
     missing rather than forced. The database then still lacks a declared object, ``reconcilable``
     stays false, and the stamp is not moved to claim a shape that was not reached.
     """
@@ -266,7 +262,7 @@ def apply_missing_columns(conn: Any, difference: SchemaDifference) -> tuple[str,
             conn.execute(
                 f'ALTER TABLE "{table}" ADD COLUMN "{column}" {_column_declaration(shape)}'
             )
-        except Exception:  # noqa: BLE001 -- unaddable column stays missing and blocks the restamp
+        except Exception:  # noqa: BLE001 (unaddable column stays missing and blocks the restamp)
             continue
         applied.append(f"{table}.{column}")
     return tuple(applied)
@@ -275,7 +271,7 @@ def apply_missing_columns(conn: Any, difference: SchemaDifference) -> tuple[str,
 def conditions(difference: SchemaDifference, checked_at: str) -> list[dict[str, Any]]:
     """The bounded ``code``/``state``/``scope`` rows this difference contributes to the Bell.
 
-    Missing declared objects emit nothing: K1 applies them, so a condition would describe a state
+    Missing declared objects emit nothing: reconcile applies them, so a condition would describe a state
     that no longer exists by the time anyone could read it.
     """
 
@@ -296,7 +292,7 @@ def conditions(difference: SchemaDifference, checked_at: str) -> list[dict[str, 
 
 
 def section(difference: SchemaDifference, checked_at: str, *, identity_only: bool = False) -> dict[str, Any]:
-    """The ``schema`` block of the partitioned integrity report and of the K2 read.
+    """The ``schema`` block of the partitioned integrity report and of the schema read.
 
     ``identity_only`` is supplied by the caller rather than derived here: it is a statement about the
     stored manifest hash, and this module deliberately never reads one.
@@ -321,7 +317,7 @@ def section(difference: SchemaDifference, checked_at: str, *, identity_only: boo
 def unevaluated(reason: str) -> dict[str, Any]:
     """The block for a catalogue this scan could not read. No verdict, in either direction.
 
-    ``blocking`` and ``reconcilable`` are null rather than false: ARC-063 bars reporting an inferred
+    ``blocking`` and ``reconcilable`` are null rather than false: EXT-243 bars reporting an inferred
     clean OR faulted state about data that was not read, and "no declared object differs" is exactly
     such a claim. The same shape the derived-vector plane uses for an unscanned shard.
     """

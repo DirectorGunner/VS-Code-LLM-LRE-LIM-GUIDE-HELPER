@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Sequence, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..tool_gateway_support import (
     LIST_FILES,
     PROPOSE_CHANGES,
@@ -24,7 +28,6 @@ from ..tool_gateway_support import (
     children,
     codecs,
     hashlib,
-    json,
     normalize_apply_evidence,
     os,
     policy,
@@ -32,16 +35,28 @@ from ..tool_gateway_support import (
     stat,
     threading,
     time,
+    ApprovalBroker,
+    OwnedSpawner,
+    PolicyDecider,
+    ProposalExecutor,
+    ToolContext,
 )
+from ...paths import DATA_ROOT
+
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.tool_gateway_shared import ToolGatewayShared
+else:
+    ToolGatewayShared = object
 
 
-class ToolGatewayCoreFilesPart:
+class ToolGatewayCoreFilesPart(ToolGatewayShared):
     """Five bounded Kaizen tools with injectable authority and execution collaborators."""
 
     def __init__(
         self,
         workspace_root: str | Path,
         *,
+        data_root: str | Path | None = None,
         decide: PolicyDecider,
         approval_broker: ApprovalBroker | None = None,
         mutation_guard: Callable[[Any], Mapping[str, Any] | None] | None = None,
@@ -54,6 +69,9 @@ class ToolGatewayCoreFilesPart:
         self.workspace_root = Path(os.path.abspath(workspace_root))
         if not self.workspace_root.is_dir() or self._is_reparse(self.workspace_root):
             raise ValueError("workspace root must be a non-reparse directory")
+        # The project data root whose runtime folder holds the process home; the workspace is read and
+        # searched, never given a runtime folder.
+        self.data_root = Path(os.path.abspath(data_root)) if data_root is not None else DATA_ROOT
         self._decide = decide
         self._approval_broker = approval_broker
         self._mutation_guard = mutation_guard
@@ -144,7 +162,7 @@ class ToolGatewayCoreFilesPart:
             elif name == PROPOSE_CHANGES:
                 result = self._propose_changes(args, context)
             else:
-                raise ToolGatewayError("DENIED_TOOL_UNKNOWN", required_action="use an advertised Kaizen tool")
+                raise ToolGatewayError("DENIED_TOOL_UNKNOWN", required_action=word('runtime.orchestration.required_action.use_advertised_tool'))
             if name == PROPOSE_CHANGES:
                 result = {**result, **normalize_apply_evidence(result)}
             return {"status": "OK", "tool": name, "fatal": False, "result": result}
@@ -153,12 +171,12 @@ class ToolGatewayCoreFilesPart:
             if name == PROPOSE_CHANGES:
                 payload.update(normalize_apply_evidence(payload))
             return payload
-        except Exception:  # noqa: BLE001 -- provider-facing tool failures never expose exception text
+        except Exception:  # noqa: BLE001 (provider-facing tool failures never expose exception text)
             return ToolGatewayError(
                 "ERROR_TOOL_GATEWAY",
                 fatal=True,
                 status="ERROR",
-                required_action="stop this turn and inspect the Kaizen tool gateway",
+                required_action=word('runtime.orchestration.required_action.stop_turn_inspect_tool'),
             ).payload(name)
 
     # -- common validation and policy ------------------------------------------------------
@@ -170,7 +188,7 @@ class ToolGatewayCoreFilesPart:
         return dict(value)
 
     @staticmethod
-    def _exact_keys(value: Mapping[str, Any], allowed: set[str], required: set[str] = frozenset()) -> None:
+    def _exact_keys(value: Mapping[str, Any], allowed: set[str], required: set[str] | frozenset[str] = frozenset()) -> None:
         if set(value) - allowed or not required.issubset(value):
             raise ToolGatewayError("DENIED_TOOL_INPUT_INVALID")
 
@@ -247,7 +265,7 @@ class ToolGatewayCoreFilesPart:
         used = 2  # enclosing JSON array
         for item in items[:maximum]:
             clean = dict(item)
-            encoded = json.dumps(clean, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            encoded = json_text(clean, sort_keys=True, separators=(",", ":")).encode("utf-8")
             if used + len(encoded) + (1 if selected else 0) > STRUCTURED_OUTPUT_MAX_BYTES:
                 return selected, True
             selected.append(clean)
@@ -262,14 +280,14 @@ class ToolGatewayCoreFilesPart:
                 "ERROR_TOOL_POLICY",
                 fatal=True,
                 status="ERROR",
-                required_action="stop this turn and repair the policy decision seam",
+                required_action=word('runtime.orchestration.required_action.stop_turn_repair_policy'),
             ) from None
         if not isinstance(decision, policy.Decision) or decision.result not in (policy.ALLOW, policy.ASK, policy.DENY):
             raise ToolGatewayError("ERROR_TOOL_POLICY", fatal=True, status="ERROR")
         if decision.result == policy.DENY:
             raise ToolGatewayError(
                 decision.invariant_id or decision.rule_id or "DENIED_TOOL_POLICY",
-                required_action="choose an action permitted by the frozen session policy",
+                required_action=word('runtime.orchestration.required_action.choose_action_permitted_frozen'),
             )
         return decision
 
@@ -304,12 +322,12 @@ class ToolGatewayCoreFilesPart:
             raise ToolGatewayError(
                 outcome.code or "ERROR_TOOL_APPROVAL_TRANSPORT",
                 fatal=True,
-                required_action="stop this turn and refresh the approval state",
+                required_action=word('runtime.orchestration.required_action.stop_turn_refresh_approval'),
             )
         raise ToolGatewayError(
             outcome.code or "DENIED_TOOL_REJECTED",
             fatal=False,
-            required_action="respect the rejection and choose another action",
+            required_action=word('runtime.orchestration.required_action.respect_rejection_choose_another'),
         )
 
     def _mutation_denial(self, action: policy.RequestedAction) -> None:

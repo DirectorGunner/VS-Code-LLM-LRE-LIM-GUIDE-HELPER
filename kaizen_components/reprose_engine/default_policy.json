@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "policy_id": "reprose-source-owned",
+  "verbatim_run_words": 13,
+  "repeat_word_run": 3,
+  "normal_reviews_required": 1,
+  "high_risk_reviews_required": 2,
+  "max_attempts": 3,
+  "root_expert_attempt_ordinal": 4,
+  "high_risk_traits": [
+    "new",
+    "former-full",
+    "retried",
+    "anomalous",
+    "heavy"
+  ],
+  "semantic_risk_terms": {
+    "negation": [
+      "no",
+      "not",
+      "never",
+      "none",
+      "neither",
+      "nor",
+      "cannot",
+      "can't",
+      "won't",
+      "don't",
+      "doesn't",
+      "isn't",
+      "aren't",
+      "unless",
+      "without",
+      "except"
+    ],
+    "default": [
+      "default",
+      "defaults",
+      "defaulted",
+      "defaulting",
+      "by default"
+    ],
+    "order": [
+      "before",
+      "after",
+      "first",
+      "last",
+      "next",
+      "previous",
+      "precede",
+      "precedes",
+      "preceded",
+      "follow",
+      "follows",
+      "followed",
+      "order",
+      "ordered",
+      "sequence",
+      "sequential"
+    ],
+    "limit": [
+      "limit",
+      "limits",
+      "limited",
+      "minimum",
+      "maximum",
+      "at most",
+      "at least",
+      "up to",
+      "no more than",
+      "no fewer than",
+      "only",
+      "bound",
+      "bounds",
+      "range"
+    ],
+    "deprecation": [
+      "deprecated",
+      "deprecates",
+      "deprecation",
+      "obsolete"
+    ],
+    "concurrency": [
+      "concurrent",
+      "concurrency",
+      "atomic",
+      "atomically",
+      "thread",
+      "threads",
+      "threaded",
+      "thread safe",
+      "threadsafe",
+      "lock",
+      "locks",
+      "mutex",
+      "race",
+      "synchronized",
+      "synchronization",
+      "async",
+      "asynchronous"
+    ]
+  },
+  "max_frontmatter_description_chars": 1024,
+  "forbid_unicode_normalization": true,
+  "candidate_structure_is_never_authoritative": true,
+  "functional_path_patterns": [],
+  "suspicious_literals": [
+    "\ufffd"
+  ],
+  "mojibake_markers": [
+    "\u00c3",
+    "\u00c2",
+    "\u00e2\u20ac",
+    "\u00f0\u0178"
+  ]
+}

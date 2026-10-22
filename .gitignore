@@ -3,6 +3,11 @@ _workspace/
 open-*-vscode.cmd
 open-*-vscode.sh
 
+# Installer logs, setup state, and downloads kept in the checkout's setup folder
+setup/logs/
+setup/state/
+setup/downloads/
+
 # Node tooling (Prettier) and npm/yarn/pnpm. Kept LOCAL/private (not shipped) so this private
 # dev config does not add non-essential files to the public AGPL repo.
 node_modules/
@@ -30,21 +35,37 @@ out/
 .gradle/
 vendor/
 # The extension's media/vendor holds a committed, load-bearing bundle (markdown-it) that ships in the VSIX.
-!extension/media/vendor/
-!extension/media/vendor/**
+!vscode_ext/media/vendor/
+!vscode_ext/media/vendor/**
 
-# Local agent/editor state (keep .claude local). Shipped skills are EXTERNAL — `.agents/skills` and
-# `.claude/skills` are real folders holding a TRACKED master INDEX.md plus per-skill directory junctions
-# into the sibling SKILLS store ($DEVROOT/SKILLS/skills). Ignore the junctions; track INDEX.md in both mirrors. See skill-drafting's README.
-.claude/*
-!.claude/skills/
-.claude/skills/*
-!.claude/skills/INDEX.md
-.agents/skills/*
-!.agents/skills/INDEX.md
+# Local agent/editor state (keep .claude local). Skills are external: `.agents/skills` and `.claude/skills` hold per-skill folder links into the sibling SKILLS store ($DEVROOT/SKILLS), and nothing under them is tracked.
+.claude/
+.agents/skills/
 .codex/
 
-# Local source/bootstrap stub not intended for public repo (root-anchored: extension/src ships)
+# Experimental Claude plugins remain local until ready for publication.
+/claude/plugins/kaizen-append-test/
+/claude/plugins/kaizen-compaction-probe/
+
+# Local host instructions may be generated or adapted for the current session.
+/AGENTS.md
+/CLAUDE.md
+
+# Keep private folders in the repository through their top-level ignore files only.
+/evals/*
+!/evals/.gitignore
+/generation/*
+!/generation/.gitignore
+/lint/*
+!/lint/.gitignore
+/runtime/*
+!/runtime/.gitignore
+/user/*
+!/user/.gitignore
+/work/*
+!/work/.gitignore
+
+# Local source/bootstrap stub not intended for public repo (root-anchored: vscode_ext/src ships)
 /src/
 
 # Python cache/build artifacts
@@ -121,6 +142,12 @@ id_ed25519*
 *.sqlite3
 *.db
 *.process.lock
+
+# Local knowledge graph viewer
+/graph/
+
+# Type declarations Claude Code writes into a plugin folder each time it loads the plugin
+/claude/plugins/*/.claude-plugin/types/
 
 # Editor/OS clutter
 .vscode/

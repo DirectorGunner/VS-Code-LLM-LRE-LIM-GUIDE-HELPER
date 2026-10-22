@@ -1,18 +1,18 @@
-"""Ledger content-integrity VERIFICATION pass (v8 M16 wire; CP-4 errors-only trust model).
+"""Ledger content-integrity VERIFICATION pass.
 
 Every coord_event carries ``content_hash`` (``utc_text_hash`` over the row core, stamped at append
 and recomputed at hub ingestion). This module recomputes that hash from the STORED raw row fields
-(``payload_json`` as stored bytes — never re-serialized from a parsed dict, so float/key-order
+(``payload_json`` as stored bytes, never re-serialized from a parsed dict, so float/key-order
 round-trips cannot false-positive) and compares it to the stored value. A mismatch means the row's
-bytes were corrupted somewhere — disk, transfer, or a buggy writer — and is classified
-``corrupted_content``. Signature verification is GONE per the CP-4 ruling: the private tailnet is
+bytes were corrupted somewhere (disk, transfer, or a buggy writer) and is classified
+``corrupted_content``. Rows carry no signature to verify: the private tailnet is
 the trust boundary and the threat model is errors, never tampering.
 
-READ-side audit ONLY (M16 decision): verification never gates a write. ``verify_ledger`` optionally
+READ-side audit ONLY: verification never gates a write. ``verify_ledger`` optionally
 APPENDS one advisory ``divergence/detected {would_block: LEDGER_CONTENT_INVALID, event_id}`` per bad
 row (record-only, deduped per event id, so a re-verification appends nothing new).
 
-Hub rewind stays the un-synced ``max_seen_epoch`` watermark's concern (DENIED_EPOCH_REGRESSION), and
+Hub rewind stays the un-synced ``max_seen_epoch``'s concern (DENIED_EPOCH_REGRESSION), and
 row DELETION is detectable by cross-replica diff (append-only node-tagged PKs never legitimately
 vanish).
 """
@@ -20,10 +20,11 @@ vanish).
 from __future__ import annotations
 
 from typing import Any
+from collections.abc import Callable
 
 from ..hashing import utc_text_hash
 
-# One advisory divergence per bad event id (dedupe key), mirroring M15's STALE_COORDINATOR posture.
+# One advisory divergence per bad event id (dedupe key), mirroring the STALE_COORDINATOR posture.
 _WOULD_BLOCK = "LEDGER_CONTENT_INVALID"
 
 _ROW_SQL = (
@@ -51,7 +52,7 @@ def _recompute_hash(row: dict[str, Any]) -> str:
 
 def _raw_rows(store: Any) -> list[dict[str, Any]]:
     """Return raw stored coord-event columns; hash verification depends on untouched payload JSON."""
-    reader = getattr(store, "_read_all", None)
+    reader: Callable[[str], list[tuple[Any, ...]]] | None = getattr(store, "_read_all", None)
     if not callable(reader):
         raise TypeError("ledger verification requires a store raw-row reader")
     rows = reader(_ROW_SQL)
@@ -65,7 +66,7 @@ def _existing_divergence_event_ids(store: Any) -> set[str]:
     for event in store.coord_events():
         if event.get("event_kind") != "divergence" or event.get("marker") != "detected":
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         if payload.get("would_block") == _WOULD_BLOCK and payload.get("event_id"):
             flagged.add(str(payload["event_id"]))
     return flagged
@@ -74,12 +75,12 @@ def _existing_divergence_event_ids(store: Any) -> set[str]:
 def verify_ledger(store: Any, *, record: bool = False) -> dict[str, Any]:
     """Walk every coord_event raw row and classify it:
 
-    - ``verified`` -- the recomputed content hash matches the stored ``content_hash``;
-    - ``corrupted_content`` -- the recomputed hash differs, or the row carries no hash at all
+    - ``verified``: the recomputed content hash matches the stored ``content_hash``;
+    - ``corrupted_content``: the recomputed hash differs, or the row carries no hash at all
       (row bytes were corrupted somewhere between append/ingest and this read).
 
     ``record=True`` appends ONE advisory ``divergence/detected {would_block: LEDGER_CONTENT_INVALID,
-    event_id, node, reason}`` per corrupted row (deduped against prior advisories -- a
+    event_id, node, reason}`` per corrupted row (deduped against prior advisories, a
     re-verification appends nothing). NEVER a write gate; never raises on a bad row.
 
     Returns ``{status, checked, verified, corrupted_content: [ids], recorded: [advisory ids]}``."""

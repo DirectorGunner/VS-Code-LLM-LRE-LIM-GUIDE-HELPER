@@ -1,12 +1,12 @@
-"""The rescue ladder: a fresh snapshot, a validated rollback, and a terminal state (plan task 2.3).
+"""The rescue ladder: a fresh snapshot, a validated rollback, and a terminal state.
 
 A restore is the one operation whose failure mode is worse than the fault it was run to repair, so
 the rollback source is established *before* anything moves and is proven usable at the moment it is
 taken, not at the moment it is needed.
 
-The snapshot comes from task 2.1's ``snapshot_control_db`` rather than a file copy, and that choice
+The snapshot comes from ``snapshot_control_db`` rather than a file copy, and that choice
 decides two later ones. ``VACUUM INTO`` from a ``mode=ro`` connection folds every committed
-write-ahead frame into the output, so the rescue copy is complete on its own -- which is what makes
+write-ahead frame into the output, so the rescue copy is complete on its own, which is what makes
 the retired original merely corroborating evidence, and what makes it safe for ``staging`` to clear
 the target's log a moment later. A source that will not open as a database is preserved byte for
 byte instead, so a rescue never destroys the corrupt artefact a later forensic pass needs.
@@ -16,6 +16,11 @@ it, and the module is written so there is no deletion to review.
 """
 
 from __future__ import annotations
+
+from kaizen_components import message_display as display
+from kaizen_components.denial_display import attach_denial
+
+from kaizen_components.language_text import word
 
 import secrets
 from dataclasses import dataclass
@@ -85,7 +90,7 @@ def take_rescue(target_db: Path, rescue_dir: Path) -> Rescue:
     if not target_db.is_file():
         return Rescue(
             available=False, path=None, sha256=None, integrity="missing", classification="absent",
-            reason="there is no control database at the target to rescue",
+            reason=word('runtime.db_recovery.answer.control_database_target_rescue'),
         )
     from ..database_lifecycle.backup_snapshot import snapshot_control_db
 
@@ -98,7 +103,7 @@ def take_rescue(target_db: Path, rescue_dir: Path) -> Rescue:
         fields = error.fields if isinstance(error, KaizenDenied) else {}
         return Rescue(
             available=False, path=None, sha256=None, integrity="unreadable",
-            classification="failed", reason=f"the rescue snapshot could not be taken: {code}",
+            classification="failed", reason=word('runtime.db_recovery.answer.rescue_snapshot_could_taken', code=code),
             journal_recovery=str(fields.get("journal_recovery", "none")),
         )
     return Rescue(
@@ -125,25 +130,24 @@ def restore_rescue(rescue: Rescue, target_db: Path) -> dict[str, Any]:
         Path(target_db), expected_sha256=rescue.sha256, control=True)
 
 
-def terminal_denial(*, target_db: Path, rescue: Rescue, reason: str,
+def terminal_denial(*, target_db: Path, rescue: Rescue, reason: str | display.Message | display.Capture,
                     preserved: list[str], render) -> KaizenDenied:
     """The stable terminal recovery code: name every artefact, delete none of them."""
-    return KaizenDenied(
+    reason = reason if isinstance(reason, display.Capture) else display.capture(reason, conversion='s')
+    return attach_denial(KaizenDenied(
         TERMINAL_CODE,
         {
             "target_db": render(Path(target_db)),
-            "reason": reason,
+            "reason": reason.canonical,
             "rescue": rescue.record(render),
             "preserved": preserved,
             "deleted": [],
             "required_action": (
-                "stop automated recovery here. Every artefact above is preserved exactly as it "
-                "was left; copy the whole set aside before any further attempt, then restore by "
-                "hand from the rescue snapshot or from another backup"
+                word('core.manage.restore.rescue.terminal')
             ),
         },
         exit_code=2,
-    )
+    ), reason=reason)
 
 
 __all__ = ["TERMINAL_CODE", "Rescue", "new_rescue_dir", "restore_rescue", "take_rescue",

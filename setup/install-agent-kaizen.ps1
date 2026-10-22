@@ -1,59 +1,76 @@
-param(
+﻿param(
     [Parameter(Position = 0)]
-    [string] $DevRoot,
-    [string] $RepoName = 'agent-kaizen',
-    [string] $RepoUrl = 'https://github.com/LevyBytes/agent-kaizen.git',
-    [string] $RepoSource,
-    [string] $Ref,
-    [switch] $NoPersistDevRoot,
-    [switch] $NoPrompt,
-    [switch] $NoPause,
-    [switch] $PlanOnly,
-    [switch] $ListSteps,
-    [string] $EmitPlanJson,
-    [switch] $SelfTest,
-    [switch] $NoProgressHeader,
-    [switch] $NoNetwork,
-    [switch] $NoExternalActions,
-    [switch] $NoUserEnvWrites,
-    [switch] $AssumeYes,
-    [switch] $WithRust,
-    [switch] $WithBuildTools,
-    [switch] $WithDotNet,
-    [switch] $WithCMake,
-    [switch] $WithNode,
-    [switch] $WithClaudeRuntime,
-    [switch] $WithVSCode,
-    [switch] $NoDevTools,
-    [string] $PyTursoWheelUrl,
+    [Alias('RaizDesarrollo')] [string] $DevRoot,
+    [Alias('NombreRepositorio')] [string] $RepoName = 'agent-kaizen',
+    [Alias('UrlRepositorio')] [string] $RepoUrl = 'https://github.com/LevyBytes/agent-kaizen.git',
+    [Alias('OrigenRepositorio')] [string] $RepoSource,
+    [Alias('Referencia')] [string] $Ref,
+    [Alias('NoGuardarDevRoot')] [switch] $NoPersistDevRoot,
+    [Alias('SinSolicitudes')] [switch] $NoPrompt,
+    [Alias('SinPausa')] [switch] $NoPause,
+    [Alias('SoloPlan')] [switch] $PlanOnly,
+    [Alias('ListarPasos')] [switch] $ListSteps,
+    [Alias('EmitirPlanJson')] [string] $EmitPlanJson,
+    [Alias('Autoprueba')] [switch] $SelfTest,
+    [Alias('SinCabeceraProgreso')] [switch] $NoProgressHeader,
+    [Alias('SinRed')] [switch] $NoNetwork,
+    [Alias('SinAccionesExternas')] [switch] $NoExternalActions,
+    [Alias('SinEscriturasEntornoUsuario')] [switch] $NoUserEnvWrites,
+    [Alias('AsumirSi')] [switch] $AssumeYes,
+    [Alias('ConRust')] [switch] $WithRust,
+    [Alias('ConHerramientasCompilacion')] [switch] $WithBuildTools,
+    [Alias('ConDotNet')] [switch] $WithDotNet,
+    [Alias('ConCMake')] [switch] $WithCMake,
+    [Alias('ConNode')] [switch] $WithNode,
+    [Alias('ConVSCode')] [switch] $WithVSCode,
+    [Alias('SinHerramientasDesarrollo')] [switch] $NoDevTools,
+    [Alias('UrlWheelPyTurso')] [string] $PyTursoWheelUrl,
     [ValidatePattern('^[0-9a-fA-F]{64}$')]
-    [string] $PyTursoWheelSha256,
-    [switch] $UpdateExisting,
-    [string] $ProjectName,
-    [string] $Duplicate,
-    [string] $NewVenv,
-    [ValidateSet('link', 'copy')]
-    [string] $ExtensionMode = 'link',
-    [string] $ExtensionId,
-    [string] $ExtensionDisplayName,
-    [ValidateSet('managed', 'external')]
-    [string] $GitMode = 'managed',
-    [string] $GitPath,
-    [ValidateSet('managed', 'external', 'skip')]
-    [string] $GhMode = 'managed',
-    [string] $GhPath,
-    [switch] $AkElevatedChild
+    [Alias('Sha256WheelPyTurso')] [string] $PyTursoWheelSha256,
+    [Alias('ActualizarExistente')] [switch] $UpdateExisting,
+    [Alias('NombreProyecto')] [string] $ProjectName,
+    [Alias('Duplicar')] [string] $Duplicate,
+    [Alias('NuevoEntornoVirtual')] [string] $NewVenv,
+    [ValidateSet('link', 'copy', 'enlace', 'copia')]
+    [Alias('ModoExtension')] [string] $ExtensionMode = 'link',
+    [Alias('IdExtension')] [string] $ExtensionId,
+    [Alias('NombreVisibleExtension')] [string] $ExtensionDisplayName,
+    [ValidateSet('managed', 'external', 'administrado', 'externo')]
+    [Alias('ModoGit')] [string] $GitMode = 'managed',
+    [Alias('RutaGit')] [string] $GitPath,
+    [ValidateSet('managed', 'external', 'skip', 'administrado', 'externo', 'omitir')]
+    [Alias('ModoGh')] [string] $GhMode = 'managed',
+    [Alias('RutaGh')] [string] $GhPath,
+    [switch] $AkElevatedChild,
+    [Alias('Idioma')] [string]$LanguagePack,
+    [Alias('Ayuda')] [switch]$Help
 )
+$akLanguagePreviousErrorAction = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Stop'
+    $akLanguageLoader = Join-Path $PSScriptRoot 'installer-language.ps1'
+    $akLanguageLoaderItem = Get-Item -LiteralPath $akLanguageLoader -Force -ErrorAction Stop
+    if ($akLanguageLoaderItem.PSIsContainer -or ($akLanguageLoaderItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'AK_LANGUAGE_PATH' }
+    . $akLanguageLoader
+    Initialize-AkLanguage -LanguagePack $LanguagePack
+} catch {
+    $_.ErrorDetails = New-Object System.Management.Automation.ErrorDetails(('Setup language data is unavailable or invalid. Keep the complete setup/languages folder with the installer. / Los datos de idioma de instalación no están disponibles o no son válidos. Conserve la carpeta setup/languages completa junto al instalador.' + "`n" + $_.Exception.Message))
+    throw
+} finally {
+    $ErrorActionPreference = $akLanguagePreviousErrorAction
+}
+if ($Help) { Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.help'); return }
+
 
 $script:ExtensionModeExplicit = $PSBoundParameters.ContainsKey('ExtensionMode')
-$script:ExtensionMode = $ExtensionMode.ToLowerInvariant()
+$script:ExtensionMode = Resolve-AkLanguageChoice -Domain 'extension' -Value $ExtensionMode.ToLowerInvariant()
 $script:ExtensionId = [string]$ExtensionId
 $script:ExtensionDisplayName = [string]$ExtensionDisplayName
 $script:DuplicationPlan = $null
 $script:GitModeExplicit = $PSBoundParameters.ContainsKey('GitMode')
 $script:GhModeExplicit = $PSBoundParameters.ContainsKey('GhMode')
-$script:GitMode = $GitMode.ToLowerInvariant()
-$script:GhMode = $GhMode.ToLowerInvariant()
+$script:GitMode = Resolve-AkLanguageChoice -Domain 'mode' -Value $GitMode.ToLowerInvariant()
+$script:GhMode = Resolve-AkLanguageChoice -Domain 'mode' -Value $GhMode.ToLowerInvariant()
 $script:GitPath = [string]$GitPath
 $script:GhPath = [string]$GhPath
 if (-not [string]::IsNullOrWhiteSpace($script:GitPath) -and -not $script:GitModeExplicit) { $script:GitMode = 'external' }
@@ -61,11 +78,11 @@ if (-not [string]::IsNullOrWhiteSpace($script:GhPath) -and -not $script:GhModeEx
 
 function Write-AkIntroduction {
     Write-Host ''
-    Write-Host 'Running in a dedicated elevated Windows PowerShell 5.1 window.'
-    Write-Host 'Agent Kaizen is a local SAVMI/Kaizen system for planning, verifying, recording, and improving AI coding-agent work.'
-    Write-Host 'DEVROOT is the parent folder for its managed tools, projects, environments, and setup logs.'
-    Write-Host 'Managed tools are used by default; detected external tools are used only when you explicitly select them.'
-    Write-Host 'Administrator approval is requested because some optional Windows prerequisites may require it.'
+    Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_001')
+    Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_002')
+    Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_003')
+    Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_004')
+    Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_005')
 }
 
 function ConvertTo-AkElevationToken {
@@ -101,12 +118,12 @@ if (-not $automationMode -and -not $AkElevatedChild) {
         exit $elevated.ExitCode
     } catch {
         try { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } catch {}
-        Write-Error ("Could not start the elevated PowerShell installer: {0}" -f $_.Exception.Message)
+        Write-Error ((Get-AkWord -Key 'windows.install_agent_kaizen.extra_003') -f (Get-AkErrorText $_.Exception))
         exit 1
     }
 }
 if (-not $automationMode -and -not (Test-AkAdministrator)) {
-    Write-Error 'The dedicated Windows PowerShell installer did not receive an administrator token.'
+    Write-Error (Get-AkWord -Key 'windows.install_agent_kaizen.extra_004')
     exit 1
 }
 if (-not $automationMode) { Write-AkIntroduction }
@@ -115,39 +132,20 @@ if (-not $automationMode) { Write-AkIntroduction }
 if (-not [string]::IsNullOrWhiteSpace($ProjectName)) { $RepoName = $ProjectName }
 
 $ErrorActionPreference = 'Stop'
-$script:ClaudeRuntimeSelected = $false
-$script:ClaudeRuntimeSelectionSource = 'default'
-if ($PSBoundParameters.ContainsKey('WithClaudeRuntime')) {
-    $script:ClaudeRuntimeSelected = [bool]$WithClaudeRuntime
-    $script:ClaudeRuntimeSelectionSource = 'cli'
-} else {
-    $claudeRuntimeEnv = [Environment]::GetEnvironmentVariable('AK_WITH_CLAUDE_RUNTIME', 'Process')
-    if ($null -ne $claudeRuntimeEnv) {
-        switch ($claudeRuntimeEnv.Trim().ToLowerInvariant()) {
-            '1' { $script:ClaudeRuntimeSelected = $true }
-            'true' { $script:ClaudeRuntimeSelected = $true }
-            'enabled' { $script:ClaudeRuntimeSelected = $true }
-            '0' { $script:ClaudeRuntimeSelected = $false }
-            'false' { $script:ClaudeRuntimeSelected = $false }
-            'disabled' { $script:ClaudeRuntimeSelected = $false }
-            default { throw 'AK_WITH_CLAUDE_RUNTIME must be one of: 1, true, enabled, 0, false, disabled.' }
-        }
-        $script:ClaudeRuntimeSelectionSource = 'environment'
-    }
-}
 # Suppress the built-in Write-Progress banner globally. Add-AppxPackage (winget/appx bootstrap) and
 # Expand-Archive (CMake/VS Code/Node) otherwise render a flashing, offset, stale-record sticky banner
 # (an epilepsy hazard). The installer's own [n/N] Write-Host step + download output is unaffected.
 $ProgressPreference = 'SilentlyContinue'
 # Make the normal interactive host unmistakable even when Windows uses the generic console icon.
-$akWindowTitle = if ($automationMode) { 'Agent Kaizen Setup - Windows PowerShell 5.1' } else { 'Administrator: Agent Kaizen Setup - Windows PowerShell 5.1' }
+$akWindowTitle = if ($automationMode) { (Get-AkWord -Key 'windows.install_agent_kaizen.extra_005') } else { (Get-AkWord -Key 'windows.install_agent_kaizen.extra_006') }
 try { $Host.UI.RawUI.WindowTitle = $akWindowTitle } catch {}
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
 
 # A long-running VS Code window can retain a stale process environment after an explicitly authorized
 # User PATH repair. Refresh only each generated terminal process from the current persistent values.
+$workspaceWarningText = (Get-AkWord -Key 'common.generated.venv_missing').Replace("'", "''")
 $WorkspaceTerminalCommandTail = @(
-    'if (Test-Path $pythonActivate) { & $pythonActivate } else { Write-Warning ''Python venv not found. Run the setup script.'' }; '
+    ('if (Test-Path $pythonActivate) { & $pythonActivate } else { Write-Warning ''' + $workspaceWarningText + ''' }; ')
     'Set-Location $projectRoot'
 ) -join ''
 $WorkspaceJson = @'
@@ -182,8 +180,7 @@ $WorkspaceJson = @'
     },
     "terminal.integrated.env.windows": {
       "AGENT_KAIZEN_ROOT": "${workspaceFolder:__AK_WS_LABEL__}",
-      "AGENT_KAIZEN_VENV": "${workspaceFolder:__AK_WS_LABEL__}/../Python/venvs/__AK_VENV_NAME__",
-      "KAIZEN_REPO_ROOT": "${workspaceFolder:__AK_WS_LABEL__}"
+      "AGENT_KAIZEN_VENV": "${workspaceFolder:__AK_WS_LABEL__}/../Python/venvs/__AK_VENV_NAME__"
     },
     "python.defaultInterpreterPath": "${workspaceFolder:__AK_WS_LABEL__}/../Python/venvs/__AK_VENV_NAME__/Scripts/python.exe",
     "python.terminal.activateEnvironment": false,
@@ -211,26 +208,25 @@ endlocal
 '@
 
 $script:Steps = @(
-    [pscustomobject]@{ Id = 'devroot'; Name = 'Resolve DEVROOT and create setup folders' },
-    [pscustomobject]@{ Id = 'preflight'; Name = 'Preflight Windows Sandbox, source, and safety mode' },
-    [pscustomobject]@{ Id = 'toolselect'; Name = 'Choose developer tools to install' },
-    [pscustomobject]@{ Id = 'winget'; Name = 'Detect winget (optional; Git/Python fall back to direct downloads)' },
-    [pscustomobject]@{ Id = 'git'; Name = 'Install or validate the selected Git CLI' },
-    [pscustomobject]@{ Id = 'gh'; Name = 'Install, validate, or explicitly skip GitHub CLI (gh)' },
-    [pscustomobject]@{ Id = 'python'; Name = 'Install or validate Python 3.12+' },
-    [pscustomobject]@{ Id = 'rust'; Name = 'Install Rust (needed to compile Turso)' },
-    [pscustomobject]@{ Id = 'buildtools'; Name = 'Install Visual Studio Build Tools (needed to compile Turso)' },
-    [pscustomobject]@{ Id = 'repo'; Name = 'Clone or update Agent Kaizen repository' },
-    [pscustomobject]@{ Id = 'venv'; Name = 'Create or refresh shared Python venv' },
-    [pscustomobject]@{ Id = 'deps'; Name = 'Install Agent Kaizen Python dependencies' },
-    [pscustomobject]@{ Id = 'workspace'; Name = 'Generate workspace, launcher, and skills folder' },
-    [pscustomobject]@{ Id = 'skills'; Name = 'Select and install Agent Kaizen skills' },
-    [pscustomobject]@{ Id = 'health'; Name = 'Initialize DB and run health checks' },
-    [pscustomobject]@{ Id = 'dotnet'; Name = 'Optional: install .NET SDKs (8 and 9)' },
-    [pscustomobject]@{ Id = 'cmake'; Name = 'Optional: install CMake' },
-    [pscustomobject]@{ Id = 'node'; Name = 'Optional: install Node.js' },
-    [pscustomobject]@{ Id = 'claude-runtime'; Name = 'Optional: install or validate Claude provider runtime' },
-    [pscustomobject]@{ Id = 'vscode'; Name = 'Optional: install VS Code' }
+    [pscustomobject]@{ Id = 'devroot'; Name = 'Resolve DEVROOT and create setup folders'; DisplayKey = 'windows.install_agent_kaizen.extra_009' },
+    [pscustomobject]@{ Id = 'preflight'; Name = 'Preflight Windows Sandbox, source, and safety mode'; DisplayKey = 'windows.install_agent_kaizen.extra_010' },
+    [pscustomobject]@{ Id = 'toolselect'; Name = 'Choose developer tools to install'; DisplayKey = 'windows.install_agent_kaizen.extra_011' },
+    [pscustomobject]@{ Id = 'winget'; Name = 'Detect winget (optional; Git/Python fall back to direct downloads)'; DisplayKey = 'windows.install_agent_kaizen.extra_012' },
+    [pscustomobject]@{ Id = 'git'; Name = 'Install or validate the selected Git CLI'; DisplayKey = 'windows.install_agent_kaizen.extra_013' },
+    [pscustomobject]@{ Id = 'gh'; Name = 'Install, validate, or explicitly skip GitHub CLI (gh)'; DisplayKey = 'windows.install_agent_kaizen.extra_014' },
+    [pscustomobject]@{ Id = 'python'; Name = 'Install or validate Python 3.12+'; DisplayKey = 'windows.install_agent_kaizen.extra_015' },
+    [pscustomobject]@{ Id = 'rust'; Name = 'Install Rust (needed to compile Turso)'; DisplayKey = 'windows.install_agent_kaizen.extra_016' },
+    [pscustomobject]@{ Id = 'buildtools'; Name = 'Install Visual Studio Build Tools (needed to compile Turso)'; DisplayKey = 'windows.install_agent_kaizen.extra_017' },
+    [pscustomobject]@{ Id = 'repo'; Name = 'Clone or update Agent Kaizen repository'; DisplayKey = 'windows.install_agent_kaizen.extra_018' },
+    [pscustomobject]@{ Id = 'venv'; Name = 'Create or refresh shared Python venv'; DisplayKey = 'windows.install_agent_kaizen.extra_019' },
+    [pscustomobject]@{ Id = 'deps'; Name = 'Install Agent Kaizen Python dependencies'; DisplayKey = 'windows.install_agent_kaizen.extra_020' },
+    [pscustomobject]@{ Id = 'workspace'; Name = 'Generate workspace, launcher, and skills folder'; DisplayKey = 'windows.install_agent_kaizen.extra_021' },
+    [pscustomobject]@{ Id = 'skills'; Name = 'Select and install Agent Kaizen skills'; DisplayKey = 'windows.install_agent_kaizen.extra_022' },
+    [pscustomobject]@{ Id = 'health'; Name = 'Initialize DB and run health checks'; DisplayKey = 'windows.install_agent_kaizen.extra_023' },
+    [pscustomobject]@{ Id = 'dotnet'; Name = 'Optional: install .NET SDKs (8 and 9)'; DisplayKey = 'windows.install_agent_kaizen.extra_024' },
+    [pscustomobject]@{ Id = 'cmake'; Name = 'Optional: install CMake'; DisplayKey = 'windows.install_agent_kaizen.extra_025' },
+    [pscustomobject]@{ Id = 'node'; Name = 'Optional: install Node.js'; DisplayKey = 'windows.install_agent_kaizen.extra_026' },
+    [pscustomobject]@{ Id = 'vscode'; Name = 'Optional: install VS Code with Claude Code and Codex'; DisplayKey = 'windows.install_agent_kaizen.extra_027' }
 )
 
 $script:StepRecords = New-Object System.Collections.ArrayList
@@ -253,6 +249,7 @@ $script:BannerLastActivityPct = -1
 $script:RequestedDevRoot = $DevRoot
 $script:DevRoot = $null
 $script:RepoPath = $null
+$script:KaizenRoot = $null
 $script:VenvRoot = $null
 $script:VenvPython = $null
 $script:PythonBaseDir = $null
@@ -359,19 +356,19 @@ try {
         }
         Show-AkPlan
         if ($EmitPlanJson) { Write-AkPlanJson -Path $EmitPlanJson }
-        if ($PlanOnly) { Write-Host ''; Write-Ok 'Plan-only complete; no install actions were run.' }
+        if ($PlanOnly) { Write-Host ''; Write-Ok (Get-AkWord -Key 'windows.install_agent_kaizen.extra_034') }
     } elseif ($SelfTest) {
-        Write-Host '=== Agent Kaizen installer self-test ==='
-        Write-Host 'No installers, downloads, repo actions, user environment writes, or GUI launches will run.'
+        Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_006')
+        Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_007')
         foreach ($step in $script:Steps) {
             Invoke-AkStep -Id $step.Id -Name $step.Name -Body { }
         }
         Write-Host ''
-        Write-Ok 'Self-test complete; step shape validated without install actions.'
+        Write-Ok (Get-AkWord -Key 'windows.install_agent_kaizen.extra_035')
     } else {
-        Write-Host '=== Agent Kaizen installer ==='
+        Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_008')
         Write-Host ("DEVROOT: {0}" -f $script:DevRoot)
-        Write-Host ("Logs   : {0}" -f $script:LogRoot)
+        Write-Host ((Get-AkWord -Key 'windows.install_agent_kaizen.message_010') -f $script:LogRoot)
 
         # Resolve every user decision and show the complete plan before creating folders, persisting
         # DEVROOT/PATH, downloading packages, or invoking installers.
@@ -395,7 +392,7 @@ try {
             $script:FinalStatus = 'COMPLETE'
             Save-AkState
         } else {
-        Invoke-AkStep -Id 'toolselect' -Name (Get-AkStepName 'toolselect') -Body { Write-Ok 'Previously reviewed tool ownership and developer-tool choices confirmed.' }
+        Invoke-AkStep -Id 'toolselect' -Name (Get-AkStepName 'toolselect') -Body { Write-Ok (Get-AkWord -Key 'windows.install_agent_kaizen.extra_036') }
         if ($EmitPlanJson) { Write-AkPlanJson -Path $EmitPlanJson }
         Write-AkSelectionSupport
         Invoke-AkStep -Id 'winget' -Name (Get-AkStepName 'winget') -Body { Ensure-Winget }
@@ -413,27 +410,26 @@ try {
         $null = Invoke-AkOptionalStep -Id 'dotnet' -Name (Get-AkStepName 'dotnet') -Body { Ensure-DotNet }
         $null = Invoke-AkOptionalStep -Id 'cmake' -Name (Get-AkStepName 'cmake') -Body { Ensure-CMake }
         $null = Invoke-AkOptionalStep -Id 'node' -Name (Get-AkStepName 'node') -Body { Ensure-Node }
-        $null = Invoke-AkOptionalStep -Id 'claude-runtime' -Name (Get-AkStepName 'claude-runtime') -Body { Ensure-AkClaudeRuntime }
         $null = Invoke-AkOptionalStep -Id 'vscode' -Name (Get-AkStepName 'vscode') -Body { Ensure-VSCode }
 
         Write-Host ''
         if ($script:OptionalFailures.Count -gt 0) {
             $akExitCode = 1
             $script:FinalStatus = 'PARTIAL'
-            Write-AkBanner -Completed $script:Steps.Count -StepNo $script:Steps.Count -Status 'PARTIAL' -Name 'Core ready; optional failures' -Activity ''
+            Write-AkBanner -Completed $script:Steps.Count -StepNo $script:Steps.Count -Status 'PARTIAL' -Name (Get-AkWord -Key 'windows.install_agent_kaizen.extra_037') -Activity ''
             Write-AkOptionalFailureSummary
         } else {
             $script:FinalStatus = 'COMPLETE'
             Write-AkBanner -Completed $script:Steps.Count -StepNo $script:Steps.Count -Status 'done' -Name 'Complete' -Activity ''
-            Write-Host 'Agent Kaizen setup complete.' -ForegroundColor Green
+            Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_011') -ForegroundColor Green
         }
         Save-AkState
-        Write-Host ("Repository : {0}" -f $script:RepoPath)
-        Write-Host ("Venv       : {0}" -f $script:VenvRoot)
-        Write-Host ("Logs       : {0}" -f $script:LogRoot)
-        if (-not [string]::IsNullOrWhiteSpace($script:TranscriptLogPath)) { Write-Host ("Transcript : {0}" -f $script:TranscriptLogPath) }
-        if (-not [string]::IsNullOrWhiteSpace($script:SupportBundlePath)) { Write-Host ("Support    : {0}" -f $script:SupportBundlePath) }
-        Write-Host ("Open VS Code with: {0}" -f (Join-Path $script:RepoPath "open-$RepoName-vscode.cmd"))
+        Write-Host ((Get-AkWord -Key 'windows.install_agent_kaizen.message_012') -f $script:RepoPath)
+        Write-Host ((Get-AkWord -Key 'windows.install_agent_kaizen.message_013') -f $script:VenvRoot)
+        Write-Host ((Get-AkWord -Key 'windows.install_agent_kaizen.message_014') -f $script:LogRoot)
+        if (-not [string]::IsNullOrWhiteSpace($script:TranscriptLogPath)) { Write-Host ((Get-AkWord -Key 'windows.install_agent_kaizen.message_015') -f $script:TranscriptLogPath) }
+        if (-not [string]::IsNullOrWhiteSpace($script:SupportBundlePath)) { Write-Host ((Get-AkWord -Key 'windows.install_agent_kaizen.message_016') -f $script:SupportBundlePath) }
+        Write-Host ((Get-AkWord -Key 'windows.install_agent_kaizen.message_017') -f (Join-Path $script:RepoPath "open-$RepoName-vscode.cmd"))
         }
     }
 } catch {
@@ -441,7 +437,7 @@ try {
     $script:FinalStatus = 'FAILED'
     try { Save-AkState } catch {}
     Write-AkFailureReport -ErrorRecord $_
-    Write-Host 'Setup may have applied earlier validated changes before this failure. Review setup-state.json and the logs. Managed tool replacements retain rollback backups; correct the reported cause before rerunning.'
+    Write-Host (Get-AkWord -Key 'windows.install_agent_kaizen.message_018')
 } finally {
     Stop-AkTranscript
     Copy-AkLogMirror

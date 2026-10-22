@@ -1,0 +1,31 @@
+schema_version = 1
+
+[[rules]]
+id = "cpp.preprocessor.directive"
+revision = 1
+description = "Preserve C and C++ preprocessor directive tokens within documentation."
+rationale = "Directive keywords are language syntax even when an explanation surrounds them."
+[rules.scope]
+containers = ["inline", "line", "paragraph", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''(?<![\w#])#[ \t]*(?:include|define|undef|if|ifdef|ifndef|elif|else|endif|line|error|warning|pragma)\b'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.preprocessor"
+reason = "Keep directive syntax exact while exposing adjacent explanations."
+[[rules.fixtures]]
+name = "macro_reference"
+input = "The header uses #define MAP_RECORD(KEY, VALUE) before declaring entries."
+protected = ["#define"]
+rewrite = ["The header uses", "before declaring entries."]
+[[rules.fixtures]]
+name = "include_reference"
+input = "Write #include before the declaration."
+protected = ["#include"]
+rewrite = ["before the declaration."]
+[[rules.fixtures]]
+name = "narrative"
+input = "The examples define the expected behavior."
+protected = []
+rewrite = ["The examples define the expected behavior."]

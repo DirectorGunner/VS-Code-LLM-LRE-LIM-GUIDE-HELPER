@@ -1,4 +1,4 @@
-# Bounded Windows installer functions: python tools.
+﻿# Bounded Windows installer functions: python tools.
 
 function Resolve-RealPython {
     if ($PlanOnly -or $SelfTest -or $NoExternalActions) { return $null }
@@ -42,8 +42,8 @@ function Get-PythonInstallerUri {
 }
 
 function Install-PythonDirect {
-    Assert-NetworkAllowed 'Python download'
-    Assert-ExternalAllowed 'Python install'
+    Assert-NetworkAllowed (New-AkLanguageText -Key 'windows.python_tools.extra_002')
+    Assert-ExternalAllowed (New-AkLanguageText -Key 'windows.python_tools.extra_003')
     $downloadRoot = Join-Path $script:WorkRoot 'downloads\python'
     New-Item -ItemType Directory -Path $downloadRoot -Force | Out-Null
     $target = $script:PythonBaseDir
@@ -58,7 +58,7 @@ function Install-PythonDirect {
     New-Item -ItemType Directory -Path $script:LogRoot -Force | Out-Null
     $installLog = Join-Path $script:LogRoot ('python-install-{0}-{1}.log' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID)
     $exitCode = Invoke-AkInstaller -FilePath $installerPath -ArgumentList @('/quiet', '/log', $installLog, 'InstallAllUsers=0', "TargetDir=$target", 'Include_pip=1', 'Include_launcher=1', 'InstallLauncherAllUsers=0', 'PrependPath=0', 'Include_test=0', 'Shortcuts=0') -Network -Note "Installing Python into $target (python.org installer)."
-    if ($exitCode -eq 3010) { Write-Info 'Python installer reported reboot-pending (3010); validating on disk.' }
+    if ($exitCode -eq 3010) { Write-Info (Get-AkWord -Key 'windows.python_tools.message_001') }
     Update-ProcessPath
     # Antivirus/filesystem finalization can briefly delay python.exe after the process tree exits;
     # give it up to ~30s to appear before declaring failure.
@@ -69,8 +69,8 @@ function Install-PythonDirect {
         }
     }
     if (-not (Test-Path -LiteralPath $py)) {
-        Write-Warn ("Python installer exit code {0}; python.exe not found at {1}." -f $exitCode, $py)
-        Write-Info ("Python install diagnostic log: {0}" -f $installLog)
+        Write-Warn ((Get-AkWord -Key 'windows.python_tools.message_002') -f $exitCode, $py)
+        Write-Info ((Get-AkWord -Key 'windows.python_tools.message_003') -f $installLog)
     }
     return (Test-Path -LiteralPath $py)
 }
@@ -81,20 +81,20 @@ function Ensure-Python {
     $python = Resolve-RealPython
     if (-not $python) {
         if ($NoNetwork) {
-            throw 'Python 3.12+ is not installed and -NoNetwork blocks installing it. Install Python 3.12+ (https://www.python.org/downloads/) and rerun.'
+            throw (New-AkLanguageError -Key 'windows.python_tools.message_004')
         }
         try {
             if (Install-PythonDirect) { $python = Resolve-RealPython }
         } catch {
-            Write-Warn "Python install did not complete: $($_.Exception.Message)"
+            Write-Warn (Get-AkWord -Key 'windows.python_tools.message_005' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
         }
     }
     if (-not $python) {
         Write-Host ''
-        Write-Host 'Python 3.12+ could not be installed.' -ForegroundColor Red
-        Write-Host 'Manual install: https://www.python.org/downloads/  (tick "Add python.exe to PATH", then rerun)'
-        Write-Host 'If Python was just installed, open a fresh terminal and rerun.'
-        throw 'Python 3.12+ could not be installed.'
+        Write-Host (Get-AkWord -Key 'windows.python_tools.message_006') -ForegroundColor Red
+        Write-Host (Get-AkWord -Key 'windows.python_tools.message_007')
+        Write-Host (Get-AkWord -Key 'windows.python_tools.message_008')
+        throw (New-AkLanguageError -Key 'windows.python_tools.message_009')
     }
     $script:Python = $python
     Invoke-Native -FilePath $python -ArgumentList @('-c', 'import sys,venv; print(sys.version)') -Note 'Validate Python 3.12+ and venv module.' | Out-Null
@@ -102,13 +102,13 @@ function Ensure-Python {
 
 function Read-AkYesNo {
     param([Parameter(Mandatory)][string] $Prompt, [bool] $Default = $false)
-    $suffix = if ($Default) { '[Y/n]' } else { '[y/N]' }
+    $suffix = if ($Default) { Get-AkWord -Key 'common.confirm.default_yes' } else { Get-AkWord -Key 'common.confirm.default_no' }
     while ($true) {
         $ans = ([string](Read-Host ("{0} {1}" -f $Prompt, $suffix))).Trim().ToLowerInvariant()
         if ($ans -eq '') { return $Default }
-        if ($ans -eq 'y' -or $ans -eq 'yes') { return $true }
+        if (Test-AkYesAnswer $ans) { return $true }
         if ($ans -eq 'n' -or $ans -eq 'no') { return $false }
-        Write-Warn 'Please answer Y or N.'
+        Write-Warn (Get-AkWord -Key 'windows.python_tools.message_010')
     }
 }
 
@@ -211,14 +211,10 @@ function Test-AkTursoSatisfied {
 function Select-AkDevTools {
     Select-AkGitAndGhSources
     if ($NoDevTools) {
-        Write-Info 'Developer tool installs disabled (-NoDevTools). Turso then needs a prebuilt wheel.'
-        if ($script:ClaudeRuntimeSelected) {
-            $script:ToolNode = $true
-            Write-Info 'Claude provider runtime remains selected and requires managed Node.js.'
-        }
+        Write-Info (Get-AkWord -Key 'windows.python_tools.message_011')
         return
     }
-    $scripted = (-not (Test-AkCanPrompt)) -or $WithRust -or $WithBuildTools -or $WithDotNet -or $WithCMake -or $WithNode -or $script:ClaudeRuntimeSelected -or $WithVSCode
+    $scripted = (-not (Test-AkCanPrompt)) -or $WithRust -or $WithBuildTools -or $WithDotNet -or $WithCMake -or $WithNode -or $WithVSCode
 
     if ($scripted) {
         if ($WithRust -or $WithBuildTools) {
@@ -240,32 +236,30 @@ function Select-AkDevTools {
         $script:ToolVSCode = [bool]$WithVSCode
     } else {
         if (Test-AkTursoSatisfied) {
-            Write-Ok 'Turso is already satisfied (compatible wheel, exact installed binding, or complete build toolchain) -- skipping the Rust + VS Build Tools prompt.'
+            Write-Ok (Get-AkWord -Key 'windows.python_tools.extra_014')
             $script:ToolRust = $false
             $script:ToolBuildTools = $false
         } else {
             Write-Host ''
-            Write-Host 'The pyturso distribution provides the turso import used by Agent Kaizen. A compatible'
-            Write-Host 'prebuilt wheel avoids local compilation. Without one, pip builds pyturso from source,'
-            Write-Host 'which requires Rust + Visual Studio Build Tools (a multi-GB download and several minutes).'
-            Write-Host 'Use DEVROOT\wheels or -PyTursoWheelUrl plus -PyTursoWheelSha256 for the no-Rust path.'
-            $rustBt = Read-AkYesNo -Prompt 'Install Rust + VS Build Tools to compile Turso?' -Default $true
+            Write-Host (Get-AkWord -Key 'windows.python_tools.message_012')
+            Write-Host (Get-AkWord -Key 'windows.python_tools.message_013')
+            Write-Host (Get-AkWord -Key 'windows.python_tools.message_014')
+            Write-Host (Get-AkWord -Key 'windows.python_tools.message_015')
+            $rustBt = Read-AkYesNo -Prompt (Get-AkWord -Key 'windows.python_tools.extra_015') -Default $true
             $script:ToolRust = $rustBt
             $script:ToolBuildTools = $rustBt
         }
         Write-Host ''
-        Write-Host 'Optional developer tools (independent; a selected failure is reported as PARTIAL while later tools continue):'
-        Write-Host ("  VS Code: editor archive under {0}; adds its bin folder to user PATH unless -NoUserEnvWrites." -f $script:VSCodeRoot)
-        $script:ToolVSCode = Read-AkYesNo -Prompt '  Install managed VS Code?' -Default $false
-        Write-Host ("  .NET: SDK channels 8.0 and 9.0 under {0}; adds DOTNET_ROOT and PATH unless disabled." -f $script:DotNetRoot)
-        $script:ToolDotNet = Read-AkYesNo -Prompt '  Install managed .NET SDKs 8 + 9?' -Default $false
-        Write-Host ("  CMake: native-build generator under {0}; skip if your work does not require CMake projects." -f $script:CMakeRoot)
-        $script:ToolCMake = Read-AkYesNo -Prompt '  Install managed CMake?' -Default $false
-        Write-Host ("  Node.js: JavaScript runtime under {0}; required automatically for the Claude provider runtime." -f $script:NodeRoot)
-        $script:ToolNode = Read-AkYesNo -Prompt '  Install managed Node.js?' -Default $false
+        Write-Host (Get-AkWord -Key 'windows.python_tools.message_016')
+        Write-Host ((Get-AkWord -Key 'windows.python_tools.message_017') -f $script:VSCodeRoot)
+        $script:ToolVSCode = Read-AkYesNo -Prompt (Get-AkWord -Key 'windows.python_tools.extra_016') -Default $false
+        Write-Host ((Get-AkWord -Key 'windows.python_tools.message_018') -f $script:DotNetRoot)
+        $script:ToolDotNet = Read-AkYesNo -Prompt (Get-AkWord -Key 'windows.python_tools.extra_017') -Default $false
+        Write-Host ((Get-AkWord -Key 'windows.python_tools.message_019') -f $script:CMakeRoot)
+        $script:ToolCMake = Read-AkYesNo -Prompt (Get-AkWord -Key 'windows.python_tools.extra_018') -Default $false
+        Write-Host ((Get-AkWord -Key 'windows.python_tools.message_020') -f $script:NodeRoot)
+        $script:ToolNode = Read-AkYesNo -Prompt (Get-AkWord -Key 'windows.python_tools.extra_019') -Default $false
     }
-
-    if ($script:ClaudeRuntimeSelected) { $script:ToolNode = $true }
 
     $selected = New-Object System.Collections.Generic.List[string]
     if ($script:ToolRust) { $selected.Add('Rust') }
@@ -275,7 +269,7 @@ function Select-AkDevTools {
     if ($script:ToolCMake) { $selected.Add('CMake') }
     if ($script:ToolNode) { $selected.Add('Node') }
     $sel = if ($selected.Count) { ($selected -join ', ') } else { 'none' }
-    Write-Ok "Developer tools selected: $sel"
+    Write-Ok (Get-AkWord -Key 'windows.python_tools.extra_020' -Values @("$sel"))
     Add-AkSupportSection 'Developer tool selection'
     Add-AkSupportLine "Selected: $sel"
 }
@@ -294,7 +288,7 @@ function Add-AkPathEntry {
             $joined = $ordered -join ';'
             if ($joined -cne $userPath) { [Environment]::SetEnvironmentVariable('Path', $joined, 'User') }
         } catch {
-            throw "Could not persist managed PATH entry '$Dir' for the current user: $($_.Exception.Message)"
+            throw (New-AkLanguageError -Key 'windows.python_tools.message_021' -Values @("$Dir"; (Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
         }
     }
 }
@@ -322,10 +316,10 @@ function Resolve-RustCargo {
 }
 
 function Ensure-Rust {
-    if (-not $script:ToolRust) { Set-AkStepSkipped 'Rust not selected'; return }
+    if (-not $script:ToolRust) { Set-AkStepSkipped (New-AkLanguageText -Key 'windows.python_tools.extra_023'); return }
     $cargo = Resolve-RustCargo
     if ($cargo) {
-        Write-Ok "Rust already available: $cargo"
+        Write-Ok (Get-AkWord -Key 'windows.python_tools.extra_024' -Values @("$cargo"))
         # Re-persist PATH + CARGO_HOME/RUSTUP_HOME when this is AK's DEVROOT toolchain, so a fresh
         # terminal keeps working even if a prior run's user-env writes were interrupted/lost. A system
         # cargo is left untouched (its DEVROOT .cargo path won't exist).
@@ -336,15 +330,15 @@ function Ensure-Rust {
                 try {
                     [Environment]::SetEnvironmentVariable('CARGO_HOME', (Join-Path $script:RustRoot '.cargo'), 'User')
                     [Environment]::SetEnvironmentVariable('RUSTUP_HOME', (Join-Path $script:RustRoot '.rustup'), 'User')
-                } catch { throw "Could not persist the managed Rust environment roots: $($_.Exception.Message)" }
+                } catch { throw (New-AkLanguageError -Key 'windows.python_tools.message_022' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)"))) }
             }
         }
         Invoke-Native -FilePath $cargo -ArgumentList @('--version') -Note 'Validate Rust (cargo).' | Out-Null
         return
     }
-    if ($NoNetwork) { throw 'Rust was selected but is not installed, and -NoNetwork blocks installing it.' }
-    Assert-NetworkAllowed 'Rust toolchain download'
-    Assert-ExternalAllowed 'Rust toolchain install'
+    if ($NoNetwork) { throw (New-AkLanguageError -Key 'windows.python_tools.message_023') }
+    Assert-NetworkAllowed (New-AkLanguageText -Key 'windows.python_tools.extra_026')
+    Assert-ExternalAllowed (New-AkLanguageText -Key 'windows.python_tools.extra_027')
     $env:CARGO_HOME = Join-Path $script:RustRoot '.cargo'
     $env:RUSTUP_HOME = Join-Path $script:RustRoot '.rustup'
     New-Item -ItemType Directory -Path $env:CARGO_HOME -Force | Out-Null
@@ -353,7 +347,7 @@ function Ensure-Rust {
         try {
             [Environment]::SetEnvironmentVariable('CARGO_HOME', $env:CARGO_HOME, 'User')
             [Environment]::SetEnvironmentVariable('RUSTUP_HOME', $env:RUSTUP_HOME, 'User')
-        } catch { throw "Could not persist the managed Rust environment roots: $($_.Exception.Message)" }
+        } catch { throw (New-AkLanguageError -Key 'windows.python_tools.message_024' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)"))) }
     }
     # Primary: winget. Fallback: rustup-init direct when winget is unavailable.
     $installed = $false
@@ -362,7 +356,7 @@ function Ensure-Rust {
             Invoke-Native -FilePath $script:Winget -ArgumentList @('install', '--id', 'Rustlang.Rustup', '-e', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements', '--silent') -Network -Note 'Installing Rust (rustup) via winget.' | Out-Null
             Update-ProcessPath
             $installed = $true
-        } catch { Write-Warn "winget install of Rust did not complete; falling back to rustup-init: $($_.Exception.Message)" }
+        } catch { Write-Warn (Get-AkWord -Key 'windows.python_tools.message_025' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)"))) }
     }
     if (-not (Resolve-RustCargo) -and -not $installed) {
         $downloadRoot = Join-Path $script:WorkRoot 'downloads\rust'
@@ -374,6 +368,6 @@ function Ensure-Rust {
     }
     Add-AkPathEntry (Join-Path $env:CARGO_HOME 'bin')
     $cargo = Resolve-RustCargo
-    if (-not $cargo) { throw 'Rust was installed but cargo.exe is not available in this process. Open a fresh terminal and rerun.' }
+    if (-not $cargo) { throw (New-AkLanguageError -Key 'windows.python_tools.message_026') }
     Invoke-Native -FilePath $cargo -ArgumentList @('--version') -Note 'Validate Rust (cargo) after install.' | Out-Null
 }

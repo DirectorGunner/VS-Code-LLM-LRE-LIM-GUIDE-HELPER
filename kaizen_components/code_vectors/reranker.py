@@ -1,6 +1,11 @@
-"""Exact local Qwen3 reranker runtime and separately governed Q12 profile activation."""
+"""Exact local Qwen3 reranker runtime and separately governed code-vector profile activation."""
 
 from __future__ import annotations
+
+from kaizen_components.json_text import json_text
+from kaizen_components import message_display as display
+from ..denial_display import attach_denial
+from ..language_text import word
 
 import gc
 import hashlib
@@ -17,14 +22,19 @@ from .model_runtime import (
     MODEL_CONTEXT_LIMIT,
     RERANKER_BATCH_TOKEN_BUDGET,
     checkpoint_native_config,
-    register_q12_attention_backend,
+    model_directory,
+    model_id,
+    model_root,
+    model_slug,
+    register_cudnn_attention_backend,
     reranker_batches,
     validate_native_cuda_model,
 )
-from .profiles import DEFAULT_RERANKER_MODEL, validate_model_revision
+from .profiles import validate_model_revision
 from .reranker_benchmark import BENCHMARK_ID, run_reranker_hardware_benchmark
 from ..db import write_tx
 from ..denials import KaizenDenied
+from ..paths import shown_error
 
 
 RERANK_INSTRUCTION = (
@@ -43,17 +53,17 @@ class QwenRerankerRuntime:
             with quiet_stderr("transformers"):
                 import torch
                 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
-            register_q12_attention_backend(torch)
+            register_cudnn_attention_backend(torch)
         except Exception as error:
-            raise KaizenDenied(
-                "DENIED_Q12_RERANKER_RUNTIME_UNAVAILABLE",
-                {"reason": str(error), "required_action": "install the approved PyTorch/Transformers extra"},
+            raise attach_denial(KaizenDenied(
+                "DENIED_CODE_VECTOR_RERANKER_RUNTIME_UNAVAILABLE",
+                {"reason": shown_error(error), "required_action": word('runtime.manage.vector_runtime.reranker.install')},
                 exit_code=2,
-            ) from error
+            ), reason=getattr(error, '_kaizen_message', None)) from error
         if not torch.cuda.is_available():
             raise KaizenDenied(
-                "DENIED_Q12_RERANKER_RESOURCE",
-                {"required_action": "run semantic search or use a machine matching the selected reranker installation profile"},
+                "DENIED_CODE_VECTOR_RERANKER_RESOURCE",
+                {"required_action": word('runtime.manage.vector_runtime.reranker.cuda')},
                 exit_code=2,
             )
         try:
@@ -64,8 +74,8 @@ class QwenRerankerRuntime:
                 checkpoint_dtype = checkpoint_native_config(
                     config,
                     torch,
-                    denial_code="DENIED_Q12_RERANKER_RESOURCE",
-                    model=DEFAULT_RERANKER_MODEL,
+                    denial_code="DENIED_CODE_VECTOR_RERANKER_RESOURCE",
+                    model=model_id("reranker"),
                 )
                 self.tokenizer = AutoTokenizer.from_pretrained(
                     str(model_path), local_files_only=True, trust_remote_code=False,
@@ -83,8 +93,8 @@ class QwenRerankerRuntime:
                 self.model,
                 expected_dtype=checkpoint_dtype,
                 expected_attention=ATTENTION_IMPLEMENTATION,
-                denial_code="DENIED_Q12_RERANKER_RESOURCE",
-                model=DEFAULT_RERANKER_MODEL,
+                denial_code="DENIED_CODE_VECTOR_RERANKER_RESOURCE",
+                model=model_id("reranker"),
             )
             if self.tokenizer.pad_token_id is None:
                 self.tokenizer.pad_token_id = self.tokenizer.eos_token_id
@@ -92,19 +102,19 @@ class QwenRerankerRuntime:
             self.false_id = int(self.tokenizer.convert_tokens_to_ids("no"))
             self.true_id = int(self.tokenizer.convert_tokens_to_ids("yes"))
             if self.false_id < 0 or self.true_id < 0 or self.false_id == self.true_id:
-                raise ValueError("yes/no score tokens are unavailable")
+                raise display.exception(ValueError, 'runtime.manage.vector_runtime.reranker.score_tokens')
         except KaizenDenied:
             raise
         except Exception as error:
-            raise KaizenDenied(
-                "DENIED_Q12_RERANKER_RESOURCE",
+            raise attach_denial(KaizenDenied(
+                "DENIED_CODE_VECTOR_RERANKER_RESOURCE",
                 {
-                    "model": DEFAULT_RERANKER_MODEL,
-                    "reason": str(error),
-                    "required_action": "restore the exact unquantized reranker snapshot and installation resources",
+                    "model": model_id("reranker"),
+                    "reason": shown_error(error),
+                    "required_action": word('runtime.manage.vector_runtime.reranker.restore'),
                 },
                 exit_code=2,
-            ) from error
+            ), reason=getattr(error, '_kaizen_message', None)) from error
         self.torch = torch
         self.checkpoint_dtype = str(checkpoint_dtype).removeprefix("torch.")
 
@@ -161,6 +171,8 @@ class QwenRerankerRuntime:
         )
         scores = [0.0] * len(documents)
         try:
+            model = self.model
+            assert model is not None
             for indexes in batches:
                 encoded = self.tokenizer(
                     [prompts[index] for index in indexes],
@@ -169,9 +181,9 @@ class QwenRerankerRuntime:
                     truncation=False,
                     return_tensors="pt",
                 )
-                encoded = {key: value.to(self.model.device) for key, value in encoded.items()}
+                encoded = {key: value.to(model.device) for key, value in encoded.items()}
                 with self.torch.no_grad():
-                    logits = self.model(
+                    logits = model(
                         **encoded,
                         logits_to_keep=1,
                         use_cache=False,
@@ -180,15 +192,15 @@ class QwenRerankerRuntime:
                 for index, value in zip(indexes, batch_scores):
                     scores[index] = float(value)
         except Exception as error:
-            raise KaizenDenied(
-                "DENIED_Q12_RERANKER_RESOURCE",
-                {"reason": str(error), "required_action": "reduce the candidate count or repair reranker resources"},
+            raise attach_denial(KaizenDenied(
+                "DENIED_CODE_VECTOR_RERANKER_RESOURCE",
+                {"reason": shown_error(error), "required_action": word('runtime.manage.vector_runtime.reranker.candidates')},
                 exit_code=2,
-            ) from error
+            ), reason=getattr(error, '_kaizen_message', None)) from error
         if any(not math.isfinite(score) for score in scores):
             raise KaizenDenied(
-                "DENIED_Q12_RERANKER_SHAPE",
-                {"required_action": "restore the exact approved reranker profile"},
+                "DENIED_CODE_VECTOR_RERANKER_SHAPE",
+                {"required_action": word('runtime.manage.vector_runtime.reranker.profile')},
                 exit_code=2,
             )
         return scores
@@ -204,32 +216,38 @@ class QwenRerankerRuntime:
             pass
 
 
-def resolve_reranker_model_path(devroot: Path, revision: str, explicit: str | None) -> Path:
-    default = devroot / "models" / "hub" / "models--Qwen--Qwen3-Reranker-8B" / "snapshots" / revision
-    candidate = Path(explicit).expanduser() if explicit else default
+def resolve_reranker_model_path(revision: str, explicit: str | None) -> Path:
+    """The snapshot directory for the configured reranker model, or an operator-supplied one.
+
+    Confinement is to the configured model directory rather than to a fixed managed root, so an
+    explicit path can only name a snapshot of the model configuration.toml selects.
+    """
+
+    root = model_root("reranker")
+    candidate = Path(explicit).expanduser() if explicit else root / "snapshots" / revision
     try:
         resolved = candidate.resolve(strict=True)
-        resolved.relative_to((devroot / "models").resolve(strict=True))
+        resolved.relative_to(root.resolve(strict=True))
     except (OSError, ValueError) as error:
         raise KaizenDenied(
-            "DENIED_Q12_MODEL_LOCATION",
+            "DENIED_CODE_VECTOR_MODEL_LOCATION",
             {
-                "model": DEFAULT_RERANKER_MODEL,
+                "model": model_id("reranker"),
                 "revision": revision,
-                "required_action": "restore the exact reranker snapshot beneath DEVROOT/models",
+                "required_action": display.render(display.text('runtime.manage.vector_runtime.reranker.snapshot', model=display.capture(model_directory('reranker')))),
             },
             exit_code=2,
         ) from error
     if not resolved.is_dir():
         raise KaizenDenied(
-            "DENIED_Q12_MODEL_LOCATION",
-            {"required_action": "pass a local reranker snapshot directory"},
+            "DENIED_CODE_VECTOR_MODEL_LOCATION",
+            {"required_action": word('runtime.manage.vector_runtime.reranker.directory')},
             exit_code=2,
         )
     if resolved.name != revision:
         raise KaizenDenied(
-            "DENIED_Q12_MODEL_LOCATION",
-            {"required_action": "select the reranker snapshot directory named by the exact revision"},
+            "DENIED_CODE_VECTOR_MODEL_LOCATION",
+            {"required_action": word('runtime.manage.vector_runtime.reranker.revision_directory')},
             exit_code=2,
         )
     return resolved
@@ -257,21 +275,19 @@ def _profile_identity(revision: str) -> tuple[str, str, str]:
         "use_cache": False,
     }
     identity = {
-        "generator_id": DEFAULT_RERANKER_MODEL,
+        "generator_id": model_id("reranker"),
         "generator_revision": revision,
         "context_policy": "line-neighbors-8-v1",
         "generator_config": config,
     }
     canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
     profile_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    return f"qwen3-reranker-8b-cudnn-native-f32-32k-{revision}-v1", profile_hash, json.dumps(
-        config, sort_keys=True, separators=(",", ":"),
-    )
+    profile_id = f"{model_slug('reranker')}-cudnn-native-f32-32k-{revision}-v1"
+    return profile_id, profile_hash, json_text(config, sort_keys=True, separators=(",", ":"))
 
 
 def activate_reranker(
     *,
-    devroot: Path,
     revision: str,
     model_path: str | None = None,
 ) -> dict[str, object]:
@@ -289,8 +305,8 @@ def activate_reranker(
         ).fetchone()
         if existing and existing[1] != profile_hash:
             raise KaizenDenied(
-                "DENIED_Q12_PROFILE_IDENTITY_DRIFT",
-                {"profile_id": profile_id, "required_action": "use a new profile id for changed configuration"},
+                "DENIED_CODE_VECTOR_PROFILE_IDENTITY_DRIFT",
+                {"profile_id": profile_id, "required_action": word('runtime.manage.vector_runtime.reranker.identity')},
                 exit_code=2,
             )
         key = int(existing[0]) if existing else int(conn.execute(
@@ -305,7 +321,7 @@ def activate_reranker(
                 "pair_token_limit,state,created_at,updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'building',?,?)",
                 (
-                    key, profile_id, DEFAULT_RERANKER_MODEL, revision, "line-neighbors-8-v1",
+                    key, profile_id, model_id("reranker"), revision, "line-neighbors-8-v1",
                     config_json, profile_hash, 128, 256, 20, 8, 8,
                     MODEL_CONTEXT_LIMIT, MODEL_CONTEXT_LIMIT, checked_at, checked_at,
                 ),
@@ -323,7 +339,7 @@ def activate_reranker(
     benchmark: dict[str, object] | None = None
     try:
         load_started = time.perf_counter()
-        runtime = QwenRerankerRuntime(resolve_reranker_model_path(devroot, revision, model_path))
+        runtime = QwenRerankerRuntime(resolve_reranker_model_path(revision, model_path))
         load_seconds = time.perf_counter() - load_started
         benchmark = run_reranker_hardware_benchmark(runtime)
         benchmark["model_load_seconds"] = round(load_seconds, 6)
@@ -336,11 +352,11 @@ def activate_reranker(
         ))
         if isinstance(error, KaizenDenied):
             raise
-        raise KaizenDenied(
-            "DENIED_Q12_RERANKER_ACTIVATION_FAILED",
-            {"reason": str(error), "required_action": "inspect the exact local reranker snapshot and runtime"},
+        raise attach_denial(KaizenDenied(
+            "DENIED_CODE_VECTOR_RERANKER_ACTIVATION_FAILED",
+            {"reason": shown_error(error), "required_action": word('runtime.manage.vector_runtime.reranker.inspect')},
             exit_code=2,
-        ) from error
+        ), reason=getattr(error, '_kaizen_message', None)) from error
     finally:
         if runtime is not None:
             runtime.close()

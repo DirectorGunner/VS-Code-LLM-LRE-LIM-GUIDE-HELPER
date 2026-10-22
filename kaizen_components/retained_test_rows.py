@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from kaizen_components.json_text import json_text
+from kaizen_components import message_display as display
+
 import base64
 import hashlib
 import json
@@ -46,13 +49,7 @@ _SELECT_RUN_SQL = (
 
 def _canonical_json(value: Any) -> str:
     try:
-        encoded = json.dumps(
-            value,
-            ensure_ascii=False,
-            allow_nan=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        encoded = json_text(value, allow_nan=False, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError) as error:
         raise TestDataError("payload_json must be canonicalizable JSON") from error
     if len(encoded.encode("utf-8")) > 64 * 1024:
@@ -190,13 +187,13 @@ def _canonical_row_content(
         "sequence_no": sequence_no,
         "store_kind": store_kind,
     }
-    return json.dumps(content, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return json_text(content, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 def _build_test_row(
     *,
     run_id: str,
-    sequence_no: int,
+    sequence_no: object,
     record_kind: str,
     store_kind: str,
     corpus_id: str | None,
@@ -230,6 +227,7 @@ def _build_test_row(
         payload_blob=payload_blob,
     )
     if store_kind == "vector":
+        assert corpus_id is not None  # a vector row's corpus was bounded to text above
         _validate_vector_content(
             corpus_id=corpus_id,
             record_kind=record_kind,
@@ -314,7 +312,7 @@ def _append(
     store_kind: str,
     corpus_id: str | None,
     run_id: str,
-    sequence_no: int,
+    sequence_no: object,
     record_kind: str,
     datum_kind: str,
     datum_key: str,
@@ -386,7 +384,7 @@ def append_vector_test_row(
     *,
     corpus_id: str,
     run_id: str,
-    sequence_no: int,
+    sequence_no: object,
     record_kind: str,
     datum_kind: str,
     datum_key: str,
@@ -455,7 +453,7 @@ def preserve_test_rows(source_conn: Any, replacement_conn: Any) -> dict[str, Any
     source = snapshot_test_rows(source_conn)
     replacement = snapshot_test_rows(replacement_conn)
     if replacement and replacement != source:
-        raise TestDataError("replacement shard already contains different retained test rows")
+        raise display.exception(TestDataError, 'core.savmi.retained_errors.conflict')
     if not replacement:
         replacement_conn.execute("BEGIN IMMEDIATE")
         try:
@@ -467,5 +465,5 @@ def preserve_test_rows(source_conn: Any, replacement_conn: Any) -> dict[str, Any
             raise
     copied = snapshot_test_rows(replacement_conn)
     if copied != source or test_rows_fingerprint(copied) != test_rows_fingerprint(source):
-        raise TestDataError("replacement shard did not preserve retained test rows exactly")
+        raise display.exception(TestDataError, 'core.savmi.retained_errors.mismatch')
     return test_rows_fingerprint(copied)

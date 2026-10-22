@@ -1,28 +1,27 @@
-"""O5 lab-dedup: cluster near-duplicate GOTCHA/LEARNED/LEARNING/evidence records by cosine over
-embeddings, for HUMAN triage. It NEVER merges or mutates records -- it writes a markdown report + a
-``reports`` row (reusing the O1/O3 report-write pattern) that a human reviews.
+"""Cluster near-duplicate GOTCHA/LEARNED/LEARNING records by cosine over
+embeddings, for HUMAN triage. It NEVER merges or mutates records, it writes a markdown report + a
+``reports`` row (reusing the improvement-lab report-write pattern) that a human reviews.
 """
 
 from __future__ import annotations
 
 import json
 import math
-from collections import Counter
 from typing import Any
 
+from kaizen_components.language_text import word
 from .backends import embed_batched, get_embedding_backend
 from .db import fetch_all, new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import file_sha256, utc_text_hash
-from .legacy_test_rows import product_row_flag
-from .paths import EXPORT_ROOT, repo_relative
+from .paths import REPORT_ROOT, stored_path
 
 _LIFECYCLE_KINDS = {
-    "gotcha": "SELECT id, title, summary FROM gotcha WHERE is_test = 0 "
-              "AND status = 'active' ORDER BY created_at DESC LIMIT ?",
-    "learned": "SELECT id, title, summary FROM learned WHERE is_test = 0 "
+    "gotcha": "SELECT id, title, summary FROM gotcha "
+              "WHERE status = 'active' ORDER BY created_at DESC LIMIT ?",
+    "learned": "SELECT id, title, summary FROM learned "
                "ORDER BY created_at DESC LIMIT ?",
-    "learning": "SELECT id, title, summary FROM learning WHERE is_test = 0 "
+    "learning": "SELECT id, title, summary FROM learning "
                 "ORDER BY created_at DESC LIMIT ?",
 }
 
@@ -64,43 +63,13 @@ def _single_link_clusters(vectors: list[list[float]], threshold: float) -> list[
     return [sorted(members) for members in groups.values()]
 
 
-def _same_dim(
-    ids: list[str], texts: list[str], vectors: list[list[float]]
-) -> tuple[list[str], list[str], list[list[float]]]:
-    """Keep only the most common vector dimension so cosine never zip-truncates across mixed
-    embedding models (stored evidence chunks may span embedder revisions)."""
-    if not vectors:
-        return ids, texts, vectors
-    counts = Counter(len(v) for v in vectors)
-    most_common_count = max(counts.values())
-    dim = min(dimension for dimension, count in counts.items() if count == most_common_count)
-    keep = [i for i, v in enumerate(vectors) if len(v) == dim]
-    return [ids[i] for i in keep], [texts[i] for i in keep], [vectors[i] for i in keep]
-
-
-def _require_owned_funnel_cleanup(lifecycle: dict[str, Any]) -> None:
-    """Refuse success when an O5-owned funnel did not prove its shutdown and cleanup."""
-    if lifecycle.get("shutdown") == "error" or (
-        lifecycle.get("started") is True and lifecycle.get("verified") is not True
-    ):
-        raise KaizenDenied(
-            "DENIED_VECTOR_FUNNEL_CLEANUP",
-            {
-                "funnel_lifecycle": lifecycle,
-                "required_action": "stop and clean the O5-owned evidence funnel before retrying",
-            },
-            exit_code=1,
-        )
-
-
 def cluster_records(args: Any) -> dict[str, Any]:
-    """Cluster records for human triage without mutating them; prefer stored evidence vectors."""
-    is_test = product_row_flag(args)
+    """Cluster records for human triage without mutating them."""
     kind = (getattr(args, "kind", None) or "gotcha").strip().lower()
-    if kind not in _LIFECYCLE_KINDS and kind != "evidence":
+    if kind not in _LIFECYCLE_KINDS:
         raise KaizenDenied(
             "DENIED_DEDUP_KIND",
-            {"kinds": [*_LIFECYCLE_KINDS, "evidence"], "required_action": "pass --kind gotcha|learned|learning|evidence"},
+            {"kinds": [*_LIFECYCLE_KINDS], "required_action": word('runtime.core.required_action.pass_kind_gotcha_learned')},
             exit_code=2,
         )
     raw_limit = getattr(args, "limit", None)
@@ -110,7 +79,7 @@ def cluster_records(args: Any) -> dict[str, Any]:
     if not 0.0 <= threshold <= 1.0:
         raise KaizenDenied(
             "DENIED_DEDUP_THRESHOLD",
-            {"threshold": threshold, "required_action": "pass --threshold between 0 and 1"},
+            {"threshold": threshold, "required_action": word('runtime.core.required_action.pass_threshold_between')},
             exit_code=2,
         )
 
@@ -119,93 +88,15 @@ def cluster_records(args: Any) -> dict[str, Any]:
     vector_source = "embedded"
     dropped_dimension_mismatch = 0
 
-    if kind == "evidence":
-        from .db import get_active_embedding_model
-
-        # Offline-first: cluster over the stored evidence-shard index through its funnel (ARC-054) --
-        # no backend, no network. Cluster ONE model's vectors (cross-model vectors are incomparable):
-        # the active model, or the most-indexed model when none is active. Fall back to embedding from
-        # text only when no model has any stored vectors.
-        import struct
-
-        from . import vector_store
-
-        active_model = get_active_embedding_model()
-        shard_rows: list[dict[str, Any]] = []
-        lifecycle: dict[str, Any] = {}
-        # O5 is an explicit report operation, not automatic status polling. It may therefore open the
-        # evidence funnel to inspect stored vectors, but it owns and verifies any funnel it starts.
-        with vector_store.funnel_lifecycle("evidence") as lifecycle:
-            shard_models = sorted(
-                (vector_store.status("evidence").get("models") or []),
-                key=lambda entry: (-int(entry["rows"]), entry["embedding_model"]),
-            )
-            if not active_model:
-                active_model = shard_models[0]["embedding_model"] if shard_models else None
-            # Paged, and stopped at ``limit`` rather than asking for ``limit`` in one frame: an
-            # embedding row is ~22 KB of base64 on the wire, so the funnel caps each page while this
-            # loop caps the total work.
-            if active_model:
-                for page in vector_store.iter_evidence_chunk_pages(
-                    "evidence", embedding_model=active_model, include_embedding=True
-                ):
-                    shard_rows.extend(page)
-                    if len(shard_rows) >= limit:
-                        shard_rows = shard_rows[:limit]
-                        break
-        _require_owned_funnel_cleanup(lifecycle)
-        if shard_rows:
-            embedding_by_id = {}
-            for row in shard_rows:
-                blob = row["embedding"]
-                embedding_by_id[row["chunk_id"]] = list(struct.unpack(f"<{len(blob) // 4}f", blob)) if isinstance(blob, bytes) else None
-            placeholders = ",".join("?" for _ in embedding_by_id)
-            rows = fetch_all(
-                "SELECT ec.id, substr(ec.text, 1, 240) FROM evidence_chunks ec "
-                "JOIN evidence_documents ed ON ed.id = ec.document_id "
-                f"WHERE ed.is_test = 0 AND ec.id IN ({placeholders}) "
-                "ORDER BY ec.created_at DESC",
-                tuple(embedding_by_id),
-            )
-            ids = [r[0] for r in rows]
-            texts = [r[1] or "" for r in rows]
-            vectors = [embedding_by_id.get(chunk_id) for chunk_id in ids]
-            if any(vector is None for vector in vectors):
-                raise KaizenDenied(
-                    "DENIED_EMBED_MALFORMED",
-                    {"required_action": "rebuild malformed stored evidence embeddings with B3"},
-                    exit_code=1,
-                )
-            vector_source = "stored-embeddings"
-            queried_count = len(ids)
-            ids, texts, vectors = _same_dim(ids, texts, vectors)
-            dropped_dimension_mismatch = queried_count - len(ids)
-        else:
-            if backend is None:
-                raise KaizenDenied(
-                    "DENIED_BACKEND_UNCONFIGURED",
-                    {"required_action": "no stored evidence embeddings -- run B3 reembed, or set "
-                                        "KAIZEN_EMBED_MODEL / KAIZEN_EMBED_BACKEND=sentence-transformers"},
-                    exit_code=2,
-                )
-            rows = fetch_all(
-                "SELECT ec.id, substr(ec.text, 1, 240) FROM evidence_chunks ec "
-                "JOIN evidence_documents ed ON ed.id = ec.document_id WHERE ed.is_test = 0 "
-                "ORDER BY ec.created_at DESC LIMIT ?",
-                (limit,),
-            )
-            ids = [r[0] for r in rows]
-            texts = [r[1] or "" for r in rows]
-    else:
-        if backend is None:
-            raise KaizenDenied(
-                "DENIED_BACKEND_UNCONFIGURED",
-                {"required_action": "set KAIZEN_EMBED_MODEL (or KAIZEN_EMBED_BACKEND=sentence-transformers) for O5 dedup"},
-                exit_code=2,
-            )
-        rows = fetch_all(_LIFECYCLE_KINDS[kind], (limit,))
-        ids = [r[0] for r in rows]
-        texts = [f"{r[1]} {r[2]}".strip() for r in rows]
+    if backend is None:
+        raise KaizenDenied(
+            "DENIED_BACKEND_UNCONFIGURED",
+            {"required_action": word('runtime.core.required_action.set_embed_model_backend')},
+            exit_code=2,
+        )
+    rows = fetch_all(_LIFECYCLE_KINDS[kind], (limit,))
+    ids = [r[0] for r in rows]
+    texts = [f"{r[1]} {r[2]}".strip() for r in rows]
 
     if len(ids) < 2:
         return {
@@ -215,18 +106,16 @@ def cluster_records(args: Any) -> dict[str, Any]:
             "clusters": 0,
             "source": vector_source,
             "dropped_dimension_mismatch": dropped_dimension_mismatch,
-            "note": "fewer than 2 comparable records; nothing to cluster.",
+            "note": word('runtime.core.answer.fewer_comparable_records_nothing'),
         }
 
     if vectors is None:
-        # freshly embed (the stored-evidence path skips this, so no model call to trace there)
         vectors = embed_batched(
-            backend, texts, record_trace=True,
-            task_id=getattr(args, "task_id", None), is_test=is_test,
+            backend, texts,
         )  # raises DENIED if the backend is unreachable
     clusters = [c for c in _single_link_clusters(vectors, threshold) if len(c) > 1]
 
-    out_dir = EXPORT_ROOT / "reports"
+    out_dir = REPORT_ROOT
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"dedup-{kind}.md"
     lines = [
@@ -234,7 +123,7 @@ def cluster_records(args: Any) -> dict[str, Any]:
         "",
         f"Records: {len(ids)}  |  Near-duplicate clusters: {len(clusters)}  |  cosine >= {threshold}  |  vectors: {vector_source}",
         "",
-        "Human triage only -- O5 never merges or mutates records.",
+        "Human triage only, duplicate detection never merges or mutates records.",
         "",
     ]
     for cluster in clusters:
@@ -242,7 +131,7 @@ def cluster_records(args: Any) -> dict[str, Any]:
         for i in cluster:
             lines.append(f"- `{ids[i]}` {texts[i][:120]}")
         lines.append("")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
     record_id = new_id("rp")
     created = now()
@@ -251,8 +140,8 @@ def cluster_records(args: Any) -> dict[str, Any]:
 
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
-            "INSERT INTO reports (id, created_at, report_type, scope, path, summary, content_hash, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (record_id, created, "dedup", kind, repo_relative(path), summary, content_hash, 0),
+            "INSERT INTO reports (id, created_at, report_type, scope, path, summary, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (record_id, created, "dedup", kind, stored_path(path), summary, content_hash),
         )
 
     write_tx(op)
@@ -263,8 +152,8 @@ def cluster_records(args: Any) -> dict[str, Any]:
         "clusters": len(clusters),
         "source": vector_source,
         "dropped_dimension_mismatch": dropped_dimension_mismatch,
-        "path": repo_relative(path),
+        "path": stored_path(path),
         "sha256": file_sha256(path),
         "top_clusters": [[ids[i] for i in c] for c in clusters[:5]],
-        "note": "human triage only; O5 never merges or mutates records.",
+        "note": word('runtime.core.answer.human_triage_duplicate_detection'),
     }

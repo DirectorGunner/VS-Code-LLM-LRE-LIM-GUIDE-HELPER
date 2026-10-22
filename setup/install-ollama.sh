@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
-# Light setup for the Ollama model backend (B* / model-*).
+# Light setup for the Ollama model backend.
 set -euo pipefail
+
+# Read presentation data before argument diagnostics or installation effects.
+AK_LANGUAGE_LOADER="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/installer-language.sh"
+if [ ! -f "$AK_LANGUAGE_LOADER" ] || [ -L "$AK_LANGUAGE_LOADER" ]; then
+  printf '%s\n' 'Setup language data is unavailable or invalid. Keep the complete setup/languages folder with the installer. / Los datos de idioma de instalación no están disponibles o no son válidos. Conserve la carpeta setup/languages completa junto al instalador.' >&2
+  exit 78
+fi
+. "$AK_LANGUAGE_LOADER"
+if ! ak_language_select_arguments '--chat-model --devroot --embed-model --emit-plan-json --emitir-plan-json --modelo-chat --modelo-embeddings --raiz-desarrollo' "$@"; then
+  printf '%s\n' 'Setup language data is unavailable or invalid. Keep the complete setup/languages folder with the installer. / Los datos de idioma de instalación no están disponibles o no son válidos. Conserve la carpeta setup/languages completa junto al instalador.' >&2
+  exit 78
+fi
+set -- ${AK_LANGUAGE_ARGUMENTS[@]+"${AK_LANGUAGE_ARGUMENTS[@]}"}
+
 
 EMBED_MODEL="hf.co/mradermacher/KaLM-embedding-multilingual-mini-instruct-v2.5-GGUF:Q8_0"
 CHAT_MODEL="hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M"
@@ -8,34 +22,40 @@ DEVROOT_ARG=""
 LIST_STEPS=0
 EMIT_PLAN_JSON=""
 
+usage() { printf '%s\n' "$(ak_word 'posix.entry.install_ollama.help')"; }
+
 while [ $# -gt 0 ]; do
   case "$1" in
-    --embed-model) EMBED_MODEL="${2:-}"; shift ;;
-    --chat-model) CHAT_MODEL="${2:-}"; shift ;;
-    --devroot) DEVROOT_ARG="${2:-}"; shift ;;
-    --list-steps) LIST_STEPS=1 ;;
-    --emit-plan-json) EMIT_PLAN_JSON="${2:-}"; shift ;;
-    --plan-only) AK_PLAN_ONLY=1 ;;
-    --self-test) AK_SELF_TEST=1 ;;
-    --no-progress) AK_NO_PROGRESS=1 ;;
-    --no-network) AK_NO_NETWORK=1 ;;
-    --no-external-actions) AK_NO_EXTERNAL=1 ;;
-    --no-user-env-writes) AK_NO_USER_ENV=1 ;;
-    --assume-yes) AK_ASSUME_YES=1 ;;
-    --no-input) AK_NO_INPUT=1 ;;
-    *) printf 'unknown arg: %s\n' "$1" >&2; exit 2 ;;
+    -h|--help|--ayuda) usage; exit 0 ;;
+    --embed-model|--modelo-embeddings) EMBED_MODEL="${2:-}"; shift ;;
+    --chat-model|--modelo-chat) CHAT_MODEL="${2:-}"; shift ;;
+    --devroot|--raiz-desarrollo) DEVROOT_ARG="${2:-}"; shift ;;
+    --list-steps|--listar-pasos) LIST_STEPS=1 ;;
+    --emit-plan-json|--emitir-plan-json) EMIT_PLAN_JSON="${2:-}"; shift ;;
+    --plan-only|--solo-plan) AK_PLAN_ONLY=1 ;;
+    --self-test|--autoprueba) AK_SELF_TEST=1 ;;
+    --no-progress|--sin-progreso) AK_NO_PROGRESS=1 ;;
+    --no-network|--sin-red) AK_NO_NETWORK=1 ;;
+    --no-external-actions|--sin-acciones-externas) AK_NO_EXTERNAL=1 ;;
+    --no-user-env-writes|--sin-escrituras-entorno-usuario) AK_NO_USER_ENV=1 ;;
+    --assume-yes|--asumir-si) AK_ASSUME_YES=1 ;;
+    --no-input|--sin-entrada) AK_NO_INPUT=1 ;;
+    *) printf "$(ak_word 'optional.bash.install_ollama.message_001')" "$1" >&2; exit 2 ;;
   esac
   shift
 done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+TOOL_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 if [ "$LIST_STEPS" -eq 1 ]; then AK_PLAN_ONLY=1; fi
 # shellcheck source=setup/installer-common.sh
 source "$SCRIPT_DIR/installer-common.sh"
 
-DEVROOT_RESOLVED="$(ak_resolve_devroot "$DEVROOT_ARG" "$REPO_ROOT")"
-ak_init "Agent Kaizen Ollama backend installer" "$REPO_ROOT" "$DEVROOT_RESOLVED" \
+DEVROOT_RESOLVED="$(ak_resolve_devroot "$DEVROOT_ARG" "$TOOL_ROOT")"
+AK_LANGUAGE_STEP_IDS=('preflight' 'embed' 'chat' 'summary')
+AK_LANGUAGE_STEP_KEYS=('posix.step.ollama.preflight' 'posix.step.ollama.embed' 'posix.step.ollama.chat' 'posix.step.ollama.summary')
+AK_LANGUAGE_NAME_KEY='posix.heading.ollama'
+ak_init "Agent Kaizen Ollama backend installer" "$TOOL_ROOT" "$DEVROOT_RESOLVED" \
   "$(ak_step_obj preflight 'Resolve DEVROOT, model store, and ollama command')" \
   "$(ak_step_obj embed 'Pull embedding model')" \
   "$(ak_step_obj chat 'Pull chat model')" \
@@ -52,12 +72,12 @@ MODELS="$DEVROOT_RESOLVED/Ollama/models"
 OLLAMA=""
 
 step_preflight() {
-  if [ ! -d "$MODELS" ]; then ak_assert_external_allowed "create model store $MODELS"; fi
+  if [ ! -d "$MODELS" ]; then ak_assert_external_allowed "$(ak_word 'optional.bash.install_ollama.action.store' "$MODELS")"; fi
   mkdir -p "$MODELS"
   export OLLAMA_MODELS="$MODELS"
   OLLAMA="$(command -v ollama || true)"
-  [ -n "$OLLAMA" ] || ak_die "Ollama is not on PATH. Install it from https://ollama.com/download, then re-run this script."
-  printf 'Model store: %s\n' "$MODELS"
+  [ -n "$OLLAMA" ] || ak_die "$(ak_word 'optional.bash.install_ollama.message_002')"
+  printf "$(ak_word 'optional.bash.install_ollama.message_003')" "$MODELS"
   printf 'Ollama: %s\n' "$OLLAMA"
 }
 
@@ -72,12 +92,12 @@ step_chat() {
 }
 
 step_summary() {
-  printf '\nOllama backend ready. Current-shell settings:\n'
+  printf "$(ak_word 'optional.bash.install_ollama.message_005')"
   printf '  export OLLAMA_MODELS="%s"\n' "$MODELS"
   printf '  export KAIZEN_EMBED_MODEL="%s"\n' "$EMBED_MODEL"
   printf '  export KAIZEN_LLM_MODEL="%s"\n' "$CHAT_MODEL"
-  printf '  Model-store relocation applies to pulls only when this process starts the server; restart an existing server with OLLAMA_MODELS set.\n'
-  printf '  Verify: python kaizen.py B1 --json\n'
+  printf "$(ak_word 'optional.bash.install_ollama.message_009')"
+  printf "$(ak_word 'optional.bash.install_ollama.message_010')"
 }
 
 ak_run_step preflight 'Resolve DEVROOT, model store, and ollama command' step_preflight

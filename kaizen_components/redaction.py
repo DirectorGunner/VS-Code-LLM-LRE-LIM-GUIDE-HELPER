@@ -8,6 +8,9 @@ to store a hash or a chunk/source-lock reference instead.
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+from kaizen_components.message_display import exception
+
 import re
 from typing import Any
 
@@ -58,7 +61,7 @@ def _has_personal_email(text: str) -> bool:
 def scan_for_secrets(text: str) -> list[str]:
     """Return matched secret-class labels (plus ``email``); reject non-string input."""
     if not isinstance(text, str):
-        raise TypeError("text must be str")
+        raise exception(TypeError, 'runtime.savmi.redaction.string_required')
     if not text:
         return []
     hits = [name for name, pattern in _SECRET_PATTERNS if pattern.search(text)]
@@ -92,7 +95,7 @@ def assert_redacted(fields: dict[str, Any]) -> None:
             "DENIED_TRACE_REDACTION",
             {
                 "fields": hits,
-                "required_action": "remove secrets/personal paths; store a hash or a chunk/source-lock reference instead of raw content",
+                "required_action": word('runtime.neutral.redaction.action'),
             },
             exit_code=2,
         )

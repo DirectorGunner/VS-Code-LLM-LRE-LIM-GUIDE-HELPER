@@ -258,7 +258,7 @@ def write_log(
 
     tmp_path = LOG_PATH.with_name(LOG_PATH.name + ".tmp")
     try:
-        tmp_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        tmp_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         os.replace(tmp_path, LOG_PATH)
     except OSError:
         try:

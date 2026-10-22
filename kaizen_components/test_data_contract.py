@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from kaizen_components import message_display as display
+
 import re
 from datetime import datetime, timezone
 from typing import Any, Mapping
@@ -23,22 +25,27 @@ class AllocationReconciliationRequired(TestDataError):
     """An ordinary allocation has a specifically identified filesystem/database mismatch."""
 
     def __init__(self, state: str, details: Mapping[str, Any]) -> None:
-        super().__init__(f"ordinary work allocation requires reconciliation: {state}")
+        message = display.text('core.savmi.allocation_errors.allocation.reconciliation', state=display.capture(state))
+        super().__init__(message.canonical)
+        display.attach(self, message)
         self.state = state
         self.details = dict(details)
 
 
 def validate_run_id(run_id: str) -> str:
-    """Return one exact UTC run id after strict Gregorian parse and round-trip validation."""
+    """Return one exact run id in either directory grammar, named or stamp."""
 
-    if not isinstance(run_id, str) or _RUN_ID_RE.fullmatch(run_id) is None:
-        raise TestDataError("run_id must match yyyyMMddTHHmmssffffffZ exactly")
+    from .workspace_allocation import parse_any_run_id
+
+    if not isinstance(run_id, str):
+        raise TestDataError("run_id must be a string")
     try:
-        parsed = datetime.strptime(run_id, "%Y%m%dT%H%M%S%fZ")
+        parse_any_run_id(run_id)
     except ValueError as error:
-        raise TestDataError("run_id is not a valid Gregorian UTC timestamp") from error
-    if parsed.strftime("%Y%m%dT%H%M%S%fZ") != run_id:
-        raise TestDataError("run_id failed exact timestamp round-trip validation")
+        raise TestDataError(
+            "run_id must be a named work directory (<yyyyMMddHHmm>_<3-4 nouns>) "
+            "or a stamp run id (yyyyMMddTHHmmssffffffZ)"
+        ) from error
     return run_id
 
 

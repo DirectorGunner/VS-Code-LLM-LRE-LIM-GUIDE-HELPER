@@ -1,12 +1,12 @@
-"""HTTP control service over the private tailnet (v8 M11 wire; CP-4 trust model).
+"""HTTP control service over the private tailnet.
 
 NON-AUTHORITATIVE live control. Every MUTATION this service accepts APPENDS one coord_event through the
 FleetStore's single write path; the PURE reducers decide truth. The service NEVER mutates authoritative
-state directly (no lease is granted here, no nodes row is force-set to "held") -- it records a request
+state directly (no lease is granted here, no nodes row is force-set to "held"), it records a request
 and lets :mod:`fleet.reducers` / the coordinator resolve it. It is the wire a peer on the tailnet uses
 to drive the daemon over HTTP; the loopback lab remains the contract's accepted local form.
 
-Trust model (CP-4 owner ruling): the private tailnet IS the trust boundary — no envelopes, keys, or
+Trust model: the private tailnet IS the trust boundary, with no envelopes, keys, or
 signing anywhere on this surface. Requests are plain JSON; mutating POSTs carry ``origin_node`` for
 attribution, and transfers that move content carry their own SHA-256 checks against ERRORS. The bind
 guard is the perimeter: a non-loopback bind requires tailnet membership, and a wildcard bind is always
@@ -32,13 +32,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, quote, urlsplit
 
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
+from ..paths import shown_error
 from . import net, reducers
 
 # The env var an operator sets to enable + address the control service (supervisor reads it at boot).
 CONTROL_BIND_ENV = "KAIZEN_CONTROL_BIND"
 
-# Request body hard cap -- a hostile client must not stream an unbounded body into memory.
+# Request body hard cap, a hostile client must not stream an unbounded body into memory.
 _MAX_BODY_BYTES = 1 << 20  # 1 MiB
 # How much of an OVERSIZED body the 413 path drains before closing: enough that a legitimate client
 # finishing its write can read the 413 (never a mid-write reset), bounded so a hostile Content-Length
@@ -48,7 +50,7 @@ _MAX_EVENTS_LIMIT = 5000
 
 # Loopback host spellings that are always allowed to bind (no tailnet needed).
 _LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
-# Wildcard binds (all interfaces) are always refused -- a control port is never world-facing.
+# Wildcard binds (all interfaces) are always refused, a control port is never world-facing.
 _WILDCARD_HOSTS = {"", "0.0.0.0", "::"}
 
 # HTTP status mapping by denial family: contention is 409 (conflict), everything else structured is 400.
@@ -125,13 +127,13 @@ def _float_arg(value: str, default: float) -> float:
 class ControlService:
     """The HTTP control service over a FleetStore. Boots a ThreadingHTTPServer on ``bind`` and appends
     coord_events for every accepted mutation (never grants/mutates authoritative state directly);
-    mutating POSTs are plain JSON carrying ``origin_node`` (CP-4: the tailnet is the trust boundary).
+    mutating POSTs are plain JSON carrying ``origin_node`` (the tailnet is the trust boundary).
     ``.address`` exposes the bound (host, port) after start (supports :0 -> a real ephemeral port).
     ``stop()`` is idempotent.
 
-    ``logger`` is a plain CALLABLE convention (the supervisor passes its ``log`` method) -- NEVER assume
+    ``logger`` is a plain CALLABLE convention (the supervisor passes its ``log`` method), NEVER assume
     a logging.Logger. The BaseHTTPRequestHandler's log_message is overridden to route through it so
-    stdout/stderr stay pristine (an M10b audit fix; do not regress to logging.Logger)."""
+    stdout/stderr stay pristine (do not regress to logging.Logger)."""
 
     def __init__(
         self,
@@ -167,13 +169,15 @@ class ControlService:
         httpd = ThreadingHTTPServer((self._bind_host, self._bind_port), handler)
         httpd.daemon_threads = True
         self._httpd = httpd
-        self.address = httpd.server_address[0], httpd.server_address[1]
+        host, port = httpd.server_address[0], httpd.server_address[1]
+        assert isinstance(host, str)
+        self.address = host, port
         thread = threading.Thread(target=httpd.serve_forever, name="kaizen-control-http", daemon=True)
         thread.start()
         self._thread = thread
         self._started_monotonic = time.monotonic()
-        self._log(f"control http listening on {self.address[0]}:{self.address[1]}")
-        return {"status": "OK", "address": f"{self.address[0]}:{self.address[1]}"}
+        self._log(f"control http listening on {host}:{port}")
+        return {"status": "OK", "address": f"{host}:{port}"}
 
     def stop(self) -> None:
         """Idempotent shutdown: stop serve_forever, close the socket, join the thread."""
@@ -181,7 +185,7 @@ class ControlService:
         if httpd is not None:
             try:
                 httpd.shutdown()
-            except Exception:  # noqa: BLE001 -- teardown must not raise
+            except Exception:  # noqa: BLE001 (teardown must not raise)
                 pass
             try:
                 httpd.server_close()
@@ -197,7 +201,7 @@ class ControlService:
         if self._logger is not None:
             try:
                 self._logger(message)
-            except Exception:  # noqa: BLE001 -- logging must never break a control path
+            except Exception:  # noqa: BLE001 (logging must never break a control path)
                 pass
 
     # --- request handling (called from the handler; returns (status, payload)) ------------------
@@ -219,9 +223,9 @@ class ControlService:
         return 404, {"status": "DENIED", "code": "DENIED_CONTROL_UNKNOWN_ENDPOINT", "path": path}
 
     def _handle_health(self) -> tuple[int, dict[str, Any]]:
-        """The M17 healthcheck: unsigned read-only (same trust as /v1/probe -- liveness probes carry no
+        """The healthcheck: unsigned read-only (same trust as /v1/probe, liveness probes carry no
         keys), appends NOTHING. Uptime + event count + the replica-view staleness block (fleet.metrics
-        pure projections) -- enough for a monitor to alert on a wedged or stale node without auth."""
+        pure projections), enough for a monitor to alert on a wedged or stale node without auth."""
         from . import metrics
 
         events = self._store.coord_events()
@@ -239,7 +243,7 @@ class ControlService:
     def handle_post(self, path: str, wire: Any) -> tuple[int, dict[str, Any]]:
         """Dispatch a plain-JSON mutating POST and map structured failures to HTTP status.
 
-        CP-4 trust model: no envelopes anywhere — the tailnet is the boundary. Hub-exchange routes
+        Trust model: no envelopes anywhere, because the tailnet is the boundary. Hub-exchange routes
         carry their own SHA-256 checks; attribution routes require ``origin_node`` in the body."""
         route = _route_of(path)
         body = wire if isinstance(wire, dict) else {}
@@ -269,11 +273,11 @@ class ControlService:
         origin_node = body.get("origin_node")
         if not isinstance(origin_node, str) or not origin_node:
             return 400, {"status": "DENIED", "code": "DENIED_CONTROL_ORIGIN_REQUIRED",
-                         "required_action": "mutating control posts must carry origin_node"}
+                         "required_action": word('runtime.fleet.required_action.mutating_control_posts_carry')}
         # origin_node is wire-level attribution, not op args: handlers keep their exact body shape.
         result = handler({k: v for k, v in body.items() if k != "origin_node"}, origin_node)
         # A handler may return a structured DENIED (contention) or ERROR (relay fault) payload; both map
-        # through the status table -- an ERROR body must ride a 500, never a 200 (truthful HTTP status).
+        # through the status table, an ERROR body must ride a 500, never a 200 (truthful HTTP status).
         if isinstance(result, dict) and result.get("status") in ("DENIED", "ERROR"):
             return _status_for_code(result.get("code")), result
         return 200, result
@@ -319,7 +323,7 @@ class ControlService:
             cursor = since or ""
         return out, cursor
 
-    # --- CP-4 hub exchange (unsigned; SHA-256 integrity only) -----------------------------------
+    # --- hub exchange (unsigned; SHA-256 integrity only) ----------------------------------------
 
     def _op_events_append(self, body: dict[str, Any]) -> dict[str, Any]:
         """Ingest a sibling's coord_events through the validating store path; source_event_id makes
@@ -329,14 +333,14 @@ class ControlService:
         events = body.get("events")
         if not isinstance(events, list):
             return {"status": "DENIED", "code": "DENIED_CONTROL_MALFORMED",
-                    "required_action": "body must carry events: [coord_event rows]"}
+                    "required_action": word('runtime.fleet.required_action.body_carry_events_coord')}
         return hub.ingest_events(self._store, events)
 
     def _op_submission_manifest(self, body: dict[str, Any]) -> dict[str, Any]:
-        from ..paths import REPO_ROOT
+        from ..paths import TOOL_ROOT
         from . import hub
 
-        result = hub.receive_manifest(REPO_ROOT, body.get("manifest"))
+        result = hub.receive_manifest(TOOL_ROOT, body.get("manifest"))
         if result.get("status") == "OK":
             manifest = body["manifest"]
             self._store.append_coord_event(
@@ -350,16 +354,16 @@ class ControlService:
         return result
 
     def _op_submission_chunk(self, body: dict[str, Any]) -> dict[str, Any]:
-        from ..paths import REPO_ROOT
+        from ..paths import TOOL_ROOT
         from . import hub
 
-        return hub.receive_chunk(REPO_ROOT, body)
+        return hub.receive_chunk(TOOL_ROOT, body)
 
     def _op_submission_complete(self, body: dict[str, Any]) -> dict[str, Any]:
-        from ..paths import REPO_ROOT
+        from ..paths import TOOL_ROOT
         from . import hub
 
-        result = hub.complete_submission(REPO_ROOT, str(body.get("submission_id") or ""))
+        result = hub.complete_submission(TOOL_ROOT, str(body.get("submission_id") or ""))
         if result.get("status") != "OK":
             self._store.append_coord_event(
                 "submission", "failed",
@@ -371,7 +375,7 @@ class ControlService:
     # --- mutating ops (each APPENDS a coord_event; never mutates authoritative state) ------------
 
     def _op_heartbeat(self, body: dict[str, Any], origin_node: str) -> dict[str, Any]:
-        """A peer's liveness heartbeat. Appends heartbeat/point with the ORIGIN in the payload -- it does
+        """A peer's liveness heartbeat. Appends heartbeat/point with the ORIGIN in the payload, it does
         NOT call store.heartbeat() (that would advance the RECEIVER's nodes.last_heartbeat; a peer's
         liveness must be attributed to the ORIGIN, not the daemon that received it). The appender column
         is truthfully the receiver; the payload carries who is actually alive."""
@@ -383,25 +387,25 @@ class ControlService:
         return {"status": "OK", "origin_node": origin_node, "coord_event_id": event["id"]}
 
     def _op_lease_claim(self, body: dict[str, Any], origin_node: str) -> dict[str, Any]:
-        """Record a lease REQUEST on behalf of the origin. NEVER grants (§C.2: the control service appends
+        """Record a lease REQUEST on behalf of the origin. NEVER grants (the control service appends
         lease/requested events and the reducer/coordinator decides). origin_node rides the payload."""
         from . import coordination
 
         scope_key = body.get("scope_key")
         if not scope_key:
             return {"status": "DENIED", "code": "DENIED_LEASE_SCOPE_REQUIRED",
-                    "required_action": "body must carry scope_key"}
+                    "required_action": word('runtime.fleet.required_action.body_carry_scope_key')}
         mode = body.get("mode", "advisory")
         try:
             ttl = int(body["ttl_s"]) if body.get("ttl_s") is not None else coordination.DEFAULT_TTL_S
         except (TypeError, ValueError):
             # A signed-but-garbage ttl_s is a structured 400, not an untyped 500.
             return {"status": "DENIED", "code": "DENIED_CONTROL_MALFORMED",
-                    "required_action": "ttl_s must be an integer"}
+                    "required_action": word('runtime.fleet.required_action.ttl_integer')}
         return coordination.request_lease(self._store, scope_key, mode=mode, ttl_s=ttl, origin_node=origin_node)
 
     def _op_lease_release(self, body: dict[str, Any], origin_node: str) -> dict[str, Any]:
-        """Release the origin's lease. coordination.release_lease with origin_node=envelope node -- the
+        """Release the origin's lease. coordination.release_lease with origin_node=envelope node, the
         verified signature substitutes for the self-node check, so a remote holder releases its OWN lease
         through the daemon. Structured denials (DENIED_NOT_HOLDER / DENIED_LEASE_NOT_HELD) surface as
         409 via the caller's status mapping."""
@@ -410,7 +414,7 @@ class ControlService:
         scope_key = body.get("scope_key")
         if not scope_key:
             return {"status": "DENIED", "code": "DENIED_LEASE_SCOPE_REQUIRED",
-                    "required_action": "body must carry scope_key"}
+                    "required_action": word('runtime.fleet.required_action.body_carry_scope_key')}
         try:
             return coordination.release_lease(self._store, scope_key, origin_node=origin_node)
         except KaizenDenied as denied:
@@ -420,14 +424,14 @@ class ControlService:
         """LEASE-GATED dispatch request. The gate is AT THE REDUCER: a fresh reducers.reduce_lease over
         the store's coord_events (with the store clock as ``now``) must show the ORIGIN node as the
         active GRANTED holder of scope_key, else DENIED_DISPATCH_UNLEASED (409). When held, append
-        dispatch/requested {origin_node, target_node, task, scope_key}. EXECUTION is M14; M11 records the
-        gated request only."""
+        dispatch/requested {origin_node, target_node, task, scope_key}. EXECUTION is the dispatch
+        executor's job; this endpoint records the gated request only."""
         scope_key = body.get("scope_key")
         target_node = body.get("target_node")
         task = body.get("task")
         if not (scope_key and target_node and task):
             return {"status": "DENIED", "code": "DENIED_DISPATCH_FIELDS_REQUIRED",
-                    "required_action": "body must carry scope_key, target_node, task"}
+                    "required_action": word('runtime.fleet.required_action.body_carry_scope_key_target')}
         leases = reducers.reduce_lease(self._store.coord_events(), now=_utc_iso())
         active = leases.get(scope_key)
         if not active or active.get("state") != "held" or active.get("holder") != origin_node:
@@ -437,7 +441,7 @@ class ControlService:
                 "scope_key": scope_key,
                 "origin_node": origin_node,
                 "current_holder": active.get("holder") if active else None,
-                "required_action": "hold the lease on scope_key before dispatching",
+                "required_action": word('runtime.fleet.required_action.hold_lease_scope_key'),
             }
         event = self._store.append_coord_event(
             "dispatch",
@@ -456,16 +460,16 @@ class ControlService:
 
     def _relay_op(self, op: str, body: dict[str, Any], origin_node: str) -> dict[str, Any]:
         """Relay a steer/cancel to the in-process supervisor handler and surface its response VERBATIM.
-        No relay configured => DENIED_CONTROL_NO_SUPERVISOR. Today the supervisor answers
-        DENIED_UNKNOWN_OP (truthful -- the steer/cancel handlers land at M14); the relay seam is what M11
-        proves works end to end."""
+        No relay configured => DENIED_CONTROL_NO_SUPERVISOR. A supervisor without live steer/cancel
+        handlers answers DENIED_UNKNOWN_OP (truthful); the relay seam is proven end to end either
+        way."""
         if self._relay is None:
             return {"status": "DENIED", "code": "DENIED_CONTROL_NO_SUPERVISOR",
-                    "required_action": "no in-process supervisor relay is configured for live steer/cancel"}
+                    "required_action": word('runtime.fleet.required_action.process_supervisor_relay_configured')}
         try:
             return self._relay({"op": op, "args": body, "origin_node": origin_node})
-        except Exception as error:  # noqa: BLE001 -- a relay bug is a 500, not a crashed server
-            return {"status": "ERROR", "code": "ERROR_CONTROL_INTERNAL", "message": str(error)}
+        except Exception as error:  # noqa: BLE001 (a relay bug is a 500, not a crashed server)
+            return {"status": "ERROR", "code": "ERROR_CONTROL_INTERNAL", "message": shown_error(error)}
 
 # --- request handler factory ---------------------------------------------------------------------
 

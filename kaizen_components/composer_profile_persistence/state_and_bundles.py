@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable
+from pathlib import Path
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
+from ..paths import shown_path
 from ..composer_profile_support import (
     AUTH_MODES,
     BUNDLE_FORMAT,
@@ -53,7 +59,8 @@ def normalize_state(value: object) -> dict[str, Any]:
     """Return the bounded version-1 state shape and discard every unrecognized field."""
     if not isinstance(value, dict):
         return empty_state()
-    mru_source = value.get("mru") if isinstance(value.get("mru"), dict) else {}
+    mru = value.get("mru")
+    mru_source = mru if isinstance(mru, dict) else {}
     services = _clean_ids(mru_source.get("services"))
     models_by_service: dict[str, list[str]] = {}
     source_models = mru_source.get("modelsByService")
@@ -130,7 +137,7 @@ def export_bundle(value: dict[str, Any]) -> dict[str, Any]:
     if not profiles:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_EMPTY",
-            {"required_action": "create at least one named Profile before exporting"},
+            {"required_action": word('runtime.core.required_action.create_least_named_profile')},
             exit_code=2,
         )
     salt = utils.random(pwhash.argon2id.SALTBYTES)
@@ -154,12 +161,12 @@ def export_bundle(value: dict[str, Any]) -> dict[str, Any]:
         },
         "cipher": {"name": "xsalsa20-poly1305", "box": _b64encode(ciphertext)},
     }
-    encoded = (json.dumps(envelope, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    encoded = (json_text(envelope, indent=2, sort_keys=True) + "\n").encode("utf-8")
     _atomic_write(destination, encoded, allow_overwrite=allow_overwrite)
     return {
         "status": "OK",
         "action": "export",
-        "path": str(destination),
+        "path": shown_path(destination),
         "profileCount": len(profiles),
         "sha256": hashlib.sha256(encoded).hexdigest(),
     }
@@ -186,7 +193,7 @@ def import_bundle(value: dict[str, Any]) -> dict[str, Any]:
     if conflict_policy not in CONFLICT_POLICIES:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_CONFLICT_POLICY",
-            {"allowed": sorted(CONFLICT_POLICIES), "required_action": "choose an explicit import conflict policy"},
+            {"allowed": sorted(CONFLICT_POLICIES), "required_action": word('runtime.core.required_action.choose_explicit_import_conflict')},
             exit_code=2,
         )
     conflict_resolutions = value.get("conflictResolutions")
@@ -201,7 +208,7 @@ def import_bundle(value: dict[str, Any]) -> dict[str, Any]:
         if conflicts and conflict_policy == "abort":
             raise KaizenDenied(
                 "DENIED_PROFILE_BUNDLE_CONFLICT",
-                {"conflicts": conflicts, "required_action": "choose exactly one imported or workspace record for every conflict, or cancel import"},
+                {"conflicts": conflicts, "required_action": word('runtime.core.required_action.choose_exactly_imported_workspace_record')},
                 exit_code=2,
             )
         return next_state, {
@@ -215,7 +222,7 @@ def import_bundle(value: dict[str, Any]) -> dict[str, Any]:
     return _mutate_workspace_state(merge)
 def handle_request(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise KaizenDenied("DENIED_PROFILE_STORE_REQUEST", {"required_action": "send one JSON object on stdin"}, exit_code=2)
+        raise KaizenDenied("DENIED_PROFILE_STORE_REQUEST", {"required_action": word('runtime.core.required_action.send_json_object_stdin')}, exit_code=2)
     action = value.get("action")
     if action == "load":
         return {"status": "OK", "action": "load", "state": load_workspace_state()}
@@ -229,34 +236,34 @@ def handle_request(value: object) -> dict[str, Any]:
         return import_bundle(value)
     raise KaizenDenied(
         "DENIED_PROFILE_STORE_ACTION",
-        {"allowed": ["load", "save", "export", "inspect-import", "import"], "required_action": "send one supported action"},
+        {"allowed": ["load", "save", "export", "inspect-import", "import"], "required_action": word('runtime.core.required_action.send_supported_action')},
         exit_code=2,
     )
 def profile_store_main(argv: list[str] | None = None) -> int:
     """Internal stdin-only bridge used by the extension host."""
     parser = argparse.ArgumentParser(prog="kaizen.py profile-store", allow_abbrev=False)
-    parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    parser.add_argument("--output_json", dest="json", action="store_true", help="emit machine-readable JSON")
     args = parser.parse_args(argv)
     try:
         raw = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
         if len(raw) > MAX_REQUEST_BYTES:
             raise KaizenDenied("DENIED_PROFILE_STORE_REQUEST_TOO_LARGE", {"maxBytes": MAX_REQUEST_BYTES}, exit_code=2)
         if not raw:
-            raise KaizenDenied("DENIED_PROFILE_STORE_REQUEST", {"required_action": "send one JSON object on stdin"}, exit_code=2)
+            raise KaizenDenied("DENIED_PROFILE_STORE_REQUEST", {"required_action": word('runtime.core.required_action.send_json_object_stdin')}, exit_code=2)
         request = json.loads(raw.decode("utf-8", errors="strict"))
         return emit(handle_request(request), as_json=args.json)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return emit_error(
-            {"status": "DENIED", "code": "DENIED_PROFILE_STORE_REQUEST", "required_action": "send one valid UTF-8 JSON object on stdin", "exit_code": 2},
+            {"status": "DENIED", "code": "DENIED_PROFILE_STORE_REQUEST", "required_action": word('runtime.core.required_action.send_valid_utf_json'), "exit_code": 2},
             as_json=args.json,
         )
     except KaizenDenied as denied:
         payload = denied.payload()
         payload["exit_code"] = denied.exit_code
         return emit_error(payload, as_json=args.json)
-    except Exception as error:  # noqa: BLE001 -- keep the CLI boundary structured without echoing request data
+    except Exception as error:  # noqa: BLE001 (keep the CLI boundary structured without echoing request data)
         return emit_error(
-            {"status": "ERROR", "code": "ERROR_PROFILE_STORE", "message": type(error).__name__, "required_action": "inspect the Profile storage configuration and retry", "exit_code": 1},
+            {"status": "ERROR", "code": "ERROR_PROFILE_STORE", "message": type(error).__name__, "required_action": word('runtime.core.required_action.inspect_profile_storage_configuration'), "exit_code": 1},
             as_json=args.json,
         )
 def _mutate_workspace_state(
@@ -297,7 +304,7 @@ def _encrypt_at_rest(state: dict[str, Any], key: bytes) -> str:
         "cipher": "xsalsa20-poly1305",
         "box": _b64encode(bytes(SecretBox(key).encrypt(plaintext))),
     }
-    return json.dumps(envelope, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return json_text(envelope, separators=(",", ":"), sort_keys=True)
 def _decrypt_at_rest(encoded: str, key: bytes) -> dict[str, Any]:
     try:
         envelope = json.loads(encoded)
@@ -313,7 +320,7 @@ def _decrypt_at_rest(encoded: str, key: bytes) -> dict[str, Any]:
     except (CryptoError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
         raise KaizenDenied(
             "DENIED_PROFILE_STATE_CORRUPT",
-            {"required_action": "restore the workspace database from a trusted backup or explicitly reset Profile state"},
+            {"required_action": word('runtime.core.required_action.restore_workspace_database_trusted')},
             exit_code=1,
         ) from error
 def _decrypt_bundle(source: Path, passphrase: bytes) -> list[dict[str, Any]]:
@@ -325,13 +332,13 @@ def _decrypt_bundle(source: Path, passphrase: bytes) -> list[dict[str, Any]]:
     except OSError as error:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_SOURCE",
-            {"path": str(source), "required_action": "select a readable Profile bundle"},
+            {"path": shown_path(source), "required_action": word('runtime.core.required_action.select_readable_profile_bundle')},
             exit_code=1,
         ) from error
     if not data or len(data) > MAX_BUNDLE_BYTES:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_SIZE",
-            {"maxBytes": MAX_BUNDLE_BYTES, "required_action": "select a bounded Agent Kaizen Profile bundle"},
+            {"maxBytes": MAX_BUNDLE_BYTES, "required_action": word('runtime.core.required_action.select_bounded_agent_profile')},
             exit_code=2,
         )
     try:
@@ -349,7 +356,9 @@ def _decrypt_bundle(source: Path, passphrase: bytes) -> list[dict[str, Any]]:
         if opslimit != pwhash.argon2id.OPSLIMIT_INTERACTIVE or memlimit != pwhash.argon2id.MEMLIMIT_INTERACTIVE:
             raise ValueError("bundle kdf bounds")
         salt = _b64decode(kdf.get("salt"), "bundle salt", expected=pwhash.argon2id.SALTBYTES)
-        transfer_key = pwhash.argon2id.kdf(SecretBox.KEY_SIZE, passphrase, salt, opslimit=opslimit, memlimit=memlimit)
+        transfer_key = pwhash.argon2id.kdf(SecretBox.KEY_SIZE, passphrase, salt,
+                                              opslimit=pwhash.argon2id.OPSLIMIT_INTERACTIVE,
+                                              memlimit=pwhash.argon2id.MEMLIMIT_INTERACTIVE)
         plaintext = SecretBox(transfer_key).decrypt(_b64decode(cipher.get("box"), "bundle ciphertext"))
         payload = json.loads(plaintext.decode("utf-8", errors="strict"))
         if not isinstance(payload, dict) or payload.get("format") != BUNDLE_FORMAT or payload.get("version") != FORMAT_VERSION:
@@ -358,7 +367,7 @@ def _decrypt_bundle(source: Path, passphrase: bytes) -> list[dict[str, Any]]:
     except (CryptoError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_AUTH",
-            {"required_action": "enter the exact transfer passphrase or select an untampered Agent Kaizen Profile bundle"},
+            {"required_action": word('runtime.core.required_action.enter_exact_transfer_passphrase')},
             exit_code=2,
         ) from error
 def _merge_profiles(

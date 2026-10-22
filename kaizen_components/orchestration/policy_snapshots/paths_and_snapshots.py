@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Mapping
+
+from kaizen_components.json_text import json_text
 from ..policy_support import (
     PERMISSION_MODE_VERSION,
     PROTECTED_PATH_VERSION,
@@ -29,7 +32,6 @@ from ..policy_support import (
     validate_record,
     write_tx,
 )
-from ...legacy_test_rows import reject_legacy_test_write
 def canonicalize_path(raw: str | None, cwd: str | None = None) -> str | None:
     r"""Canonical comparison form of a raw path token, platform-independent.
 
@@ -92,7 +94,7 @@ def prefix_match(target: str | None, prefix: str | None) -> bool:
     return target.startswith(anchored)
 def split_segments(command: str) -> list[str]:
     """Split a shell string into command segments on ``; && || | &`` and newlines. Coarse and
-    conservative -- it over-splits harmlessly (an operator inside a quoted string still splits), which
+    conservative, it over-splits harmlessly (an operator inside a quoted string still splits), which
     only ever makes the invariant scan MORE eager to deny."""
     tmp = command.replace("&&", "\n").replace("||", "\n").replace("|", "\n").replace(";", "\n").replace("&", "\n")
     return [seg.strip() for seg in tmp.splitlines() if seg.strip()]
@@ -151,7 +153,7 @@ def _segment_path_tokens(segment: str) -> list[str]:
 def _shipped_user_protected() -> list[str]:
     """Per-user protected floor entries expanded via env/home at build time (never a hardcoded user
     path). Windows: the Startup FOLDER + PowerShell profile locations. Unix: shell rc FILES. Narrow by
-    design -- only these specific files/folders, so a generic AppData/home/temp write is NOT caught."""
+    design, only these specific files/folders, so a generic AppData/home/temp write is NOT caught."""
     out: list[str] = []
     home = os.path.expanduser("~")
     if os.name == "nt":
@@ -173,20 +175,10 @@ def shipped_protected_paths() -> list[str]:
     raw = [*_SHIPPED_OS_ROOTS, *_shipped_user_protected()]
     return [p for p in (canonicalize_path(x) for x in raw) if p]
 def load_protected_paths() -> list[str]:
-    """Canonical protected-path prefixes = active ``private_policy`` rows WHERE trigger='protected-path'
-    (body = one path prefix per line). CONNECT-PER-CALL via fetch_all; the daemon loads these once at
-    boot. Never hardcodes a real path -- the operator mints them through the X1 CLI op."""
-    rows = fetch_all(
-        "SELECT body FROM private_policy "
-        "WHERE status = 'active' AND trigger = 'protected-path' AND is_test = 0"
-    )
-    prefixes: list[str] = []
-    for (body,) in rows:
-        for line in (body or "").splitlines():
-            canon = canonicalize_path(line)
-            if canon:
-                prefixes.append(canon)
-    return prefixes
+    """Load the installation's approved typed machine restrictions for a new snapshot."""
+    from ...doctrine.machine_rule_runtime import load_machine_protected_paths
+
+    return load_machine_protected_paths()
 def _rule_from_row(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "id": row[0],
@@ -201,7 +193,7 @@ def _load_rules_with_count() -> tuple[list[dict[str, Any]], int]:
     """Load enabled authority rules and return valid rows plus the skipped-row count."""
     rows = fetch_all(
         "SELECT id, rule_type, verb, match_kind, pattern, engine, enabled FROM authority_rules "
-        "WHERE enabled = 1 AND is_test = 0 ORDER BY created_at"
+        "WHERE enabled = 1 ORDER BY created_at"
     )
     loaded: list[dict[str, Any]] = []
     skipped = 0
@@ -219,14 +211,13 @@ def _load_rules_with_count() -> tuple[list[dict[str, Any]], int]:
                     "summary": "loaded authority rule",
                 },
             )
-        except Exception:  # noqa: BLE001 -- a malformed rule row is dropped, not fatal
+        except Exception:  # noqa: BLE001 (a malformed rule row is dropped, not fatal)
             skipped += 1
             continue
         loaded.append(rule)
     return loaded, skipped
-def store_rule(rule: dict[str, Any], is_test: bool = False) -> str:
+def store_rule(rule: dict[str, Any]) -> str:
     """Persist one authority rule (validate_record + write_tx insert). Returns the new id."""
-    test_flag = reject_legacy_test_write(is_test)
     clean = {
         "rule_type": rule["rule_type"],
         "verb": rule["verb"],
@@ -244,23 +235,23 @@ def store_rule(rule: dict[str, Any], is_test: bool = False) -> str:
         conn.execute(
             "INSERT INTO authority_rules "
             "(id, created_at, updated_at, rule_type, verb, match_kind, pattern, engine, enabled, "
-            "summary, content_hash, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "summary, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 record_id, created, created, clean["rule_type"], clean["verb"], clean["match_kind"],
-                clean["pattern"], clean["engine"], enabled, clean["summary"], content_hash, test_flag,
+                clean["pattern"], clean["engine"], enabled, clean["summary"], content_hash,
             ),
         )
 
     write_tx(op)
     return record_id
 def _approval_payload(correlation_id: str) -> str:
-    return json.dumps({"request_type": "tool_approval", "correlation_id": correlation_id})
+    return json_text({"request_type": "tool_approval", "correlation_id": correlation_id})
 def _open_approval_id(session_id: str, correlation_id: str) -> str | None:
     return next(iter(_approval_ids(session_id, correlation_id, state="open")), None)
 def _approval_ids(session_id: str, correlation_id: str, *, state: str | None = None) -> list[str]:
-    """Newest-first C4 ids scoped to the public approval alternate key."""
+    """Newest-first approval ids scoped to the public approval alternate key."""
 
-    sql = "SELECT id FROM approval_requests WHERE session_id = ? AND correlation_id = ? AND is_test = 0"
+    sql = "SELECT id FROM approval_requests WHERE session_id = ? AND correlation_id = ?"
     params: tuple[str, ...] = (session_id, correlation_id)
     if state is not None:
         sql += " AND state = ?"
@@ -333,12 +324,12 @@ def build_policy_snapshot(
     to :func:`default_vendor_config_paths`. ``permission_mode`` unknown -> falls to the engine's 'ask'.
 
     Wave-2 supervisor consumes this: it filters rules for the engine, resolves the mode profile's
-    designated roots, then calls this once per session and stores ``snapshot.profile_hash`` on the T5 row.
+    designated roots, then calls this once per session and stores ``snapshot.profile_hash`` on the run row.
     """
     prot_in = protected_paths if protected_paths is not None else load_protected_paths()
     vendor_in = vendor_config_paths if vendor_config_paths is not None else default_vendor_config_paths()
     # Build a transient engine to materialize the CANONICAL, floor-merged, deduped forms exactly as the
-    # decider will see them -- the snapshot then captures those canonical forms verbatim.
+    # decider will see them, the snapshot then captures those canonical forms verbatim.
     tmp = PolicyEngine(
         protected_paths=list(prot_in),
         rules=[dict(r) for r in rules],
@@ -368,10 +359,10 @@ def build_policy_snapshot(
         profile_hash=profile_hash,
     )
 def snapshot_to_json(snapshot: PolicySnapshot) -> str:
-    """Serialize an immutable PolicySnapshot for durable storage on the C1 session row (conversation
+    """Serialize an immutable PolicySnapshot for durable storage on the session row (conversation
     continuation across daemon restarts): rehydration must decide from the ORIGINAL captured inputs,
     never re-read live rules. Round-trips exactly through :func:`snapshot_from_json`."""
-    return json.dumps({
+    return json_text({
         "engine": snapshot.engine,
         "permission_mode": snapshot.permission_mode,
         "workspace_root": snapshot.workspace_root,
@@ -382,9 +373,9 @@ def snapshot_to_json(snapshot: PolicySnapshot) -> str:
         "permission_mode_version": snapshot.permission_mode_version,
         "protected_path_version": snapshot.protected_path_version,
         "profile_hash": snapshot.profile_hash,
-    }, ensure_ascii=True, sort_keys=True)
+    }, sort_keys=True)
 def snapshot_from_json(text: str) -> PolicySnapshot:
-    """Rehydrate a stored PolicySnapshot verbatim (no re-canonicalization, no live DB reads -- the
+    """Rehydrate a stored PolicySnapshot verbatim (no re-canonicalization, no live DB reads, the
     stored form IS the canonical materialized capture). Raises ValueError/KeyError on a malformed
     payload; callers fail closed (a conversation without a valid snapshot is not resumable)."""
     data = json.loads(text)

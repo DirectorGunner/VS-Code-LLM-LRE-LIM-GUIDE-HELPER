@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from kaizen_components.json_text import json_text
 from .workflow_contract import (
     PINNED_CLAUDE_SDK_VERSION,
     _TASK_PATCH_STATES,
@@ -117,7 +118,7 @@ def _json_metadata(value: Any, field: str) -> dict[str, Any]:
     """Return canonical JSON digest metadata or deny non-serializable private content."""
 
     try:
-        payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        payload = json_text(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError) as error:
         raise WorkflowServiceError("DENIED_EXTERNAL_SCAN_SHAPE", field) from error
     return {f"{field}_sha256": hashlib.sha256(payload).hexdigest(), f"{field}_bytes": len(payload)}
@@ -190,11 +191,7 @@ def _project_external_task_event(value: Mapping[str, Any]) -> dict[str, Any] | N
 def _external_root_fingerprint(info: os.stat_result, sdk_version: str) -> str:
     """Return a pinned-version filesystem identity digest without retaining or hashing the selected path."""
 
-    material = json.dumps(
-        ["claude_external_workflow_root_v1", sdk_version, int(info.st_dev), int(info.st_ino)],
-        ensure_ascii=True,
-        separators=(",", ":"),
-    ).encode("ascii")
+    material = json_text(["claude_external_workflow_root_v1", sdk_version, int(info.st_dev), int(info.st_ino)], separators=(",", ":")).encode("ascii")
     return hashlib.sha256(material).hexdigest()
 
 
@@ -355,7 +352,7 @@ def scan_external_claude_transcripts(
                 "entry_count": entry_count,
                 "events": events,
             }
-            encoded_bytes = len(json.dumps(observation, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            encoded_bytes = len(json_text(observation, separators=(",", ":")).encode("utf-8"))
             if projected_bytes + encoded_bytes > max_result_bytes:
                 raise WorkflowServiceError("DENIED_EXTERNAL_SCAN_LIMIT", "result_bytes")
             observations.append(observation)
@@ -376,7 +373,7 @@ def scan_external_claude_transcripts(
         "observations": observations,
         "errors": errors,
     }
-    if len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 1_048_576:
+    if len(json_text(result, separators=(",", ":")).encode("utf-8")) > 1_048_576:
         raise WorkflowServiceError("DENIED_EXTERNAL_SCAN_LIMIT", "result_bytes")
     final_root_info = root_path.stat(follow_symlinks=False)
     if (root_info.st_dev, root_info.st_ino, root_info.st_mtime_ns) != (
@@ -424,12 +421,7 @@ def discover_external_workflow_events(scan: Mapping[str, Any]) -> list[dict[str,
                 scope = f"session:{_identifier(event.get('session_id'), 'session_id')}"
             else:
                 scope = f"file:{hashlib.sha256(relative_path.encode('utf-8')).hexdigest()}"
-            key_material = json.dumps(
-                [root_fingerprint, relative_path, scope, task_id],
-                ensure_ascii=False,
-                sort_keys=False,
-                separators=(",", ":"),
-            ).encode("utf-8")
+            key_material = json_text([root_fingerprint, relative_path, scope, task_id], sort_keys=False, separators=(",", ":")).encode("utf-8")
             observation_key = hashlib.sha256(key_material).hexdigest()
             event_digest = hashlib.sha256(
                 json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")

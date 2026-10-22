@@ -1,0 +1,25 @@
+schema_version = 1
+
+[[rules]]
+id = "common.paths.labeled_tree_entry"
+revision = 1
+description = "Preserve a tree entry paired with a labeled absolute path."
+rationale = "The entry label and parenthesized path form a data record."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''\b[A-Za-z0-9_/-]+[ \t]+\([A-Za-z_][A-Za-z0-9_]*:[ \t]+/[^()\s]+\)'''
+[rules.effect]
+action = "preserve"
+content_kind = "path.record"
+reason = "Keep the tree label and its path mapping exact."
+[[rules.fixtures]]
+name = "tree_entry"
+input = "A (FullPath: /root/A) B (Location: /root/B)"
+protected = ["A (FullPath: /root/A)", "B (Location: /root/B)"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Read the directory tree before choosing a path."
+protected = []
+rewrite = ["Read the directory tree before choosing a path."]

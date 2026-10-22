@@ -1,0 +1,97 @@
+schema_version = 1
+
+[[rules]]
+id = "common.examples.stack_frame"
+revision = 1
+description = "Preserve a symbolic stack frame and its byte offset."
+rationale = "The module separator, call location, and byte-offset suffix identify diagnostic data."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''\b[^\s!()]+![A-Za-z_][A-Za-z0-9_:]*(?:[ \t]*\([^()\r\n]*\))+[ \t]*\+[ \t]*(?:[0-9]+|[A-Za-z_][A-Za-z0-9_]*)[ \t]+bytes'''
+[rules.effect]
+action = "preserve"
+content_kind = "diagnostic.stack_frame"
+reason = "Keep the symbolic frame, program counter, and offset exact."
+[[rules.fixtures]]
+name = "address"
+input = "app.exe!Reporter::Write() (0x123abc) + 620 bytes"
+protected = ["app.exe!Reporter::Write() (0x123abc) + 620 bytes"]
+[[rules.fixtures]]
+name = "schema"
+input = "Module!Function (ProgramCounter) + offset bytes"
+protected = ["Module!Function (ProgramCounter) + offset bytes"]
+[[rules.fixtures]]
+name = "narrative"
+input = "The function reports the offset in bytes."
+protected = []
+rewrite = ["The function reports the offset in bytes."]
+
+[[rules]]
+id = "common.examples.ordered_query"
+revision = 1
+description = "Preserve an embedded select query ordered by a function expression."
+rationale = "SELECT, FROM, and ORDER BY delimit a query example inside narrative documentation."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''\bSELECT[ \t]+(?:\*|[A-Za-z_][A-Za-z0-9_., \t]*)[ \t]+FROM[ \t]+[A-Za-z_][A-Za-z0-9_.]*[ \t]+ORDER[ \t]+BY[ \t]+[A-Za-z_][A-Za-z0-9_]*\([^()\r\n]*\)(?:[ \t]+(?:ASC|DESC))?'''
+flags = 2
+[rules.effect]
+action = "preserve"
+content_kind = "query.statement"
+reason = "The query keywords, identifiers, and expression must remain exact."
+[[rules.fixtures]]
+name = "all_columns"
+input = "Sort by size: SELECT * FROM records ORDER BY length(content)"
+protected = ["SELECT * FROM records ORDER BY length(content)"]
+rewrite = ["Sort by size:"]
+[[rules.fixtures]]
+name = "selected_columns"
+input = "SELECT title, size FROM entries ORDER BY abs(size) DESC"
+protected = ["SELECT title, size FROM entries ORDER BY abs(size) DESC"]
+[[rules.fixtures]]
+name = "lowercase"
+input = "select * from records order by length(content)"
+protected = ["select * from records order by length(content)"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Select entries from the table in size order."
+protected = []
+rewrite = ["Select entries from the table in size order."]
+
+[[rules]]
+id = "common.examples.constructor_mapping"
+revision = 1
+description = "Preserve a type-to-constructor mapping record."
+rationale = "A single identifier mapped to a constructor expression forms a schema example, independently of its type names."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern = '''[ \t]*[A-Za-z_][A-Za-z0-9_:]*[ \t]*->[ \t]*[A-Za-z_][A-Za-z0-9_:]*\([^\r\n]*\)[ \t]*;?[ \t]*'''
+[rules.effect]
+action = "preserve"
+content_kind = "schema.constructor_mapping"
+reason = "Keep the type name, mapping operator, and constructor expression exact."
+[[rules.fixtures]]
+name = "array_schema"
+input = "Vector -> ArrayType(RecordType(Entry(/Package/Module),1234-5678))"
+protected = ["Vector -> ArrayType(RecordType(Entry(/Package/Module),1234-5678))"]
+[[rules.fixtures]]
+name = "map_schema"
+input = "Dictionary -> MapType(KeyType(Text),ValueType(Integer))"
+protected = ["Dictionary -> MapType(KeyType(Text),ValueType(Integer))"]
+[[rules.fixtures]]
+name = "narrative"
+input = "The store maps from TokenIndex -> StoreKey (Index) for each entry."
+protected = []
+rewrite = ["The store maps from TokenIndex -> StoreKey (Index) for each entry."]
+[[rules.fixtures]]
+name = "trailing_narrative"
+input = "Vector -> ArrayType(Entry) describes the container."
+protected = []
+rewrite = ["Vector -> ArrayType(Entry) describes the container."]

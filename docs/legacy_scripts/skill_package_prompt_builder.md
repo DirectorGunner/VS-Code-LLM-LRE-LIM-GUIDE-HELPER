@@ -101,7 +101,7 @@ python .\docs\legacy_scripts\skill_package_prompt_builder.py settings reset
 python .\docs\legacy_scripts\skill_package_prompt_builder.py sessions list
 python .\docs\legacy_scripts\skill_package_prompt_builder.py sessions show abc12345
 python .\docs\legacy_scripts\skill_package_prompt_builder.py sources schema
-python .\docs\legacy_scripts\skill_package_prompt_builder.py sources validate --sources-file .\AI\work\sources.json
+python .\docs\legacy_scripts\skill_package_prompt_builder.py sources validate --sources-file .\work\sources.json
 python .\docs\legacy_scripts\skill_package_prompt_builder.py sources list
 python .\docs\legacy_scripts\skill_package_prompt_builder.py last --raw --no-clipboard
 ```
@@ -118,7 +118,7 @@ The receiving agent is instructed to create:
 - `references/topics.json` as machine-readable topic metadata.
 - `references/source-map.json` when source licensing allows digest-and-attribute handling.
 - An `Inspired by` section instead of source-map metadata when licensing is restricted or unknown.
-- A stdlib verifier script under the allocated `AI/work/<run-id>/skill_build/verify_{skill_slug}.py`; this filename placeholder uses underscores while the skill-directory placeholder `{skill-slug}` uses hyphens.
+- A stdlib verifier script under the allocated `work/<run-id>/skill_build/verify_{skill_slug}.py`; this filename placeholder uses underscores while the skill-directory placeholder `{skill-slug}` uses hyphens.
 - A prompt archive under its configured local user-artifact directory.
 - A result log under its configured local user-artifact directory.
 - A resumable build ledger in that allocated `skill_build` directory when sources are large or multi-batch.
@@ -226,7 +226,7 @@ Use source type intentionally:
 - `local-file` sources must exist unless you deliberately add them for later resolution.
 - `url` sources are fetched by the receiving agent, not by this script.
 
-For URL sources, you may optionally point to a pre-fetched local copy. If no local copy is recorded, the generated prompt tells the receiving agent to fetch the URL and relevant in-domain links into the allocated `AI/work/<run-id>/skill_build/sources/` directory.
+For URL sources, you may optionally point to a pre-fetched local copy. If no local copy is recorded, the generated prompt tells the receiving agent to fetch the URL and relevant in-domain links into the allocated `work/<run-id>/skill_build/sources/` directory.
 
 For local PDF sources, the script asks for approximate page count. Unknown or large PDFs trigger ledger-oriented ingestion instructions so the receiving agent can work in batches. URL sources also trigger resumable ingestion because fetching and link-following may exceed one pass.
 

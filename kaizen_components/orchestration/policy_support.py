@@ -1,4 +1,4 @@
-"""Default-deny policy chokepoint (v8 M3, plan §3.4 / §4).
+"""Default-deny policy chokepoint.
 
 ONE decision seam every lane funnels through before any vendor/tool action runs. It is
 default-deny and fail-closed: nothing unmatched is ever silently allowed (the default is
@@ -16,14 +16,14 @@ Design:
 - INVARIANTS are a module-level tuple documented as NON-REMOVABLE: they live in code and no DB
   rule can override them. An exact_command allow rule over ``git push`` still denies; a path_prefix
   allow rule over a protected prefix still denies.
-- Protected prefixes are LOADED from the DB (active ``private_policy`` rows WHERE
-  ``trigger='protected-path'``), never hardcoded -- so tracked source ships no real protected path.
+- Protected prefixes come from approved machine-rule metadata in the installation's private scope.
+  No generated machine identity or configured protected path is hardcoded in tracked source.
   Vendor global-config paths resolve via ``os.path.expanduser`` at engine construction.
 
 Purity: record-plane logic only. This module imports NONE of subprocess/socket/asyncio/http.server
 (it lives in the allowlisted ``orchestration/`` prefix but is pure logic + DB reads/writes). It
-persists ``ask`` decisions as C4 ``approval_requests`` via :mod:`session_records` and reloads pending
-ones on daemon restart, so a re-surfaced approval is never lost.
+persists ``ask`` decisions as ``approval_requests`` rows through the session record store and reloads
+pending ones on daemon restart, so a re-surfaced approval is never lost.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from .. import session_records
+from ..session_record_store.records_and_timeline import approval_create
 from ..db import fetch_all, new_id, now, write_tx
 from ..hashing import utc_text_hash
 from ..schemas import validate_record
@@ -204,7 +204,7 @@ class Decision:
 
     @property
     def correlation_hash(self) -> str:
-        """Stable hash of the dedupe key -- the C4 approval correlation_id for an ask."""
+        """Stable hash of the dedupe key, the approval correlation_id for an ask."""
         return utc_text_hash({"dedupe_key": self.dedupe_key})
 
 # --- code invariants (NON-REMOVABLE) -----------------------------------------------------------
@@ -217,9 +217,9 @@ INV_STALE_EPOCH = "INV_STALE_EPOCH"
 
 INVARIANTS: tuple[str, ...] = (INV_GIT_PUSH, INV_PROTECTED_PATH, INV_VENDOR_CONFIG, INV_STALE_EPOCH)
 
-# --- permission modes (H2.1, owner-locked matrix) ----------------------------------------------
+# --- permission modes ----------------------------------------------
 # Four code-owned permission modes form a layer BETWEEN the code invariants and the DB authority
-# rules. Decision precedence (plan §"Decision precedence", verbatim order):
+# rules. Decision precedence:
 #   code invariants -> mode hard-deny CEILING -> owner deny -> owner ask -> owner allow -> mode DEFAULT.
 # A mode CEILING (a DENY cell) is a hard deny no DB allow can widen; a mode DEFAULT (Allow/Ask cell)
 # applies only when no explicit rule matched. Bumping the owner-locked matrix bumps the version stamp.
@@ -291,12 +291,12 @@ _READ_VERBS: frozenset[str] = frozenset({"file_read"})
 _WRITE_VERBS: frozenset[str] = frozenset({"file_write"})
 
 # --- shipped protected floor -------------------------------------------------------------------
-# OS-critical prefixes that ship as a protected floor on EVERY engine (H2.0): a fresh install with no
-# operator X1 rows still refuses to write OS roots, shell startup files, and vendor profile locations.
+# OS-critical prefixes that ship as a protected floor on EVERY engine: a fresh install with no
+# operator policy rows still refuses to write OS roots, shell startup files, and vendor profile locations.
 # These are public-knowledge system locations, safe in tracked source; the operator's private
 # protected-path rows load from the DB ON TOP of this floor. INV_PROTECTED_PATH enforces both above
 # every DB rule and every future mode (incl. Full). Entries are deliberately NARROW: OS roots, the
-# per-user Startup FOLDER, and profile FILES only -- never a generic user/home/temp dir (tests write
+# per-user Startup FOLDER, and profile FILES only, never a generic user/home/temp dir (tests write
 # scratch roots under %TEMP%, which the floor must not catch).
 
 # Absolute OS roots (drive/POSIX). Static, no expansion.
@@ -331,11 +331,11 @@ class _RuleLoader:
 
 load_rules = _RuleLoader()
 
-# --- namespace shim (build C4 args in code, never shell out) -----------------------------------
+# --- namespace shim (build approval args in code, never shell out) -----------------------------
 
 class _Namespace(argparse.Namespace):
-    """Minimal argparse.Namespace builder so record_ask can call session_records.approval_upsert with
-    an in-code args object (never shells out to kaizen.py). Mirrors supervisor._Namespace; only supplied
+    """Minimal argparse.Namespace builder so record_ask can call approval_create with an
+    in-code args object (never shells out to kaizen.py). Mirrors supervisor._Namespace; only supplied
     fields are set; normal ``argparse.Namespace`` behavior raises ``AttributeError`` for an unset field."""
 
     def __init__(self, **kwargs: Any) -> None:
@@ -348,7 +348,7 @@ class _Namespace(argparse.Namespace):
 class PolicyEngine:
     """The default-deny decision chokepoint. Construct with protected prefixes + authority rules (both
     loaded from the DB at daemon boot via :func:`build_engine_from_db`); ``decide`` returns a cached,
-    re-assertable :class:`Decision`. ``record_ask`` persists an ask as a C4 approval, and
+    re-assertable :class:`Decision`. ``record_ask`` persists an ask as an approval, and
     ``replay_pending`` re-surfaces open approvals after a daemon restart."""
 
     def __init__(
@@ -363,8 +363,8 @@ class PolicyEngine:
     ) -> None:
         # Protected prefixes are already canonical (loader canonicalizes); re-canonicalize defensively
         # so a caller passing raw prefixes still gets correct matching. The SHIPPED floor (OS roots +
-        # startup/profile files) merges in at construction so EVERY engine -- DB-built or directly
-        # constructed -- enforces INV_PROTECTED_PATH on them above any DB rule, deduped against the
+        # startup/profile files) merges in at construction so EVERY engine (DB-built or directly
+        # constructed) enforces INV_PROTECTED_PATH on them above any DB rule, deduped against the
         # operator's DB prefixes.
         merged = [*shipped_protected_paths(), *(canonicalize_path(x) for x in protected_paths)]
         self.protected_paths = list(dict.fromkeys(p for p in merged if p))
@@ -381,7 +381,7 @@ class PolicyEngine:
         roots = [canonicalize_path(x) for x in (designated_write_roots or [])]
         self.designated_write_roots = list(dict.fromkeys(p for p in roots if p))
         # Vendor global-config paths resolve via expanduser at construction (all path forms), then
-        # canonicalize -- so a tilde form and an already-expanded form compare equal.
+        # canonicalize, so a tilde form and an already-expanded form compare equal.
         vendor = vendor_config_paths if vendor_config_paths is not None else default_vendor_config_paths()
         self.vendor_config_paths = [
             p for p in (canonicalize_path(os.path.expanduser(x)) for x in vendor) if p
@@ -409,7 +409,7 @@ class PolicyEngine:
     ) -> bool:
         """True when a shell string carries write evidence to a path ``predicate`` accepts: a redirect
         (>/>>) to such a path, OR a segment with BOTH a mutator token AND such a path token. Relative
-        redirect/write tokens resolve against ``cwd`` when given (H2.0 fix), so ``echo x > child.txt``
+        redirect/write tokens resolve against ``cwd`` when given, so ``echo x > child.txt``
         under a protected cwd is seen as a write to that cwd; absolute tokens are unaffected. ``predicate``
         receives each canonicalized path or ``None`` when canonicalization cannot produce one."""
         for segment in split_segments(command):
@@ -468,7 +468,7 @@ class PolicyEngine:
 
     def _in_workspace(self, canon_target: str | None) -> bool:
         """True when a canonical target sits inside the engine's workspace root. Unknown workspace ->
-        False (classify OUTSIDE -- the safe direction, since outside cells are never MORE permissive)."""
+        False (classify OUTSIDE, the safe direction, since outside cells are never MORE permissive)."""
         return self.workspace_root is not None and prefix_match(canon_target, self.workspace_root)
 
     def _in_designated(self, canon_target: str | None) -> bool:
@@ -488,8 +488,8 @@ class PolicyEngine:
             return CELL_GIT
         canon = action.canonical_targets()
         if verb in _READ_VERBS:
-            # Any target outside the workspace -- or NO resolvable target at all (bare relative path,
-            # no cwd) -- classifies as an outside read: fail-safe upward to ask under plan/ask/agent.
+            # Any target outside the workspace, or NO resolvable target at all (bare relative path,
+            # no cwd), classifies as an outside read: fail-safe upward to ask under plan/ask/agent.
             # Only a read whose EVERY target provably sits inside the workspace earns READ_IN.
             if canon and all(self._in_workspace(t) for t in canon):
                 return CELL_READ_IN
@@ -501,7 +501,7 @@ class PolicyEngine:
                 return CELL_WRITE_WORKSPACE
             return CELL_WRITE_OUT
         # 'tool' (and any non-classified verb): treat as an exec-surface request (ceiling+default follow
-        # the exec cell -- a tool call is an execution the same modes gate).
+        # the exec cell, a tool call is an execution the same modes gate).
         return CELL_EXEC
 
     def _mode_cell_result(self, action: RequestedAction) -> str:
@@ -510,7 +510,7 @@ class PolicyEngine:
 
     def _check_mode_ceiling(self, action: RequestedAction) -> tuple[str, str] | None:
         """Return (cell, reason) when the active mode's cell is a hard-deny CEILING (no DB allow may
-        widen it), else None. Evaluated AFTER invariants, BEFORE DB rules -- so an explicit owner allow
+        widen it), else None. Evaluated AFTER invariants, BEFORE DB rules, so an explicit owner allow
         cannot lift a ceiling, but the invariant floor still sits above it."""
         cell = self._classify_cell(action)
         if MODE_MATRIX[self.permission_mode][cell] == DENY:
@@ -538,12 +538,12 @@ class PolicyEngine:
         in-scope deny rule denies), then ask rules, then exact_command / path_prefix allow rules. An
         opaque exec/spawn command NEVER allows via a path_prefix rule (only exact_command).
 
-        Precedence is deny > ask > allow (H2.0 fix): an explicit ask outranks an explicit allow, so an
-        action matching BOTH asks rather than allows -- fail-safe toward human review. A path_prefix
+        Precedence is deny > ask > allow: an explicit ask outranks an explicit allow, so an
+        action matching BOTH asks rather than allows, fail-safe toward human review. A path_prefix
         deny/ask matches explicit canonical targets only; shell command bodies require exact_command.
 
         ``suppress_allow`` skips the allow lattice entirely (a stale non-mutating action may still hit a
-        deny/ask rule but can NEVER be allowed -- the contract's "stale never allows")."""
+        deny/ask rule but can NEVER be allowed, the contract's "stale never allows")."""
         normal = action.normal_form()
         canon = action.canonical_targets()
         is_shell = action.verb in SHELL_VERBS
@@ -554,13 +554,13 @@ class PolicyEngine:
                 if self._rule_pattern_hits(rule, normal, canon):
                     return DENY, rule["id"], "matched a DB deny rule"
 
-        # 2. ask rules (above allow -- an explicit ask outranks an explicit allow, fail-safe to review).
+        # 2. ask rules (above allow, an explicit ask outranks an explicit allow, fail-safe to review).
         for rule in self.rules:
             if rule["rule_type"] == ASK and self._rule_matches_scope(rule, action):
                 if self._rule_pattern_hits(rule, normal, canon):
                     return ASK, rule["id"], "matched a DB ask rule"
 
-        # 3. allow rules (lowest DB authority; skipped when suppress_allow -- a stale action never allows).
+        # 3. allow rules (lowest DB authority; skipped when suppress_allow, a stale action never allows).
         if not suppress_allow:
             for rule in self.rules:
                 if rule["rule_type"] != ALLOW or not self._rule_matches_scope(rule, action):
@@ -596,8 +596,8 @@ class PolicyEngine:
         allowed unless the active mode's default cell allows it."""
         key = action.dedupe_key()
         # Cache axis = actor identity + dedupe key. Rule matching is engine-scoped, so two actors
-        # sharing a (thread=None, epoch, normal-form) key must never share a cached decision -- an
-        # engine-A allow leaking to engine B would widen policy. The Decision's dedupe_key (and its C4
+        # sharing a (thread=None, epoch, normal-form) key must never share a cached decision, an
+        # engine-A allow leaking to engine B would widen policy. The Decision's dedupe_key (and its approval
         # correlation hash) stays the contract-shaped per-item key.
         cache_key = f"{action.actor.engine}\x1f{action.actor.session_id}\x1f{current_epoch}\x1f{key}"
         cached = self._cache.get(cache_key)
@@ -648,7 +648,7 @@ class PolicyEngine:
     # --- ask persistence + replay ---------------------------------------------------------------
 
     def record_ask(self, decision: Decision, session_id: str) -> dict[str, Any]:
-        """Persist an ask decision as a C4 ``approval_request`` (request_type tool_approval, state open,
+        """Persist an ask decision as an ``approval_request`` (request_type tool_approval, state open,
         correlation_id = the dedupe-key hash, summary = the decision reason). IDEMPOTENT: while an open
         row with that correlation_id already exists for the session, no duplicate row is written."""
         if decision.result != ASK:
@@ -662,14 +662,14 @@ class PolicyEngine:
             summary=decision.reason,
             payload_json=_approval_payload(correlation),
         )
-        result = session_records.approval_upsert(ns)
+        result = approval_create(ns)
         return {"status": "OK", "id": result["id"], "created": True, "correlation_id": correlation}
 
     def replay_pending(self, session_id: str) -> list[dict[str, Any]]:
         """Return open approval rows for a session so a reloaded daemon can re-surface them."""
         rows = fetch_all(
             "SELECT id, correlation_id, summary FROM approval_requests "
-            "WHERE session_id = ? AND state = 'open' AND is_test = 0 ORDER BY created_at",
+            "WHERE session_id = ? AND state = 'open' ORDER BY created_at",
             (session_id,),
         )
         return [{"id": row[0], "correlation_id": row[1], "summary": row[2]} for row in rows]
@@ -679,7 +679,7 @@ class PolicyEngine:
     @classmethod
     def from_snapshot(cls, snapshot: "PolicySnapshot") -> "PolicyEngine":
         """Build an engine that decides FROM an immutable snapshot: the snapshot's materialized rule set,
-        protected paths, mode, workspace, and designated roots -- nothing re-read from the DB. Later DB
+        protected paths, mode, workspace, and designated roots, nothing re-read from the DB. Later DB
         edits cannot leak in (the snapshot copied everything at build time). Existing direct-constructor
         callers are unaffected; this is an additive alternate constructor."""
         eng = cls(
@@ -692,9 +692,9 @@ class PolicyEngine:
         )
         return eng
 
-# --- module-level C4 helpers -------------------------------------------------------------------
+# --- module-level approval helpers -------------------------------------------------------------
 
-# --- immutable per-session policy snapshot (H2.1) ----------------------------------------------
+# --- immutable per-session policy snapshot ----------------------------------------------
 
 @dataclass(frozen=True)
 class PolicySnapshot:
@@ -742,6 +742,6 @@ class PolicySnapshot:
         )
 
     def decide(self, action: RequestedAction, current_epoch: int) -> Decision:
-        """Decide an action from this snapshot. Builds a one-shot engine (cheap, pure) and delegates --
+        """Decide an action from this snapshot. Builds a one-shot engine (cheap, pure) and delegates,
         so the snapshot itself carries no mutable decision cache and stays a value object."""
         return self.build_engine().decide(action, current_epoch)

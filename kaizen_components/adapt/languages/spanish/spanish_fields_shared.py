@@ -1,0 +1,37 @@
+# kaizen-language-pack {"kind":"language_pack","language":"spanish","schema_version":1,"role":"messages"}
+"""Spanish catalogue text for adapt: fields_shared."""
+
+from __future__ import annotations
+
+PACK: dict[str, str] = {'field.reason': 'motivo',
+ 'field.reason.help': 'por qué se abandona el registro; se registra junto con la transición',
+ 'field.blocker.expected_state': 'abierto|resuelto|sustituido; el estado esperado del impedimento',
+ 'field.blocker.expected_event_id': 'el evento de impedimento más reciente observado por quien invoca el comando; un evento posterior hace que se rechace la transición',
+ 'field.blocker.summary': 'por qué ocurre la transición',
+ 'field.learning.status': 'activo|sustituido',
+ 'field.learning.summary': 'el resumen de reemplazo',
+ 'field.learning.body': 'el cuerpo de reemplazo',
+ 'field.learning.category': 'error_de_código|falla_de_prueba|compilación_y_empaquetado|herramientas|rendimiento|integridad_de_datos|experiencia_de_usuario|comportamiento|proceso_y_flujo|desajuste_documental|entorno|seguridad|conducta_del_agente|externo; comportamiento si se omite',
+ 'field.learning.priority': 'baja|normal|alta|crítica: la urgencia del problema; normal si se omite',
+ 'field.delegation.task_ids': 'subconjunto opcional no vacío de tareas pertenecientes al plan o registro de investigación seleccionado',
+ 'field.delegation.title': 'nombre obligatorio del paquete en una línea',
+ 'field.delegation.body': 'texto obligatorio de la asignación o del resultado; el cuerpo final almacenado debe respetar delegation.body_character_limit',
+ 'field.delegation.payload_json': 'objeto opcional de metadatos de quien invoca el comando; los nombres de campos generados de delegación están reservados',
+ 'field.delegation.summary': 'el resumen del paquete',
+ 'field.at_seconds': 'en_segundos',
+ 'field.offset': 'desplazamiento',
+ 'field.question_id': 'id_de_pregunta',
+ 'field.rationale': 'justificación',
+ 'field.relation': 'relación',
+ 'field.statement': 'enunciado',
+ 'field.text': 'texto',
+ 'field.unit_keys': 'claves_de_unidades',
+ 'field.error_excerpt': 'extracto_del_error',
+ 'field.exit_code': 'código_de_salida',
+ 'field.expected_checkpoint_id': 'id_del_punto_de_control_esperado',
+ 'field.expected_state': 'estado_esperado',
+ 'field.payload_json': 'contenido_json',
+ 'field.repro': 'reproducción',
+ 'field.resume_context': 'contexto_de_reanudación',
+ 'field.surfaced_by_command': 'detectado_por_comando',
+ 'field.evaluation_id': 'id_de_evaluación'}

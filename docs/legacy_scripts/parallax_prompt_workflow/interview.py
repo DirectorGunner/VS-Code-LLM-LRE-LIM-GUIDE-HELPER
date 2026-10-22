@@ -44,6 +44,8 @@ from parallax_prompt_support import (
     HistoryEntry,
     LAYER_RECIPES,
     datetime,
+    OrderedDict,
+    PillowStatus,
 )
 def ask_mode(
     settings: OrderedDict[str, str],

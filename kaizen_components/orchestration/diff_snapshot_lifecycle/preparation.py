@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
 from ..diff_snapshot_support import (
     DENIED_SNAPSHOT_INVALID,
     DENIED_STALE,
@@ -30,9 +32,15 @@ from ..diff_snapshot_support import (
     threading,
     validate_approval_open_body,
 )
+from ...paths import DATA_ROOT
+
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.diff_snapshots_shared import DiffSnapshotManagerShared
+else:
+    DiffSnapshotManagerShared = object
 
 
-class DiffSnapshotPreparation:
+class DiffSnapshotPreparation(DiffSnapshotManagerShared):
 
     def __init__(
         self,
@@ -46,7 +54,7 @@ class DiffSnapshotPreparation:
                 != os.path.normcase(str(self.workspace_root)):
             raise ValueError("workspace path authority root differs from snapshot workspace")
         self._workspace_path_authority = workspace_path_authority
-        self._artifact_cache = artifact_cache or ArtifactCache(self.workspace_root)
+        self._artifact_cache = artifact_cache or ArtifactCache(DATA_ROOT)
         self.cache_root = self._artifact_cache.kind_root("diffs", create=False)
         self._pending: dict[str, _PendingDiff] = {}
         self._staged: dict[tuple[str, str, str], PreparedDiff] = {}
@@ -288,9 +296,10 @@ class DiffSnapshotPreparation:
             return False
 
     def _assert_cache_components(self, *, create: bool) -> None:
-        current = self.workspace_root
+        data_root = self._artifact_cache.data_root
+        current = data_root
         if self._is_reparse(current):
-            raise DiffSnapshotError(DENIED_SNAPSHOT_INVALID, "workspace cache root is a reparse point")
+            raise DiffSnapshotError(DENIED_SNAPSHOT_INVALID, "data root of the diff cache is a reparse point")
         for part in _CACHE_RELATIVE.parts:
             current = current / part
             if current.exists():
@@ -308,9 +317,9 @@ class DiffSnapshotPreparation:
         if self.cache_root.exists():
             try:
                 resolved = self.cache_root.resolve(strict=True)
-                resolved.relative_to(self.workspace_root)
+                resolved.relative_to(data_root)
             except (OSError, ValueError):
-                raise DiffSnapshotError(DENIED_SNAPSHOT_INVALID, "diff cache escapes workspace") from None
+                raise DiffSnapshotError(DENIED_SNAPSHOT_INVALID, "diff cache escapes the data root") from None
 
     def _assert_artifact_path(self, path: Path, digest: str, *, partial: bool = False) -> None:
         if path.parent != self.cache_root:

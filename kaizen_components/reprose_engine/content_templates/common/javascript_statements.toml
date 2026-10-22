@@ -1,0 +1,336 @@
+schema_version = 1
+
+[[rules]]
+id = "common.javascript.import_statement"
+revision = 1
+description = "Preserve a whole line that imports, re-exports or requires a module."
+rationale = "An import, an export from a module or a require call names modules and bindings, whatever the package."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+(?:
+  import[ \t]+(?:type[ \t]+)?
+  (?:(?:[A-Za-z_$][\w$]*[ \t]*,[ \t]*)?(?:\{[^{}\r\n]*\}|\*[ \t]*as[ \t]+[A-Za-z_$][\w$]*)|[A-Za-z_$][\w$]*)
+  [ \t]*from[ \t]*(?:'[^'\r\n]+'|"[^"\r\n]+")
+| import[ \t]*(?:'[^'\r\n]+'|"[^"\r\n]+")
+| export[ \t]+(?:type[ \t]+)?(?:\{[^{}\r\n]*\}|\*(?:[ \t]*as[ \t]+[A-Za-z_$][\w$]*)?)
+  [ \t]*from[ \t]*(?:'[^'\r\n]+'|"[^"\r\n]+")
+| export[ \t]+default[ \t]+[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*[ \t]*;
+| (?:const|let|var)[ \t]+(?:[A-Za-z_$][\w$]*|\{[^{}\r\n]*\})[ \t]*=[ \t]*
+  require[ \t]*\([ \t]*(?:'[^'\r\n]+'|"[^"\r\n]+")[ \t]*\)(?:\.[A-Za-z_$][\w$]*)*
+)
+[ \t]*;?[ \t]*(?://[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "javascript.import"
+reason = "Module paths, imported names and aliases must remain exact."
+[[rules.fixtures]]
+name = "named"
+input = "import { render, type Props } from './widget';"
+protected = ["import { render, type Props } from './widget';"]
+[[rules.fixtures]]
+name = "default_and_namespace"
+input = 'import Widget, * as parts from "./widget.js"'
+protected = ['import Widget, * as parts from "./widget.js"']
+[[rules.fixtures]]
+name = "side_effect"
+input = "import './theme.css';"
+protected = ["import './theme.css';"]
+[[rules.fixtures]]
+name = "re_export"
+input = "export { default as Button } from './button';"
+protected = ["export { default as Button } from './button';"]
+[[rules.fixtures]]
+name = "default_export"
+input = "export default Widget;"
+protected = ["export default Widget;"]
+[[rules.fixtures]]
+name = "require"
+input = "const settings = require('./settings.json');"
+protected = ["const settings = require('./settings.json');"]
+[[rules.fixtures]]
+name = "mixed"
+input = "import Widget from './widget' before the page renders"
+protected = []
+rewrite = ["import Widget from './widget' before the page renders"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Import the widget from the shared folder first."
+protected = []
+rewrite = ["Import the widget from the shared folder first."]
+
+[[rules]]
+id = "common.javascript.declaration"
+revision = 1
+description = "Preserve a whole line that declares a variable with a value."
+rationale = "A const, let or var keyword, a binding and one value expression form a statement, whatever the names."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:export[ \t]+)?(?:declare[ \t]+)?(?:const|let|var)[ \t]+
+(?:[A-Za-z_$][\w$]*|\{[^{}\r\n]*\}|\[[^\[\]\r\n]*\])
+(?:[ \t]*:[^=\r\n]*+)?+[ \t]*=(?![=>])[ \t]*
+(?:
+  [^\r\n]*+(?<=;[ \t]*)
+| (?:[^;\r\n]|;(?![ \t]*//))*+;[ \t]*//[^\r\n]*
+| (?:(?:await[ \t]+|new[ \t]+)?[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*+
+    (?:<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n])*+>)*+>)*+>)?+
+    \((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+    (?:\??\.[A-Za-z_$][\w$]*(?:\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\))?+)*+
+  | (?:async[ \t]+)?(?:\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)|[A-Za-z_$][\w$]*)
+    [ \t]*=>[^\r\n]*
+  | [{\[(][^\r\n]*
+  | '[^'\r\n]*'|"[^"\r\n]*"|`[^`\r\n]*`
+  | -?[0-9][0-9_.]*(?:[eE][-+]?[0-9]+)?n?|true|false|null|undefined
+  | [A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)++)
+  [ \t]*;?[ \t]*(?://[^\r\n]*)?
+)
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "javascript.declaration"
+reason = "A declaration must keep its keyword, binding and value exact."
+[[rules.fixtures]]
+name = "arrow"
+input = "export const total = (items) => items.length;"
+protected = ["export const total = (items) => items.length;"]
+[[rules.fixtures]]
+name = "awaited_call"
+input = "const settings = await loadSettings(path)"
+protected = ["const settings = await loadSettings(path)"]
+[[rules.fixtures]]
+name = "typed"
+input = "    let count: number = 0"
+protected = ["    let count: number = 0"]
+[[rules.fixtures]]
+name = "destructured"
+input = "const { width, height } = frame.size"
+protected = ["const { width, height } = frame.size"]
+[[rules.fixtures]]
+name = "object_start"
+input = "const options = {"
+protected = ["const options = {"]
+[[rules.fixtures]]
+name = "mixed"
+input = "let total = 0 before the loop starts"
+protected = []
+rewrite = ["let total = 0 before the loop starts"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Let the total equal zero before the loop."
+protected = []
+rewrite = ["Let the total equal zero before the loop."]
+
+[[rules]]
+id = "common.javascript.definition_header"
+revision = 1
+description = "Preserve a whole line that opens a function, class, interface, enum, type or namespace definition."
+rationale = "A definition keyword, a name and its parameters, heritage or opening brace define code structure."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:export[ \t]+(?:default[ \t]+)?)?(?:declare[ \t]+)?
+(?:
+  (?:async[ \t]+)?function[ \t]*\*?[ \t]*(?:[A-Za-z_$][\w$]*)?
+  (?:<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n])*+>)*+>)*+>)?+[ \t]*
+  \((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+  (?:[ \t]*:[^{;\r\n]*+)?+[ \t]*(?:\{[^\r\n]*|;)?
+| (?:abstract[ \t]+)?class[ \t]+[A-Za-z_$][\w$]*
+  (?:<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n])*+>)*+>)*+>)?+
+  (?:[ \t]+(?:extends|implements)[ \t][^{\r\n]*+)?+[ \t]*\{[^\r\n]*
+| interface[ \t]+[A-Za-z_$][\w$]*(?:<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n])*+>)*+>)*+>)?+
+  (?:[ \t]+extends[ \t][^{\r\n]*+)?+[ \t]*\{[^\r\n]*
+| (?:const[ \t]+)?enum[ \t]+[A-Za-z_$][\w$]*[ \t]*\{[^\r\n]*
+| type[ \t]+[A-Za-z_$][\w$]*(?:<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n])*+>)*+>)?+[ \t]*=(?![=>])[^\r\n]+
+| (?:namespace|module)[ \t]+(?:[A-Za-z_$][\w$.]*|'[^'\r\n]+'|"[^"\r\n]+")[ \t]*\{[^\r\n]*
+)
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "javascript.definition"
+reason = "A definition header must keep its name, parameters and braces exact."
+[[rules.fixtures]]
+name = "function"
+input = "export async function load(path: string): Promise<Config> {"
+protected = ["export async function load(path: string): Promise<Config> {"]
+[[rules.fixtures]]
+name = "class"
+input = "export default class Widget extends Component {"
+protected = ["export default class Widget extends Component {"]
+[[rules.fixtures]]
+name = "interface"
+input = "interface Props extends BaseProps {"
+protected = ["interface Props extends BaseProps {"]
+[[rules.fixtures]]
+name = "type_alias"
+input = "type Handler = (event: Event) => void;"
+protected = ["type Handler = (event: Event) => void;"]
+[[rules.fixtures]]
+name = "enum"
+input = "enum Mode { Read, Write }"
+protected = ["enum Mode { Read, Write }"]
+[[rules.fixtures]]
+name = "mixed"
+input = "function render(props) returns the markup"
+protected = []
+rewrite = ["function render(props) returns the markup"]
+[[rules.fixtures]]
+name = "narrative"
+input = "The render function returns the markup."
+protected = []
+rewrite = ["The render function returns the markup."]
+
+[[rules]]
+id = "common.javascript.call_statement"
+revision = 1
+description = "Preserve a whole line that is a call statement ending in a semicolon."
+rationale = "A callee, its argument list and the closing semicolon form a statement, whatever the function."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:await[ \t]+|return[ \t]+|new[ \t]+|void[ \t]+)?
+[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*|\[[^\]\r\n]*\])*+
+(?:<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n]|<(?:=>|[^<>\r\n])*+>)*+>)*+>)?+
+\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+(?:\??\.[A-Za-z_$][\w$]*(?:\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\))?+)*+
+[ \t]*;[ \t]*(?://[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "javascript.statement"
+reason = "A call statement must keep its callee, arguments and terminator exact."
+[[rules.fixtures]]
+name = "chain"
+input = "panel.find('save').on('click', save);"
+protected = ["panel.find('save').on('click', save);"]
+[[rules.fixtures]]
+name = "awaited"
+input = "  await client.connect({ retries: 3 }); // retry on failure"
+protected = ["  await client.connect({ retries: 3 }); // retry on failure"]
+[[rules.fixtures]]
+name = "generic"
+input = "render<Props>(view, { strict: true });"
+protected = ["render<Props>(view, { strict: true });"]
+[[rules.fixtures]]
+name = "mixed"
+input = "save(document); then close the panel"
+protected = []
+rewrite = ["save(document); then close the panel"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Call save (with the document) before closing."
+protected = []
+rewrite = ["Call save (with the document) before closing."]
+
+[[rules]]
+id = "common.javascript.block_line"
+revision = 1
+description = "Preserve a whole line that opens or closes a braced block."
+rationale = "A control keyword, its condition and an opening brace, or a closing brace and its punctuation, are code."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+(?:
+  (?:\}[ \t]*)?
+  (?:(?:if|for|while|switch|catch)[ \t]*\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+  | else(?:[ \t]+if[ \t]*\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\))?
+  | try | finally | do)
+  [ \t]*\{
+| \}[ \t]*while[ \t]*\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)[ \t]*;
+| \}[\])}]{0,3}[ \t]*[;,]?
+)
+[ \t]*(?://[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "javascript.block"
+reason = "A block line must keep its keyword, condition and braces exact."
+[[rules.fixtures]]
+name = "opener"
+input = "if (items.length === 0) {"
+protected = ["if (items.length === 0) {"]
+[[rules.fixtures]]
+name = "else_if"
+input = "  } else if (mode === 'read') {"
+protected = ["  } else if (mode === 'read') {"]
+[[rules.fixtures]]
+name = "catch"
+input = "} catch (error) {"
+protected = ["} catch (error) {"]
+[[rules.fixtures]]
+name = "closer"
+input = "});"
+protected = ["});"]
+[[rules.fixtures]]
+name = "mixed"
+input = "if (ready) { then start the run"
+protected = []
+rewrite = ["if (ready) { then start the run"]
+[[rules.fixtures]]
+name = "narrative"
+input = "If the list is empty, stop."
+protected = []
+rewrite = ["If the list is empty, stop."]
+
+[[rules]]
+id = "common.javascript.arrow_call"
+revision = 1
+description = "Preserve a call whose arguments hold an arrow function inside prose."
+rationale = "A callee whose arguments hold a parameter list, an arrow and a body is call syntax, whatever the library."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![\w$.])[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*
+\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*\))*\))*?
+=>(?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*\))*\))*\)
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "javascript.call"
+reason = "The callee, the arrow function and the other arguments must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = "Call items.map((item) => item.id) to collect the keys."
+protected = ["items.map((item) => item.id)"]
+rewrite = ["to collect the keys."]
+[[rules.fixtures]]
+name = "handler"
+input = "Register panel.on('close', () => save(state)) after the panel opens."
+protected = ["panel.on('close', () => save(state))"]
+rewrite = ["after the panel opens."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Map each item (key => value) before saving."
+protected = []
+rewrite = ["Map each item (key => value) before saving."]
+[[rules.fixtures]]
+name = "comparison"
+input = "The check holds when ready(a >= b) is true."
+protected = []
+rewrite = ["The check holds when ready(a >= b) is true."]

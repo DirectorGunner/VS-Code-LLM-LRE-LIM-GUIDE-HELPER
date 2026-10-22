@@ -1,0 +1,12 @@
+<!-- kaizen-language-pack {"kind":"language_pack","language":"spanish","schema_version":1,"role":"documentation"} -->
+# kaizen.py verificar prueba
+
+Ejecute un destino de pruebas registrado. Un módulo de pruebas es fast o verbose según los segundos que tardó su última ejecución registrada, `last_seconds`, frente a `tests.verbose_threshold_seconds` en configuration.toml, y un módulo sin ejecución registrada es fast. Un destino de carril ejecuta los módulos fast del carril, el destino `verbose` ejecuta cada módulo verbose de ambos carriles, y un módulo nombrado directamente se ejecuta sea cual sea su clase. Cada ejecución registra los segundos de cada módulo, de modo que un módulo que corre más rápido tras una refactorización vuelve a ser fast en su siguiente ejecución.
+
+Abra la página de un verbo para consultar su referencia completa de comandos.
+
+| Verbo | Propósito | Abrir |
+| --- | --- | --- |
+| `buscar` | Enumera los carriles de pruebas y cada módulo de pruebas registrado con su selector, su carril y sus sujetos, o los que coinciden con un texto, junto con los hallazgos del registro, como un miembro de carril sin declaraciones. Úselo al elegir qué destino de pruebas cubre un cambio o al comprobar que cada miembro de carril está registrado. | [CLI_VERIFICAR_prueba_buscar.md](CLI_VERIFICAR_prueba_buscar.md) |
+| `devolver` | Devuelve un módulo de pruebas registrado, identificado por identidad del registro, selector o elemento declarado, con su carril, su efecto, sus sujetos, los segundos de su última ejecución registrada como last_seconds y la clase de duración, fast o verbose, derivada de ellos. Úselo al elegir un destino de pruebas para un cambio o al comprobar cómo está declarado un módulo de pruebas. | [CLI_VERIFICAR_prueba_devolver.md](CLI_VERIFICAR_prueba_devolver.md) |
+| `ejecutar` | Ejecuta un destino de pruebas, un carril, que ejecuta los módulos fast del carril, el destino verbose, que ejecuta cada módulo verbose de ambos carriles, una identidad del registro, un elemento declarado o tests.<module>, registra los segundos de cada módulo y responde OK o FAILED con el código de salida y el final de la salida del ejecutor. Con destinos resuelve varios destinos antes de ejecutar ninguno, ejecuta cada uno como se ejecuta un destino y responde el resultado de cada uno, OK solo cuando todos pasaron. Úselo después de cambiar código, para ejecutar las pruebas que lo cubren. | [CLI_VERIFICAR_prueba_ejecutar.md](CLI_VERIFICAR_prueba_ejecutar.md) |

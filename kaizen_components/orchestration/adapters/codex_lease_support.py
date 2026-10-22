@@ -1,5 +1,6 @@
 """Codex response and cross-process lease support."""
 
+from kaizen_components.json_text import json_text
 from .codex_protocol_support import (
     Any,
     Mapping,
@@ -10,6 +11,7 @@ from .codex_protocol_support import (
     os,
     threading,
 )
+from ...folder_creation import make_folder
 
 def _as_response_body(result: dict[str, Any]) -> dict[str, Any]:
     """A server-request answer is either a JSON-RPC ``result`` or ``error`` member. When the answerer
@@ -37,7 +39,7 @@ def _lease_thread_lock(path: Path) -> threading.Lock:
 def _lease_file_lock(path: Path):
     """Hold a blocking cross-process advisory lock for one lease-registry transaction."""
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    make_folder(path.parent)
     handle = path.open("a+b")
     try:
         if handle.seek(0, os.SEEK_END) == 0:
@@ -89,8 +91,8 @@ class _LeaseRegistry:
             return {}
 
     def _store(self, registry: dict[str, dict[str, Any]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(registry), encoding="utf-8")
+        make_folder(self.path.parent)
+        self.path.write_text(json_text(registry), encoding="utf-8", newline="\n")
 
     def held_by_live_other(self, thread_id: str, nonce: str) -> dict[str, Any] | None:
         """Return the current lease iff a DIFFERENT live controller holds it, else None (free/dead/ours)."""
@@ -139,4 +141,11 @@ class _LeaseRegistry:
 # --- adapter -----------------------------------------------------------------------------------
 
 
-__all__ = tuple(name for name in globals() if not name.startswith("__"))
+__all__ = [
+    "_LEASE_THREAD_LOCKS",
+    "_LEASE_THREAD_LOCKS_GUARD",
+    "_LeaseRegistry",
+    "_as_response_body",
+    "_lease_file_lock",
+    "_lease_thread_lock",
+]

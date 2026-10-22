@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Iterator, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components import message_display as display
+from kaizen_components.denial_display import attach_denial
+
+from kaizen_components.language_text import word
+from kaizen_components.paths import shown_error
+
 from ..openai_compat_support import (
     STREAM_FRAME_CHECKPOINT,
     STREAM_POLL_INTERVAL_SECONDS,
@@ -15,8 +24,21 @@ from ..openai_compat_support import (
     urllib,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.backends.openai_compat_shared import OpenAICompatClientShared
+else:
+    OpenAICompatClientShared = object
 
-class OpenAICompatEmbeddings:
+
+def _backend_denial(code, fields, *, exit_code):
+    """Preserve canonical fields and project only explicitly owned human recipes."""
+    canonical = {name: value.canonical if isinstance(value, display.Message) else value
+                 for name, value in fields.items()}
+    return attach_denial(KaizenDenied(code, canonical, exit_code=exit_code),
+                         reason=fields.get('reason'), required_action=fields.get('required_action'))
+
+
+class OpenAICompatEmbeddings(OpenAICompatClientShared):
     _STREAM_LINE_MAX_BYTES = 1024 * 1024
     _BODY_MAX_BYTES = 32 * 1024 * 1024
     _THINKING_MAX_BYTES = 1024 * 1024
@@ -34,17 +56,13 @@ class OpenAICompatEmbeddings:
     @staticmethod
     def _capture_gap(reason: str, limit: int, observed_at_least: int = 0) -> bytes:
         """Return one bounded canonical descriptor when complete provider bytes are unavailable."""
-        return json.dumps(
-            {
+        return json_text({
                 "capture_gap": {
                     "limit_bytes": limit,
                     "observed_bytes_at_least": observed_at_least,
                     "reason": reason,
                 },
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
+            }, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     @staticmethod
     def _observe(observer: WireObserver | None, kind: str, payload: bytes) -> None:
@@ -88,7 +106,7 @@ class OpenAICompatEmbeddings:
         return None
 
     def _blocking_lines(self, response: Any) -> Iterator[bytes]:
-        """The pre-F5 stream read: one blocking readline per line, bounded by the client timeout."""
+        """The blocking stream read: one blocking readline per line, bounded by the client timeout."""
         while True:
             raw = response.readline(self._STREAM_LINE_MAX_BYTES + 1)
             if not raw:
@@ -105,15 +123,15 @@ class OpenAICompatEmbeddings:
         trips after ``self.timeout`` of silence propagates unchanged).
         """
         checkpoint_present = callable(getattr(on_delta, STREAM_FRAME_CHECKPOINT, None))
-        read1 = getattr(response, "read1", None)
+        read1: Callable[[int], bytes] | None = getattr(response, "read1", None)
         raw_io = self._response_socket_io(response) if checkpoint_present and callable(read1) else None
+        interval = min(STREAM_POLL_INTERVAL_SECONDS, self.timeout)
         if raw_io is not None:
-            interval = min(STREAM_POLL_INTERVAL_SECONDS, self.timeout)
             try:
-                raw_io._sock.settimeout(interval)  # noqa: SLF001 -- the owned stream's live socket
+                raw_io._sock.settimeout(interval)  # noqa: SLF001 (the owned stream's live socket)  # pyright: ignore[reportAttributeAccessIssue]
             except OSError:
                 raw_io = None
-        if raw_io is None:
+        if raw_io is None or read1 is None:
             yield from self._blocking_lines(response)
             return
         carry = bytearray()
@@ -136,7 +154,7 @@ class OpenAICompatEmbeddings:
                 # The timed-out recv consumed nothing, but SocketIO latches itself unreadable after
                 # any timeout; clearing the latch resumes the same buffered stream safely for the
                 # next bounded read of this deliberate poll cadence.
-                raw_io._timeout_occurred = False  # noqa: SLF001 -- documented CPython latch
+                raw_io._timeout_occurred = False  # noqa: SLF001 (documented CPython latch)  # pyright: ignore[reportAttributeAccessIssue]
                 self._check_stream_frame(on_delta)
                 last_poll = time.monotonic()
                 if last_poll - silence_started >= self.timeout:
@@ -203,7 +221,7 @@ class OpenAICompatEmbeddings:
         wire_observer: WireObserver | None = None,
     ) -> dict[str, Any]:
         """Returns parsed JSON dict; DENIED_BACKEND_HTTP on 4xx/5xx post-retry, DENIED_BACKEND_UNAVAILABLE on transport failure."""
-        data = json.dumps(payload).encode("utf-8")
+        data = json_text(payload).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -220,11 +238,11 @@ class OpenAICompatEmbeddings:
                     "path": path,
                     "http_status": error.code,
                     "reason": detail[:500],
-                    "required_action": "check the model name + endpoint (see setup/OLLAMA.md)",
+                    "required_action": word('core.manage.provider.http_failure'),
                 },
                 exit_code=2,
             ) from error
-        except Exception as error:  # noqa: BLE001 -- any transport failure means "unreachable"
+        except Exception as error:  # noqa: BLE001 (any transport failure means "unreachable")
             self._observe(
                 wire_observer,
                 "capture_gap",
@@ -234,8 +252,8 @@ class OpenAICompatEmbeddings:
                 "DENIED_BACKEND_UNAVAILABLE",
                 {
                     "base_url": self.base_url,
-                    "reason": str(error),
-                    "required_action": "start the model server (see setup/OLLAMA.md) or set KAIZEN_EMBED_BASE_URL / KAIZEN_LLM_BASE_URL",
+                    "reason": shown_error(error),
+                    "required_action": word('core.manage.provider.unavailable'),
                 },
                 exit_code=2,
             ) from error
@@ -245,24 +263,24 @@ class OpenAICompatEmbeddings:
                 "capture_gap",
                 self._capture_gap("response_body_limit_exceeded", self._BODY_MAX_BYTES, len(raw)),
             )
-            raise self._malformed(path, "response body exceeds 32 MiB")
+            raise self._malformed(path, display.text('core.manage.backend_messages.response.limit'))
         self._observe(wire_observer, "response", raw)
         try:
             response = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise self._malformed(path, "response was not UTF-8 JSON") from error
+            raise self._malformed(path, display.text('core.manage.backend_messages.response.json')) from error
         if not isinstance(response, dict):
-            raise self._malformed(path, "non-object response")
+            raise self._malformed(path, display.text('core.manage.backend_messages.response.object'))
         return response
 
-    def _malformed(self, path: str, detail: str) -> KaizenDenied:
-        return KaizenDenied(
+    def _malformed(self, path: str, detail: str | display.Message) -> KaizenDenied:
+        return _backend_denial(
             "DENIED_BACKEND_MALFORMED",
             {
                 "base_url": self.base_url,
                 "path": path,
                 "reason": detail,
-                "required_action": "the endpoint responded but not with the OpenAI-compatible shape; check the URL and model",
+                "required_action": display.text('core.manage.backend_messages.response.action'),
             },
             exit_code=2,
         )
@@ -275,10 +293,10 @@ class OpenAICompatEmbeddings:
             return selected_model
         response_model = payload["model"]
         if not isinstance(response_model, str) or response_model != selected_model:
-            raise KaizenDenied(
+            raise _backend_denial(
                 "DENIED_MODEL_MISMATCH",
                 {
-                    "required_action": "start a new conversation after selecting the provider's exact model id",
+                    "required_action": display.text('core.manage.backend_messages.response.model'),
                 },
                 exit_code=2,
             )
@@ -292,10 +310,10 @@ class OpenAICompatEmbeddings:
         if not present:
             return ""
         if len(present) != 1 or not isinstance(present[0], str):
-            raise self._malformed(path, "reasoning must be one text field")
+            raise self._malformed(path, display.text('core.manage.backend_messages.reasoning.type'))
         thinking = present[0]
         if len(thinking.encode("utf-8")) > self._THINKING_MAX_BYTES:
-            raise self._malformed(path, "reasoning exceeds 1 MiB")
+            raise self._malformed(path, display.text('core.manage.backend_messages.reasoning.limit'))
         return thinking
 
     def _normalized_tool_calls(self, message: dict[str, Any], path: str) -> list[dict[str, Any]]:
@@ -341,7 +359,7 @@ class OpenAICompatEmbeddings:
         return normalized
 
     def embeddings(self, texts: list[str], model: str) -> list[list[float]]:
-        """Order-preserving one-vector-per-text; raises _malformed on wrong data/embedding shape; element type unchecked (A/F2)."""
+        """Order-preserving one-vector-per-text; raises _malformed on wrong data/embedding shape; element type unchecked."""
         resp = self._post("/embeddings", {"model": model, "input": texts})
         data = resp.get("data") if isinstance(resp, dict) else None
         if not isinstance(data, list):

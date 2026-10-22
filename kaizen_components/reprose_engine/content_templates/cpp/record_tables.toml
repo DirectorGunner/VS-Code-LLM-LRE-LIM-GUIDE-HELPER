@@ -1,0 +1,69 @@
+schema_version = 1
+
+[[rules]]
+id = "cpp.records.labeled_macro_value"
+revision = 1
+description = "Preserve a table label paired with a numeric macro invocation."
+rationale = "A record label and its numeric key are literal lookup data, regardless of the library or file name."
+[rules.scope]
+containers = ["table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern = '''[ \t]*(?:[A-Za-z][A-Za-z0-9 _-]*[ \t]+)?[A-Z_][A-Z0-9_]{2,}[ \t]*\([ \t]*(?:0[xX][0-9A-Fa-f]+|[0-9]+)[ \t]*\)[ \t]*'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.macro_record"
+reason = "Keep the lookup label, macro identifier, and numeric argument exact."
+[[rules.fixtures]]
+name = "character_range"
+input = "Basic Letters Extended Letters MAP_RANGE ( 0x0080 )"
+protected = ["Basic Letters Extended Letters MAP_RANGE ( 0x0080 )"]
+[[rules.fixtures]]
+name = "message_record"
+input = "Network timeout MESSAGE_CODE(42)"
+protected = ["Network timeout MESSAGE_CODE(42)"]
+[[rules.fixtures]]
+name = "instruction"
+input = "Use MESSAGE_CODE(42) to identify a timeout."
+protected = []
+rewrite = ["Use MESSAGE_CODE(42) to identify a timeout."]
+[[rules.fixtures]]
+name = "plain_label"
+input = "The mapping describes supported characters."
+protected = []
+rewrite = ["The mapping describes supported characters."]
+
+[[rules]]
+id = "cpp.records.flattened_macro_value"
+revision = 1
+description = "Preserve a flattened named record ending in a numeric macro key."
+rationale = "Exported lookup records can appear outside tables; a title-style label and terminal numeric key identify their structure."
+[rules.scope]
+containers = ["line", "paragraph"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern = '''[ \t]*[A-Z][A-Za-z0-9_-]*[ \t]+[A-Z][A-Za-z0-9 _-]*[ \t]+[A-Z_][A-Z0-9_]{2,}[ \t]*\([ \t]*(?:0[xX][0-9A-Fa-f]+|[0-9]+)[ \t]*\)[ \t]*'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.macro_record"
+reason = "The record label and numeric macro key are literal lookup data."
+[[rules.fixtures]]
+name = "character_record"
+input = "Basic Letters Extended Letters MAP_RANGE ( 0x0080 )"
+protected = ["Basic Letters Extended Letters MAP_RANGE ( 0x0080 )"]
+[[rules.fixtures]]
+name = "network_record"
+input = "Network Timeout MESSAGE_CODE(42)"
+protected = ["Network Timeout MESSAGE_CODE(42)"]
+[[rules.fixtures]]
+name = "instruction"
+input = "Please use MESSAGE_CODE(42)"
+protected = []
+rewrite = ["Please use MESSAGE_CODE(42)"]
+[[rules.fixtures]]
+name = "sentence"
+input = "Basic Letters MAP_RANGE(0x0080) starts this range."
+protected = []
+rewrite = ["Basic Letters MAP_RANGE(0x0080) starts this range."]

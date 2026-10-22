@@ -1,5 +1,6 @@
 """Bounded JSON-RPC transport support for Codex app-server."""
 
+from kaizen_components.json_text import json_text
 from .codex_protocol_support import (
     Any,
     Callable,
@@ -106,7 +107,7 @@ class _JsonRpcClient:
             if self._on_disconnect is not None:
                 try:
                     self._on_disconnect()
-                except Exception as error:  # noqa: BLE001 -- disconnect reporting cannot kill reader cleanup
+                except Exception as error:  # noqa: BLE001 (disconnect reporting cannot kill reader cleanup)
                     self._log(f"rpc: disconnect callback error ({type(error).__name__})")
 
     def _dispatch(self, message: dict[str, Any]) -> None:
@@ -116,14 +117,16 @@ class _JsonRpcClient:
             # Server -> client REQUEST: answer by id (unknown methods get a safe default).
             method = message.get("method")
             params = message.get("params")
-            if not isinstance(method, str) or not isinstance(params, Mapping):
+            request_id = message["id"]
+            # JSON-RPC names a request by a string or a number.
+            if not isinstance(method, str) or not isinstance(params, Mapping) or not isinstance(request_id, (int, str)):
                 self._send({
                     "jsonrpc": "2.0",
-                    "id": message["id"],
+                    "id": request_id,
                     "error": {"code": -32600, "message": "malformed server request"},
                 })
                 return
-            self._answer_server_request(message["id"], method, dict(params))
+            self._answer_server_request(request_id, method, dict(params))
             return
         if has_method:
             # Notification.
@@ -134,7 +137,7 @@ class _JsonRpcClient:
                 return
             try:
                 self._on_notification(method, dict(params))
-            except Exception as error:  # noqa: BLE001 -- a handler bug must not kill the reader
+            except Exception as error:  # noqa: BLE001 (a handler bug must not kill the reader)
                 self._log(f"rpc: notification handler error ({type(error).__name__})")
             return
         if has_id:
@@ -144,7 +147,7 @@ class _JsonRpcClient:
     def _answer_server_request(self, request_id: int | str, method: str, params: dict[str, Any]) -> None:
         try:
             result = self._on_server_request(request_id, method, params)
-        except Exception as error:  # noqa: BLE001 -- never crash the reader over an answerer bug
+        except Exception as error:  # noqa: BLE001 (never crash the reader over an answerer bug)
             self._log(f"rpc: server-request answerer error for {method} ({type(error).__name__})")
             result = {"error": {"code": -32603, "message": "internal answerer error"}}
         self._send(
@@ -192,7 +195,7 @@ class _JsonRpcClient:
         return message.get("result") or {}
 
     def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
-        """Send a client notification (no id, no reply expected) -- e.g. ``initialized``."""
+        """Send a client notification (no id, no reply expected): e.g. ``initialized``."""
         body: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             body["params"] = params
@@ -203,7 +206,7 @@ class _JsonRpcClient:
         stdin = getattr(stdin_text, "buffer", stdin_text)
         if stdin is None:
             return
-        line = json.dumps(body) + "\n"
+        line = json_text(body) + "\n"
         raw = line.encode("utf-8")
         with self._write_lock:
             if self._on_wire is not None:
@@ -219,4 +222,4 @@ class _JsonRpcClient:
 
 
 
-__all__ = tuple(name for name in globals() if not name.startswith("__"))
+__all__ = ["_JsonRpcClient"]

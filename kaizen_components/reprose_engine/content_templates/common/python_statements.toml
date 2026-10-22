@@ -1,0 +1,342 @@
+schema_version = 1
+
+[[rules]]
+id = "common.python.import_statement"
+revision = 1
+description = "Preserve a whole line that is an import statement."
+rationale = "An import line names modules and bindings that are source syntax, whatever the package."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+(?:
+  from[ \t]+\.*[A-Za-z_][A-Za-z0-9_.]*[ \t]+import[ \t]+(?:\([ \t]*)?
+  (?:\*|[A-Za-z_][A-Za-z0-9_]*(?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?
+     (?:[ \t]*,[ \t]*[A-Za-z_][A-Za-z0-9_]*(?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?)*)
+  (?:[ \t]*\))?
+| import[ \t]+[A-Za-z_][A-Za-z0-9_.]*(?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?
+  (?:[ \t]*,[ \t]*[A-Za-z_][A-Za-z0-9_.]*(?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?)*
+)
+[ \t]*(?:\#[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "python.import"
+reason = "Module paths, imported names and aliases must remain exact."
+[[rules.fixtures]]
+name = "plain"
+input = "import os"
+protected = ["import os"]
+[[rules.fixtures]]
+name = "aliased_from"
+input = "from pathlib import Path, PurePath as Pure"
+protected = ["from pathlib import Path, PurePath as Pure"]
+[[rules.fixtures]]
+name = "relative_star"
+input = "from .shapes import *  # every shape"
+protected = ["from .shapes import *  # every shape"]
+[[rules.fixtures]]
+name = "mixed"
+input = "import os before you read the settings"
+protected = []
+rewrite = ["import os before you read the settings"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Import the settings from the menu before you start."
+protected = []
+rewrite = ["Import the settings from the menu before you start."]
+
+[[rules]]
+id = "common.python.function_header"
+revision = 1
+description = "Preserve a whole line that is a function definition header."
+rationale = "The def keyword, name, parameters, annotations and closing colon define code structure."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:async[ \t]+)?def[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*
+\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+(?:[ \t]*->[^:\r\n]*+)?+[ \t]*:[ \t]*(?:\#[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "python.definition"
+reason = "A definition header must keep its name, parameters and colon exact."
+[[rules.fixtures]]
+name = "plain"
+input = "def register():"
+protected = ["def register():"]
+[[rules.fixtures]]
+name = "annotated_async"
+input = "    async def fetch(url: str, *, timeout: float = 5.0) -> bytes:"
+protected = ["    async def fetch(url: str, *, timeout: float = 5.0) -> bytes:"]
+[[rules.fixtures]]
+name = "mixed"
+input = "def register(): adds the tool to the menu."
+protected = []
+rewrite = ["def register(): adds the tool to the menu."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Define the register function before the menu loads."
+protected = []
+rewrite = ["Define the register function before the menu loads."]
+
+[[rules]]
+id = "common.python.class_header"
+revision = 1
+description = "Preserve a whole line that is a class definition header."
+rationale = "The class keyword, name, bases and closing colon define code structure."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*class[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))?+
+[ \t]*:[ \t]*(?:\#[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "python.definition"
+reason = "A class header must keep its name, bases and colon exact."
+[[rules.fixtures]]
+name = "with_bases"
+input = "class ToolPanel(Panel, Mixin):"
+protected = ["class ToolPanel(Panel, Mixin):"]
+[[rules.fixtures]]
+name = "bare"
+input = "class Settings:"
+protected = ["class Settings:"]
+[[rules.fixtures]]
+name = "mixed"
+input = "class Settings: holds every preference."
+protected = []
+rewrite = ["class Settings: holds every preference."]
+[[rules.fixtures]]
+name = "narrative"
+input = "class: the category an object belongs to"
+protected = []
+rewrite = ["class: the category an object belongs to"]
+
+[[rules]]
+id = "common.python.decorator"
+revision = 1
+description = "Preserve a whole line that is a decorator."
+rationale = "An at sign followed by a dotted name and optional arguments decorates the definition below it."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*@[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*+
+(?:\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\))?+[ \t]*
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "python.decorator"
+reason = "A decorator line must keep its name and arguments exact."
+[[rules.fixtures]]
+name = "property"
+input = "@property"
+protected = ["@property"]
+[[rules.fixtures]]
+name = "with_arguments"
+input = "@routes.get('/items', name=\"items\")"
+protected = ["@routes.get('/items', name=\"items\")"]
+[[rules.fixtures]]
+name = "mixed"
+input = "@property makes the method read like an attribute."
+protected = []
+rewrite = ["@property makes the method read like an attribute."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Mention @reviewer in the thread before merging."
+protected = []
+rewrite = ["Mention @reviewer in the thread before merging."]
+
+[[rules]]
+id = "common.python.block_header"
+revision = 1
+description = "Preserve a whole line that opens a with, for, try, else or finally block."
+rationale = "A context manager call, a loop over a named iterable or a bare block keyword before a colon is code."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+(?:
+  (?:async[ \t]+)?with[ \t]+[A-Za-z_][A-Za-z0-9_.]*\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+  (?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?
+  (?:[ \t]*,[ \t]*[A-Za-z_][A-Za-z0-9_.]*\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+     (?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?)*+
+| (?:async[ \t]+)?for[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:[ \t]*,[ \t]*[A-Za-z_][A-Za-z0-9_]*)*+
+  [ \t]+in[ \t]+[A-Za-z_][A-Za-z0-9_.]*(?:\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\))?+
+| try | else | finally
+)
+[ \t]*:[ \t]*(?:\#[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "python.block"
+reason = "A block header must keep its expression and colon exact."
+[[rules.fixtures]]
+name = "context_manager"
+input = "with context.override(area=view) as scope:"
+protected = ["with context.override(area=view) as scope:"]
+[[rules.fixtures]]
+name = "loop"
+input = "    for index, item in enumerate(items):"
+protected = ["    for index, item in enumerate(items):"]
+[[rules.fixtures]]
+name = "bare_keyword"
+input = "finally:"
+protected = ["finally:"]
+[[rules.fixtures]]
+name = "mixed"
+input = "for item in items: count each one."
+protected = []
+rewrite = ["for item in items: count each one."]
+[[rules.fixtures]]
+name = "narrative"
+input = "for each item in the list:"
+protected = []
+rewrite = ["for each item in the list:"]
+
+[[rules]]
+id = "common.python.return_statement"
+revision = 1
+description = "Preserve a whole line that returns one literal, collection, name or call."
+rationale = "The return keyword with a single value expression is a statement, not narrative."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*return
+(?:[ \t]+(?:[{\[(][^\#\r\n]*+(?<=[}\])][ \t]*)|[A-Za-z_][A-Za-z0-9_.]*(?:\([^\#\r\n]*+(?<=\)[ \t]*))?
+          |-?[0-9][0-9_.]*|'[^'\r\n]*'|"[^"\r\n]*"))?
+[ \t]*(?:\#[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "python.statement"
+reason = "A return statement must keep its value expression exact."
+[[rules.fixtures]]
+name = "set_literal"
+input = "    return {'FINISHED'}"
+protected = ["    return {'FINISHED'}"]
+[[rules.fixtures]]
+name = "call"
+input = "return build(result, strict=True)"
+protected = ["return build(result, strict=True)"]
+[[rules.fixtures]]
+name = "mixed"
+input = "return the value to the caller"
+protected = []
+rewrite = ["return the value to the caller"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Return to the previous step if the check fails."
+protected = []
+rewrite = ["Return to the previous step if the check fails."]
+
+[[rules]]
+id = "common.python.assignment"
+revision = 1
+description = "Preserve a whole line that assigns a literal, collection or call to a name."
+rationale = "A target, an assignment operator and one value expression form a statement, independently of the names."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]\r\n]*\])*+[ \t]*
+(?::[ \t]*[A-Za-z_][A-Za-z0-9_.\[\], ]*+)?+
+(?:[-+*/%|&@]|//|\*\*)?=(?!=)[ \t]*
+(?:[A-Za-z_][A-Za-z0-9_.]*[(\[][^\#\r\n]*+(?<=[)\]][ \t]*)|[{\[(][^\#\r\n]*+(?<=[}\])][ \t]*)
+  |'[^'\r\n]*'|"[^"\r\n]*"|-?[0-9][0-9_.]*(?:[eE][-+]?[0-9]+)?|True|False|None)
+[ \t]*(?:\#[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "python.statement"
+reason = "An assignment must keep its target, operator and value exact."
+[[rules.fixtures]]
+name = "tuple"
+input = "item.location = (0.0, 0.0, 1.5)"
+protected = ["item.location = (0.0, 0.0, 1.5)"]
+[[rules.fixtures]]
+name = "call"
+input = "settings: Settings = load_settings(path)"
+protected = ["settings: Settings = load_settings(path)"]
+[[rules.fixtures]]
+name = "augmented"
+input = "    total += 1"
+protected = ["    total += 1"]
+[[rules.fixtures]]
+name = "mixed"
+input = "count = 0 at the start of each run"
+protected = []
+rewrite = ["count = 0 at the start of each run"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Value = the amount the user pays"
+protected = []
+rewrite = ["Value = the amount the user pays"]
+
+[[rules]]
+id = "common.python.keyword_call"
+revision = 1
+description = "Preserve a call with keyword arguments inside prose."
+rationale = "A dotted callee whose parentheses hold a keyword argument is call syntax, whatever the module."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*
+\((?:[^()\r\n]|\([^()\r\n]*\))*?(?<![A-Za-z0-9_])[a-z_][a-z0-9_]*[ \t]*=(?!=)(?:[^()\r\n]|\([^()\r\n]*\))*\)
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "python.call"
+reason = "The callee, keyword names and argument values must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = "Call scene.objects.select(mode='ALL') to choose every object."
+protected = ["scene.objects.select(mode='ALL')"]
+rewrite = ["to choose every object."]
+[[rules.fixtures]]
+name = "nested"
+input = "Run plot(values, color=pick(2), width=3) before saving."
+protected = ["plot(values, color=pick(2), width=3)"]
+rewrite = ["before saving."]
+[[rules.fixtures]]
+name = "comparison"
+input = "The check passes when ready(a == b) holds."
+protected = []
+rewrite = ["The check passes when ready(a == b) holds."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Set the size (in meters) before adding the shape."
+protected = []
+rewrite = ["Set the size (in meters) before adding the shape."]

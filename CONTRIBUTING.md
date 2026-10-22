@@ -4,19 +4,19 @@ Thanks for considering a contribution. This guide demonstrates and standardizes 
 
 Contributions are offered under the repository's [AGPL-3.0](LICENSE) license, and every commit must be signed off under the [Developer Certificate of Origin](#sign-your-commits-dco).
 
-You do not need the Kaizen harness, its database, or any Kaizen record to contribute. Those are how the maintainer(s) runs the project internally; a pull request is judged on its diff, its tests, and CI — not on any Kaizen artifact. Please do not paste Kaizen record IDs, JSON records, tiers, or internal identifiers into a PR.
+You do not need the Kaizen harness, its database, or any Kaizen record to contribute. Those are how the maintainer(s) runs the project internally; a pull request is judged on its diff, its tests, and CI, not on any Kaizen artifact. Please do not paste Kaizen record IDs, JSON records, tiers, or internal identifiers into a PR.
 
 ## How this project thinks about a change
 
-The project organizes work as **SAVMI — Scope, Adapt, Verify, Manage, Improve** (see [`Kaizen_System.md`](Kaizen_System.md)). A good pull request walks the same five steps. This is the current project framework; it may evolve.
+The project organizes work as **SAVMI (Scope, Adapt, Verify, Manage, Improve)** (see [`KAIZEN_SYSTEM.md`](docs/KAIZEN_SYSTEM.md)). A good pull request walks the same five steps. This is the current project framework; it may evolve.
 
-Architecture, design, and method are governed by [`docs/ARCHITECTURE_main.html`](docs/ARCHITECTURE_main.html), [`docs/DESIGN_main.html`](docs/DESIGN_main.html), and [`docs/Methods_main.html`](docs/Methods_main.html), the project's three defining contracts: they state the system's designed behavior, and changes follow them. A pull request that touches covered behavior should preserve the contract's rules, citing the affected `ARC-###`/`UIX-###`/`MOO-###` ids where helpful.
+Architecture, design, and method are governed by the repo defining documents in [`docs/`](docs/): they state the system's designed behavior, and changes follow them. A pull request that touches covered behavior should preserve the contract's rules, citing the affected rule ids (`ARC-###`, `EXT-###`, `FLT-###`, `MOO-###`) where helpful.
 
-- **Scope** — one focused change. Say what it is, why it is needed, and which files or surfaces it touches. Open an issue first for anything large or ambiguous.
-- **Adapt** — make the change. Describe the user-visible contract (new/changed behavior, flags, output) and any compatibility impact.
-- **Verify** — reproduce the problem, add or update a test that fails before and passes after, and record the exact command you ran and its outcome. CI on your PR's current commit is the authoritative check; your local result is disclosure, not proof.
-- **Manage** — state the risks, how to roll the change back, and any concern you have not resolved. A disclosed "this part is untested" is welcome and never held against you — do not relabel a known gap to look clean.
-- **Improve** — leave the tree better: a regression test guarding the fix, updated docs, a short note on anything a future reader should know.
+- **Scope**: one focused change. Say what it is, why it is needed, and which files or surfaces it touches. Open an issue first for anything large or ambiguous.
+- **Adapt**: make the change. Describe the user-visible contract (new/changed behavior, flags, output) and any compatibility impact.
+- **Verify**: reproduce the problem, add or update a test that fails before and passes after, and record the exact command you ran and its outcome. CI on your PR's current commit is the authoritative check; your local result is disclosure, not proof.
+- **Manage**: state the risks, how to roll the change back, and any concern you have not resolved. A disclosed "this part is untested" is welcome and never held against you, so do not relabel a known gap to look clean.
+- **Improve**: leave the tree better with a regression test guarding the fix, updated docs, and a short note on anything a future reader should know.
 
 ## What to include, by change type
 
@@ -31,7 +31,7 @@ Architecture, design, and method are governed by [`docs/ARCHITECTURE_main.html`]
 
 Commands are audience-specific: **contributors, maintainers, and agents** use the shared-interpreter wrapper in the [README testing section](README.md#testing), while **CI** uses fixed commands from [`tests.yml`](.github/workflows/tests.yml). Automatic runtime CI uses the current Windows scope; genuine Linux and extension runtime jobs require explicit manual development selection. CI commands are maintainer-owned and never copied from pull request text.
 
-Follow the setup in the [README](README.md#setup), which creates the shared Kaizen environment under `DEVROOT`, then run the canonical scratch-pinning wrapper:
+Follow the setup in the [README](README.md#setup), which creates the shared Kaizen environment under `DEVROOT`, then run the test runner:
 
 ```powershell
 # Windows
@@ -43,7 +43,7 @@ Follow the setup in the [README](README.md#setup), which creates the shared Kaiz
 "$DEVROOT/Python/venvs/kaizen/bin/python" tests/run_tests.py
 ```
 
-Always go through `tests/run_tests.py`, never `python -m unittest tests.<module>` directly. The wrapper supplies the pinned temp roots and child environment the fixture-isolation guards depend on, so bypassing it does not merely skip a convenience — it makes correct code look broken. Measured on an unmodified tree: `tests.test_schema` reports 44 `LiveArtifactViolation` errors when run raw and 132 passing tests through the wrapper.
+Always go through `tests/run_tests.py`, never `python -m unittest tests.<module>` directly: the runner allocates the run root under `work/`, pins the temp directories beneath it, puts `tests/records` on the child's path so the control-record modules import their fixture, and removes the root when the run ends. `tests/run_tests.py --list-lanes` names the `core` and `platform` lanes.
 
 CI automatically runs the core and platform lanes on Windows plus a dependency audit. Genuine Linux core/platform and extension runtime jobs are manual development selections; the Ubuntu dependency-audit host is not Linux runtime evidence. Put the command you ran and its result in the pull request.
 
@@ -61,7 +61,7 @@ This appends a trailer like `Signed-off-by: Your Name <you@example.com>`. To sig
 
 - Fill in the pull request template; it mirrors the SAVMI steps above.
 - Keep the change focused; unrelated cleanups belong in their own PR.
-- If you contribute from an external fork, expect maintainer approval before your code runs and after each new commit. This authorizes runner execution only — it is not code review or approval to merge.
+- If you contribute from an external fork, expect maintainer approval before your code runs and after each new commit. This authorizes runner execution only. It is not code review or approval to merge.
 - Changes to a **sensitive surface** (above) get a manual diff review before that approval.
 - A maintainer makes the final merge decision. Expect a response within about two weeks; a ping after that is fine.
 

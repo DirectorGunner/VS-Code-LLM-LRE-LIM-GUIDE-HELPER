@@ -15,8 +15,27 @@
 *.db binary
 *.sqlite binary
 *.sqlite3 binary
-
-# Windows-only scripts keep CRLF so they run correctly when checked out on Windows.
-*.cmd text eol=crlf
-*.bat text eol=crlf
-*.ps1 text eol=crlf
+# kaizen-authored-bytes
+"/AGENTS.md" -text -eol -filter -ident -working-tree-encoding
+"/CLAUDE.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/DEFINITIONS.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/EXTENSION_config.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/EXTENSION_layout.html" -text -eol -filter -ident -working-tree-encoding
+"/docs/EXTENSION_protocols.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/EXTENSION_reference.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/EXTENSION_security.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/EXTENSION_structure.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/FLEET_exchange.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/FLEET_lifecycle.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/FLEET_storage.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/KAIZEN_SYSTEM.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/KAIZEN_definitions.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/KAIZEN_governance.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/KAIZEN_planning.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/KAIZEN_records.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/KAIZEN_standards.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/RULES_critical.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/SKILLS_governance.md" -text -eol -filter -ident -working-tree-encoding
+"/docs/doctrine_manifest.json" -text -eol -filter -ident -working-tree-encoding
+"/setup/SETUP.md" -text -eol -filter -ident -working-tree-encoding
+# /kaizen-authored-bytes

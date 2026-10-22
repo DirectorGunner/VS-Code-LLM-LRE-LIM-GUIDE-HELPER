@@ -1,8 +1,9 @@
 """Pluggable model-backend layer (embeddings + advisory text).
 
 Capability-activated and OPT-IN: a backend is returned only when its model is configured via
-env (``KAIZEN_EMBED_MODEL`` / ``KAIZEN_LLM_MODEL``). With no configuration the harness behaves
-exactly as before — lexical search, deterministic recursive chunking, no network.
+env (``KAIZEN_EMBED_MODEL`` / ``KAIZEN_LLM_MODEL``). Configuration alone launches no model work:
+a backend runs only when an explicit operation selects it. With no configuration the harness
+loads no model and makes no network call.
 
 One OpenAI-compatible adapter covers a local Ollama server (its ``/v1`` API) and any remote
 OpenAI-compatible endpoint; API keys come from env only and are never stored. PyTorch backends
@@ -10,6 +11,8 @@ OpenAI-compatible endpoint; API keys come from env only and are never stored. Py
 """
 
 from __future__ import annotations
+
+from kaizen_components.language_text import word
 
 import ipaddress
 import os
@@ -34,9 +37,9 @@ def _assert_endpoint_transport_safe(url: str, env_var: str, *, tailnet_probe=Non
     network in cleartext. Loopback stays HTTP (the local-Ollama default); remote
     endpoints need https. KAIZEN_ALLOW_INSECURE_HTTP=1 opts a trusted LAN back in.
 
-    v8 M13 (plan §C.1): plain HTTP to a host ending in the configured tailnet suffix
+    Tailnet exception: plain HTTP to a host ending in the configured tailnet suffix
     (``KAIZEN_TAILNET_SUFFIX``, default ``.ts.net``) is ALSO allowed WHILE ``on_tailnet()`` is
-    True -- WireGuard end-to-end encryption covers that hop, exactly like the git-mirror transport
+    True, WireGuard end-to-end encryption covers that hop, exactly like the git-mirror transport
     gate. ``tailnet_probe`` is injectable for tests; None ⇒ ``fleet.net.on_tailnet`` is imported
     LAZILY inside the branch, so the no-fleet / loopback / https paths never load the fleet package."""
     parsed = urllib.parse.urlparse(url)
@@ -45,7 +48,7 @@ def _assert_endpoint_transport_safe(url: str, env_var: str, *, tailnet_probe=Non
             "DENIED_ENDPOINT_INVALID",
             {
                 "env_var": env_var,
-                "required_action": "configure one absolute http:// or https:// endpoint",
+                "required_action": word('core.manage.provider.endpoint_absolute'),
             },
             exit_code=2,
         )
@@ -73,8 +76,7 @@ def _assert_endpoint_transport_safe(url: str, env_var: str, *, tailnet_probe=Non
             "endpoint": url,
             "env_var": env_var,
             "required_action": (
-                "use https:// for non-loopback endpoints, keep the backend on 127.0.0.1, "
-                "or set KAIZEN_ALLOW_INSECURE_HTTP=1 for a trusted private network"
+                word('core.manage.provider.endpoint_secure')
             ),
         },
         exit_code=2,
@@ -88,7 +90,7 @@ def canonical_local_text_base_url(platform: str, url: str, env_var: str) -> str:
             or url != url.strip() or any(character.isspace() or ord(character) < 32 for character in url):
         raise KaizenDenied(
             "DENIED_ENDPOINT_INVALID",
-            {"env_var": env_var, "required_action": "configure one exact local platform endpoint"},
+            {"env_var": env_var, "required_action": word('runtime.backends.required_action.configure_exact_local_platform')},
             exit_code=2,
         )
     parsed = urllib.parse.urlsplit(url)
@@ -98,7 +100,7 @@ def canonical_local_text_base_url(platform: str, url: str, env_var: str) -> str:
             "DENIED_ENDPOINT_INVALID",
             {
                 "env_var": env_var,
-                "required_action": "configure an http(s) endpoint ending in /v1 without userinfo, query, or fragment",
+                "required_action": word('runtime.backends.required_action.configure_http_endpoint_ending'),
             },
             exit_code=2,
         )
@@ -107,7 +109,7 @@ def canonical_local_text_base_url(platform: str, url: str, env_var: str) -> str:
     except ValueError as error:
         raise KaizenDenied(
             "DENIED_ENDPOINT_INVALID",
-            {"env_var": env_var, "required_action": "configure a valid endpoint port"},
+            {"env_var": env_var, "required_action": word('runtime.backends.required_action.configure_valid_endpoint_port')},
             exit_code=2,
         ) from error
     scheme = parsed.scheme.lower()
@@ -132,14 +134,14 @@ def build_bound_text_backend(
     if not isinstance(model, str) or not model or model != model.strip():
         raise KaizenDenied(
             "DENIED_MODEL_INVALID",
-            {"required_action": "select one exact non-empty model id"},
+            {"required_action": word('runtime.backends.required_action.select_exact_non_empty')},
             exit_code=2,
         )
     if platform == "transformers":
         if not isinstance(model_path, str) or not model_path or not Path(model_path).is_absolute():
             raise KaizenDenied(
                 "DENIED_MODEL_LOCATION_INVALID",
-                {"required_action": "reconcile and select one exact physical local model snapshot"},
+                {"required_action": word('runtime.backends.required_action.reconcile_select_exact_physical')},
                 exit_code=2,
             )
         candidate = Path(model_path)
@@ -149,7 +151,7 @@ def build_bound_text_backend(
         except OSError as error:
             raise KaizenDenied(
                 "DENIED_MODEL_LOCATION_INVALID",
-                {"required_action": "restore or relink the exact physical local model snapshot"},
+                {"required_action": word('runtime.backends.required_action.restore_relink_exact_physical')},
                 exit_code=2,
             ) from error
         from .transformers_backend import TransformersTextBackend
@@ -158,7 +160,7 @@ def build_bound_text_backend(
     if not isinstance(base_url, str):
         raise KaizenDenied(
             "DENIED_PLATFORM_UNAVAILABLE",
-            {"required_action": "restore the daemon-owned local endpoint configuration"},
+            {"required_action": word('runtime.backends.required_action.restore_daemon_owned_local')},
             exit_code=2,
         )
     canonical = canonical_local_text_base_url(platform, base_url, "daemon local platform configuration")
@@ -221,7 +223,8 @@ def get_embedding_backend() -> Optional[EmbeddingBackend]:
 
     ``KAIZEN_EMBED_BACKEND=sentence-transformers`` selects the in-process PyTorch embedder (no
     server, opt-in extra); otherwise the default is Ollama, active only when ``KAIZEN_EMBED_MODEL``
-    is set. Both implement the same ``EmbeddingBackend`` protocol, so E3/E4 are backend-agnostic.
+    is set. Both implement the same ``EmbeddingBackend`` protocol for explicitly selected semantic
+    embedding.
     """
     selector = os.environ.get("KAIZEN_EMBED_BACKEND", "ollama").strip().lower()
     if selector in ("sentence-transformers", "sentence_transformers", "st"):
@@ -244,10 +247,10 @@ def get_embedding_backend() -> Optional[EmbeddingBackend]:
 
 
 def get_embedding_backend_for(model: str) -> EmbeddingBackend:
-    """An embedding backend pinned to ``model`` (B3 --model / B7 rolling upgrade builds a specific
-    index while the active one keeps serving). Mirrors get_embedding_backend()'s backend SELECTION but
-    forces the model, and never returns None -- passing --model is an explicit request to embed with it
-    (a missing extra/server surfaces as a DENIED at embed time, not a silent no-backend)."""
+    """An embedding backend pinned to ``model``, for building one model's index while the active one
+    keeps serving. Mirrors get_embedding_backend()'s backend SELECTION but forces the model, and never
+    returns None, naming a model is an explicit request to embed with it (a missing extra/server
+    surfaces as a DENIED at embed time, not a silent no-backend)."""
     selector = os.environ.get("KAIZEN_EMBED_BACKEND", "ollama").strip().lower()
     if selector in ("sentence-transformers", "sentence_transformers", "st"):
         from .sentence_transformers_backend import SentenceTransformersBackend
@@ -273,32 +276,21 @@ def embed_batched(
     *,
     batch_size: int = EMBED_BATCH_SIZE,
     is_query: bool = False,
-    record_trace: bool = False,
-    task_id: str | None = None,
-    is_test: int = 0,
 ) -> list[list[float]]:
     """Embed ``texts`` in bounded batches, preserving order.
 
     One unbatched call over a large corpus risks backend request-size limits and memory
-    spikes, so E3 (chunk auto-embed), semantic chunking, and B3 (reembed) all route
+    spikes, so every explicitly selected embedding of many texts routes
     through here. A responding backend that returns the wrong count is a data-integrity
-    fault, not an availability gap: deny — never zip-truncate.
-
-    ``record_trace=True`` writes one best-effort ``model_call`` observability trace (lane
-    ``embedding``) so this model use shows in the B6 monitor; it never affects the return value.
+    fault, not an availability gap: deny, never zip-truncate.
     """
-    from ..legacy_test_rows import reject_legacy_test_write
-
-    is_test = reject_legacy_test_write(is_test)
-    import time
 
     if isinstance(batch_size, bool) or batch_size <= 0:
         raise KaizenDenied(
             "DENIED_EMBED_BATCH_SIZE",
-            {"batch_size": batch_size, "required_action": "batch_size must be a positive integer"},
+            {"batch_size": batch_size, "required_action": word('runtime.backends.required_action.batch_size_positive_integer')},
             exit_code=2,
         )
-    started = time.monotonic()
     vectors: list[list[float]] = []
     for start in range(0, len(texts), batch_size):
         batch = texts[start : start + batch_size]
@@ -310,24 +302,11 @@ def embed_batched(
                     "expected": len(batch),
                     "got": len(out),
                     "batch_start": start,
-                    "required_action": "embedding backend returned a mismatched vector count",
+                    "required_action": word('runtime.backends.required_action.embedding_backend_returned_mismatched'),
                 },
                 exit_code=1,
             )
         vectors.extend(out)
-    if record_trace:
-        from ..trace_records import record_model_call
-
-        record_model_call(
-            lane="embedding",
-            model=getattr(backend, "model", None),
-            provider=getattr(backend, "name", None),
-            latency_ms=int((time.monotonic() - started) * 1000),
-            count=len(texts),
-            dimension=next((len(vector) for vector in vectors if vector), None),
-            task_id=task_id,
-            is_test=is_test,
-        )
     return vectors
 
 
@@ -336,8 +315,8 @@ def get_text_backend(model: str | None = None) -> Optional[TextBackend]:
 
     ``KAIZEN_TEXT_BACKEND`` (alias ``KAIZEN_LLM_BACKEND``) selects ``ollama`` (default, network) or
     ``transformers`` (in-process, GPU-first). The transformers branch needs no ``KAIZEN_LLM_MODEL``
-    (it has a default); the ollama branch stays gated on it, so ``B1``/``B2``/``B4``/``O4`` behave
-    unchanged when ``model`` is omitted. A driven conversation passes its frozen selected model here
+    (it has a default); the ollama branch stays gated on it, so every advisory text caller
+    behaves unchanged when ``model`` is omitted. A driven conversation passes its frozen selected model here
     explicitly; that route is always direct Ollama, so neither daemon model nor backend-selector
     environment can contradict the Ollama catalog that admitted the profile. Both satisfy the
     ``TextBackend`` protocol.
@@ -370,7 +349,7 @@ def get_rerank_backend() -> Optional[RerankBackend]:
     """The configured cross-encoder reranker, or None when none is configured (opt-in).
 
     ``KAIZEN_RERANK_BACKEND=sentence-transformers`` selects the in-process CrossEncoder;
-    ``KAIZEN_RERANK_MODEL`` overrides the default model. Unset -> None, so E4 ``--rerank``
+    ``KAIZEN_RERANK_MODEL`` overrides the default model. Unset -> None, so a rerank request
     denies cleanly rather than silently importing torch.
     """
     selector = os.environ.get("KAIZEN_RERANK_BACKEND", "").strip().lower()
@@ -401,9 +380,9 @@ def describe_backends() -> list[dict[str, Any]]:
     """Config-only reflection of the four model lanes: what WOULD run on the next op.
 
     Reads env + each backend module's ``_DEFAULT_MODEL`` WITHOUT importing torch or loading any
-    weights, so it is cheap enough for a ``--watch`` refresh loop (B6). Mirrors the selection logic
+    weights, so it is cheap enough for the model monitor's watch refresh loop. Mirrors the selection logic
     of the ``get_*_backend`` factories; ``device`` is the REQUESTED device (``KAIZEN_TORCH_DEVICE``),
-    not the resolved one (resolving needs a torch import) -- B6 ``--probe`` reports the real device.
+    not the resolved one (resolving needs a torch import), the model monitor's probe reports the real device.
     """
     torch_device = (os.environ.get("KAIZEN_TORCH_DEVICE", "auto").strip().lower() or "auto")
     lanes: list[dict[str, Any]] = []

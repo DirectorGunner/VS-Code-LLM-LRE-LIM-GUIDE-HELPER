@@ -1,0 +1,36 @@
+# kaizen-language-pack {"kind":"language_pack","language":"spanish","schema_version":1,"role":"messages"}
+"""Spanish catalogue text for manage: selectors_verbs."""
+
+from __future__ import annotations
+
+PACK: dict[str, str] = {'verb.hash': 'calcular_hash',
+ 'verb.edit': 'editar',
+ 'verb.initialize': 'inicializar',
+ 'verb.activate': 'activar',
+ 'verb.admit': 'admitir',
+ 'verb.backup': 'respaldar',
+ 'verb.commands': 'comandos',
+ 'verb.schema': 'esquema',
+ 'verb.explorer': 'explorador',
+ 'verb.group': 'agrupar',
+ 'verb.separate': 'separar',
+ 'verb.help': 'ayuda',
+ 'verb.monitor': 'monitorear',
+ 'verb.mutate': 'modificar',
+ 'verb.probe': 'sondear',
+ 'verb.prune': 'depurar',
+ 'verb.rebuild': 'reconstruir',
+ 'verb.reconcile': 'conciliar',
+ 'verb.register': 'inscribir',
+ 'verb.render': 'generar',
+ 'verb.reprose': 'reprose',
+ 'verb.restore': 'restaurar',
+ 'verb.select': 'seleccionar',
+ 'verb.stage': 'preparar_entrega',
+ 'verb.start': 'iniciar',
+ 'verb.status': 'estatus',
+ 'verb.stop': 'detener',
+ 'verb.sync': 'sincronizar',
+ 'verb.wiki': 'wiki',
+    'verb.map': 'mapa',
+}

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..approvals_support import (
     DEFAULT_TIMEOUT_SECONDS,
     DENIED_APPROVAL_CONFLICT,
@@ -29,10 +32,14 @@ from ..approvals_support import (
     transition_approval_conn,
     validate_approval_open_body,
 )
-from ...legacy_test_rows import reject_legacy_test_write
+
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.approvals_shared import ApprovalBrokerShared
+else:
+    ApprovalBrokerShared = object
 
 
-class ApprovalBrokerOpenRefreshPart:
+class ApprovalBrokerOpenRefreshPart(ApprovalBrokerShared):
     """One daemon's durable approval authority plus a post-commit waiter-release seam."""
 
     def __init__(
@@ -44,34 +51,30 @@ class ApprovalBrokerOpenRefreshPart:
         self._pre_release_validator = pre_release_validator
 
     def get(self, approval_id: str) -> dict[str, Any] | None:
-        """Read one C4 plus its broker-managed active preview metadata, if present."""
+        """Read one approval plus its broker-managed active preview metadata, if present.
+
+        The active preview lives on the approval row itself."""
         def read(conn: Any) -> dict[str, Any] | None:
             row = conn.execute(
                 "SELECT id, session_id, correlation_id, request_type, state, decided_by, rule_id, "
-                "summary, created_at, updated_at FROM approval_requests WHERE id = ? AND is_test = 0",
+                "summary, created_at, updated_at, active_agent_run_id, active_body, "
+                "active_revision, active_negotiated "
+                "FROM approval_requests WHERE id = ?",
                 (approval_id,),
             ).fetchone()
             if row is None:
                 return None
-            event = conn.execute(
-                "SELECT e.agent_run_id, e.source_event_id, e.body, e.name "
-                "FROM agent_events e JOIN agent_runs r ON r.id = e.agent_run_id "
-                "WHERE r.session_id = ? AND r.is_test = 0 AND e.correlation_id = ? AND e.source_event_id LIKE ? "
-                "ORDER BY e.sequence_no DESC LIMIT 1",
-                (row[1], row[2], f"approval:{approval_id}:open:%"),
-            ).fetchone()
-            managed = False
+            managed = row[11] is not None
             active: dict[str, Any] | None = None
-            if event is not None:
-                match = _OPEN_SOURCE_RE.fullmatch(event[1] or "")
-                managed = match is not None and match.group("approval_id") == approval_id
-                if managed:
-                    event_body = _load_body(event[2])
-                    active = {
-                        "agent_run_id": event[0], "source_event_id": event[1], "body": event_body,
-                        "negotiated": event[3] == "diff_snapshot",
-                        "revision": int(match.group("revision")),
-                    }
+            if managed:
+                revision = int(row[12] or 1)
+                active = {
+                    "agent_run_id": row[10],
+                    "source_event_id": f"approval:{approval_id}:open:{revision}",
+                    "body": _load_body(row[11]),
+                    "negotiated": bool(row[13]),
+                    "revision": revision,
+                }
             return {
                 "id": row[0], "session_id": row[1], "correlation_id": row[2],
                 "request_type": row[3], "state": row[4], "decided_by": row[5], "rule_id": row[6],
@@ -86,7 +89,7 @@ class ApprovalBrokerOpenRefreshPart:
             return False
         try:
             return bool(self._release_waiter(session_id, agent_run_id, correlation_id, decision))
-        except Exception:  # noqa: BLE001 -- commit already won; reconciliation owns callback recovery
+        except Exception:  # noqa: BLE001 (commit already won; reconciliation owns callback recovery)
             return False
 
     def open(
@@ -99,11 +102,9 @@ class ApprovalBrokerOpenRefreshPart:
         negotiated: bool = False,
         request_type: str = "tool_approval",
         summary: str = "Approval required.",
-        is_test: bool = False,
         session_fence: Any = None,
     ) -> dict[str, Any]:
-        """Atomically create pending C4 + approval/open, or a sanitized terminal denial on bad input."""
-        is_test = bool(reject_legacy_test_write(is_test))
+        """Atomically create a pending approval + approval/open, or a sanitized terminal denial on bad input."""
         approval_id = db.new_id("apr")
         opened_at = datetime.now(timezone.utc)
         created = opened_at.isoformat()
@@ -127,18 +128,18 @@ class ApprovalBrokerOpenRefreshPart:
             return self.deny_invalid(
                 session_id=session_id, agent_run_id=agent_run_id, correlation_id=correlation_id,
                 denial_code=denial_code, approval_id=approval_id, request_type=request_type,
-                is_test=is_test, session_fence=session_fence,
+                session_fence=session_fence,
             )
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             _assert_run_link(conn, agent_run_id, session_id)
             existing_rows = conn.execute(
                 "SELECT id, content_hash, request_type FROM approval_requests "
-                "WHERE session_id = ? AND correlation_id = ? AND state = 'open' AND is_test = 0 "
+                "WHERE session_id = ? AND correlation_id = ? AND state = 'open' "
                 "ORDER BY created_at",
                 (session_id, correlation_id),
             ).fetchall()
             for existing in existing_rows:
-                # A legacy/direct C4 with the same correlation is not this broker's waiter/card. Only
+                # A legacy/direct approval with the same correlation is not this broker's waiter/card. Only
                 # reuse a row whose deterministic open event exists on this exact driven run and whose
                 # immutable request is byte-for-byte equivalent. A conflicting replay must not capture
                 # the original waiter or replace the visible preview.
@@ -169,7 +170,6 @@ class ApprovalBrokerOpenRefreshPart:
             inserted = insert_approval_conn(
                 conn, approval_id=approval_id, session_id=session_id, correlation_id=correlation_id,
                 request_type=request_type, state="open", summary=summary, created_at=created,
-                is_test=is_test,
             )
             event = _insert_event_conn(
                 conn, agent_run_id=agent_run_id, correlation_id=correlation_id, marker="open",
@@ -183,7 +183,7 @@ class ApprovalBrokerOpenRefreshPart:
         if result["conflict"]:
             return {
                 "status": "DENIED", "code": DENIED_APPROVAL_CONFLICT, "retryable": False,
-                "required_action": "rerun_turn", "id": result["approval_id"], "state": "open",
+                "required_action": word('runtime.orchestration.required_action.rerun_turn'), "id": result["approval_id"], "state": "open",
                 "deduplicated": True, "expose": False, "waiter_should_park": False,
                 "waiter_released": False,
             }
@@ -201,7 +201,7 @@ class ApprovalBrokerOpenRefreshPart:
         *,
         session_fence: Any = None,
     ) -> dict[str, Any]:
-        """Publish one immutable negotiated revision while keeping the C4 row and waiter open.
+        """Publish one immutable negotiated revision while keeping the approval row and waiter open.
 
         The original five-minute deadline is retained. A wrong next revision is a non-mutating refresh
         denial; an invalid snapshot body is terminalized through the same sanitized fail-closed fixture
@@ -212,7 +212,7 @@ class ApprovalBrokerOpenRefreshPart:
         if current is None:
             raise KaizenDenied(
                 "DENIED_APPROVAL_NOT_FOUND",
-                {"id": approval_id, "required_action": "check the approval id with C5"},
+                {"id": approval_id, "required_action": word('runtime.orchestration.required_action.check_approval_id')},
                 exit_code=1,
             )
         active = current.get("active")
@@ -220,7 +220,7 @@ class ApprovalBrokerOpenRefreshPart:
                 or not isinstance(active, Mapping) or not active.get("negotiated"):
             return {
                 "status": "DENIED", "code": "DENIED_APPROVAL_ALREADY_DECIDED", "retryable": False,
-                "required_action": "refresh_preview", "current_revision": None,
+                "required_action": word('runtime.orchestration.required_action.refresh_preview'), "current_revision": None,
                 "current_snapshot_set_sha256": None, "metadata_confirmation_required": False,
             }
         try:
@@ -234,13 +234,13 @@ class ApprovalBrokerOpenRefreshPart:
 
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             row = conn.execute(
-                "SELECT session_id, correlation_id, state FROM approval_requests WHERE id = ? AND is_test = 0",
+                "SELECT session_id, correlation_id, state FROM approval_requests WHERE id = ?",
                 (approval_id,),
             ).fetchone()
             if row is None:
                 raise KaizenDenied(
                     "DENIED_APPROVAL_NOT_FOUND",
-                    {"id": approval_id, "required_action": "check the approval id with C5"},
+                    {"id": approval_id, "required_action": word('runtime.orchestration.required_action.check_approval_id')},
                     exit_code=1,
                 )
             session_id, correlation_id, state = row
@@ -249,7 +249,7 @@ class ApprovalBrokerOpenRefreshPart:
             if state != "open" or live is None or not live["negotiated"]:
                 return {"denial": {
                     "status": "DENIED", "code": "DENIED_APPROVAL_ALREADY_DECIDED", "retryable": False,
-                    "required_action": "refresh_preview", "current_revision": None,
+                    "required_action": word('runtime.orchestration.required_action.refresh_preview'), "current_revision": None,
                     "current_snapshot_set_sha256": None, "metadata_confirmation_required": False,
                 }}
             try:
@@ -270,7 +270,7 @@ class ApprovalBrokerOpenRefreshPart:
             expected = current_revision + 1
             if requested_revision != expected:
                 return {"denial": _denial_response(
-                    "DENIED_APPROVAL_REVISION_MISMATCH", "refresh_preview",
+                    "DENIED_APPROVAL_REVISION_MISMATCH", word('runtime.orchestration.required_action.refresh_preview'),
                     current_revision=current_revision,
                     current_hash=str(live_body["snapshot_set_sha256"]),
                     metadata_required=any(
@@ -317,11 +317,9 @@ class ApprovalBrokerOpenRefreshPart:
         denial_code: str = DENIED_BODY_INVALID,
         approval_id: str | None = None,
         request_type: str = "tool_approval",
-        is_test: bool = False,
         session_fence: Any = None,
     ) -> dict[str, Any]:
         """Persist the sanitized invalid-body/snapshot terminal fixture, then release denied once."""
-        is_test = bool(reject_legacy_test_write(is_test))
         if denial_code not in (DENIED_BODY_INVALID, DENIED_SNAPSHOT_INVALID, DENIED_STALE):
             denial_code = DENIED_BODY_INVALID
         approval_id = approval_id or db.new_id("apr")
@@ -331,19 +329,19 @@ class ApprovalBrokerOpenRefreshPart:
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             _assert_run_link(conn, agent_run_id, session_id)
             row = conn.execute(
-                "SELECT state FROM approval_requests WHERE id = ? AND is_test = 0",
+                "SELECT state FROM approval_requests WHERE id = ?",
                 (approval_id,),
             ).fetchone()
             if row is None:
                 inserted = insert_approval_conn(
                     conn, approval_id=approval_id, session_id=session_id, correlation_id=correlation_id,
                     request_type=request_type, state="denied", decided_by="auto", summary=summary,
-                    created_at=created, is_test=is_test,
+                    created_at=created,
                 )
                 winner = True
             elif row[0] == "open":
                 inserted = transition_approval_conn(
-                    conn, approval_id, "denied", decided_by="auto", summary=summary, open_only=True,
+                    conn, approval_id, "denied", decided_by="auto", summary=summary,
                 )
                 winner = True
             else:
@@ -362,7 +360,7 @@ class ApprovalBrokerOpenRefreshPart:
             released = self._release(session_id, agent_run_id, correlation_id, "denied")
         return {
             "status": "DENIED", "code": denial_code, "retryable": False,
-            "required_action": "rerun_turn", "id": approval_id, "state": result["state"],
+            "required_action": word('runtime.orchestration.required_action.rerun_turn'), "id": approval_id, "state": result["state"],
             "expose": False, "waiter_should_park": False, "waiter_released": released,
         }
 
@@ -375,27 +373,27 @@ class ApprovalBrokerOpenRefreshPart:
         snapshot_set_sha256: str | None,
         metadata_confirmed: bool,
     ) -> dict[str, Any]:
-        """Read and validate the active negotiated Accept without mutating C4 or the event stream."""
+        """Read and validate the active negotiated Accept without mutating the approval or the event stream."""
 
         current = self.get(approval_id)
         if current is None:
             raise KaizenDenied(
                 "DENIED_APPROVAL_NOT_FOUND",
-                {"id": approval_id, "required_action": "check the approval id with C5"},
+                {"id": approval_id, "required_action": word('runtime.orchestration.required_action.check_approval_id')},
                 exit_code=1,
             )
         active = current.get("active")
         if current.get("state") != "open":
             return {
                 "status": "DENIED", "code": "DENIED_APPROVAL_ALREADY_DECIDED", "retryable": False,
-                "required_action": "refresh_preview", "current_revision": None,
+                "required_action": word('runtime.orchestration.required_action.refresh_preview'), "current_revision": None,
                 "current_snapshot_set_sha256": None, "metadata_confirmation_required": False,
             }
         if not current.get("broker_managed") or not isinstance(active, Mapping) \
                 or active.get("agent_run_id") != agent_run_id:
             raise KaizenDenied(
                 DENIED_BODY_INVALID,
-                {"required_action": "only the active broker-managed approval can be accepted"},
+                {"required_action": word('runtime.orchestration.required_action.active_broker_managed_approval')},
                 exit_code=2,
             )
         if not active.get("negotiated"):
@@ -404,7 +402,7 @@ class ApprovalBrokerOpenRefreshPart:
             structured = validate_approval_open_body(active.get("body"))
         except ApprovalValidationError as error:
             return {"status": "DENIED", "code": error.denial_code, "retryable": False,
-                    "required_action": "rerun_turn", "current_revision": None,
+                    "required_action": word('runtime.orchestration.required_action.rerun_turn'), "current_revision": None,
                     "current_snapshot_set_sha256": None, "metadata_confirmation_required": False}
         revision = structured["approval_revision"]
         current_hash = structured["snapshot_set_sha256"]
@@ -412,19 +410,19 @@ class ApprovalBrokerOpenRefreshPart:
         if expected_revision is None or isinstance(expected_revision, bool) \
                 or not isinstance(expected_revision, int) or not isinstance(snapshot_set_sha256, str):
             return _denial_response(
-                "DENIED_APPROVAL_CONFIRMATION_REQUIRED", "refresh_preview",
+                "DENIED_APPROVAL_CONFIRMATION_REQUIRED", word('runtime.orchestration.required_action.refresh_preview'),
                 current_revision=revision, current_hash=current_hash,
                 metadata_required=metadata_required,
             )
         if expected_revision != revision or snapshot_set_sha256 != current_hash:
             return _denial_response(
-                "DENIED_APPROVAL_REVISION_MISMATCH", "refresh_preview",
+                "DENIED_APPROVAL_REVISION_MISMATCH", word('runtime.orchestration.required_action.refresh_preview'),
                 current_revision=revision, current_hash=current_hash,
                 metadata_required=metadata_required,
             )
         if metadata_required and metadata_confirmed is not True:
             return _denial_response(
-                "DENIED_APPROVAL_CONFIRMATION_REQUIRED", "confirm_metadata",
+                "DENIED_APPROVAL_CONFIRMATION_REQUIRED", word('runtime.orchestration.required_action.confirm_metadata'),
                 current_revision=revision, current_hash=current_hash, metadata_required=True,
             )
         return {"status": "OK", "negotiated": True, "record": current, "approval": structured}

@@ -1,15 +1,15 @@
-"""Hub-style fleet exchange (W6/CP-4): star on the current main over control_http.
+"""Hub-style fleet exchange: star on the current main over control_http.
 
-The private tailnet is the trust boundary — every transfer carries SHA-256 integrity checks against
+The private tailnet is the trust boundary; every transfer carries SHA-256 integrity checks against
 ERRORS and nothing else (no envelopes, no keys, no signing on this surface). Three flows:
 
 - EVENTS: a sibling pushes its coord_events to main (``POST /v1/events/append``) and pulls the
   canonical ledger back (``GET /v1/events``); both directions dedupe by ``source_event_id`` so
   replay is idempotent. The pull cursor persists in kaizen.db settings (never exchanged).
 - SUBMISSIONS: a user-named manifest (SHA-256 for every file AND the manifest itself) followed by
-  the files, staged on main under ``AI/work/<run-id>/fleet_submission/`` for the main user's
+  the files, staged on main under ``work/<run-id>/fleet_submission/`` for the main user's
   approval; nothing touches the working tree here.
-- APPLY lives in the D10 handler (main's user decision: copy-over or model evaluation).
+- APPLY lives in the hub exchange handler (main's user decision: copy-over or model evaluation).
 
 Receiver functions run inside main's daemon (the ControlService calls them); client functions run
 on the sibling. Both live here so the exchange is unit-testable without HTTP.
@@ -28,6 +28,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
 from ..test_data_store import TestDataError, allocate_tracked_work_directory, validate_run_id
 
@@ -35,7 +37,7 @@ _CHUNK_RAW_BYTES = 512 * 1024  # base64 + JSON framing stays under the 1 MiB con
 _EVENT_BATCH = 200
 _NAME_PART = re.compile(r"[^A-Za-z0-9._-]+")
 _HTTP_TIMEOUT = 30.0
-_SUBMISSION_SUBJECT = "fleet_submission"
+_SUBMISSION_SUBJECT = "fleet_submission_exchange"
 
 
 def _clean_part(text: str, fallback: str) -> str:
@@ -58,7 +60,7 @@ def http_json(base_url: str, method: str, path: str, payload: dict[str, Any] | N
     """One JSON request to the hub's control_http; non-2xx with a JSON body returns that body."""
     request = urllib.request.Request(
         base_url.rstrip("/") + path,
-        data=None if payload is None else json.dumps(payload, ensure_ascii=True).encode("utf-8"),
+        data=None if payload is None else json_text(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method=method,
     )
@@ -73,7 +75,7 @@ def http_json(base_url: str, method: str, path: str, payload: dict[str, Any] | N
             raise KaizenDenied(
                 "DENIED_HUB_HTTP",
                 {"status": error.code, "path": path, "body": body[:300],
-                 "required_action": "check the hub daemon and KAIZEN_CONTROL_BIND on main"},
+                 "required_action": word('runtime.fleet.required_action.check_hub_daemon_control')},
                 exit_code=1,
             ) from error
 
@@ -97,8 +99,8 @@ def push_events(store: Any, base_url: str) -> dict[str, Any]:
 def pull_events(store: Any, base_url: str) -> dict[str, Any]:
     """Pull the canonical ledger from main since the persisted cursor and ingest it locally.
 
-    After ingestion the store is flagged hub-attached for one reduce pass, arming the M10b
-    epoch-regression refusal — a rewound main surfaces DENIED_EPOCH_REGRESSION right here."""
+    After ingestion the store is flagged hub-attached for one reduce pass, arming the
+    epoch-regression refusal, so a rewound main surfaces DENIED_EPOCH_REGRESSION right here."""
     from .. import db
     from . import identity
 
@@ -137,24 +139,23 @@ def build_manifest(repo_root: Path, name: str, machine: str, paths: list[str],
                    deletes: list[str], reasoning: str) -> dict[str, Any]:
     """A user-named manifest with SHA-256 for every file and for itself. Paths are repo-relative.
 
-    Every declared path -- files and deletes alike -- passes the shared classifier before anything
+    Every declared path (files and deletes alike) passes the shared classifier before anything
     is read or hashed, so a malformed or non-transferable path (notably git metadata) is refused on
     the sending machine rather than travelling to main to be refused there."""
     for rel in sorted(dict.fromkeys(list(paths) + list(deletes))):
         if not safe_relative_path(rel):
             raise KaizenDenied("DENIED_SUBMISSION_PATH", {"path": rel,
-                               "required_action": "submit repo-relative paths with no parent segment, "
-                                                  "absolute root, drive letter, or .git component"},
+                               "required_action": word('runtime.fleet.required_action.submit_repo_relative_paths_parent')},
                                exit_code=2)
     files = []
     for rel in sorted(dict.fromkeys(paths)):
         source = (repo_root / rel).resolve()
         if repo_root.resolve() not in source.parents and source != repo_root.resolve():
             raise KaizenDenied("DENIED_SUBMISSION_PATH", {"path": rel,
-                               "required_action": "submit repo-relative paths only"}, exit_code=2)
+                               "required_action": word('runtime.fleet.required_action.submit_repo_relative_paths')}, exit_code=2)
         if not source.is_file():
             raise KaizenDenied("DENIED_SUBMISSION_MISSING", {"path": rel,
-                               "required_action": "every submitted path must exist"}, exit_code=2)
+                               "required_action": word('runtime.fleet.required_action.every_submitted_path_exist')}, exit_code=2)
         data = source.read_bytes()
         files.append({"path": rel.replace("\\", "/"), "sha256": _sha256(data), "bytes": len(data)})
     manifest = {
@@ -200,7 +201,7 @@ def send_submission(base_url: str, repo_root: Path, manifest: dict[str, Any]) ->
 # --- submissions (main side; called by the ControlService inside the daemon) ----------------------
 
 def staging_root(repo_root: Path) -> Path:
-    return repo_root / "AI" / "work"
+    return repo_root / "work"
 
 
 def safe_relative_path(path: Any) -> bool:
@@ -208,8 +209,8 @@ def safe_relative_path(path: Any) -> bool:
 
     Staging writes land at ``<staged>/files/<declared path>``, so a declared path carrying ``..``
     segments, an absolute root, or a drive letter would write OUTSIDE the staging directory. The
-    CP-4 threat model is errors rather than adversaries, and a buggy sender emitting a malformed
-    path is exactly such an error -- refuse it at the gate instead of scribbling across the tree.
+    fleet threat model is errors rather than adversaries, and a buggy sender emitting a malformed
+    path is exactly such an error, refuse it at the gate instead of scribbling across the tree.
 
     Git metadata is never transferable content, so any path with a ``.git`` component is refused
     here: this one classifier gates the sender's manifest build, the receiver's manifest check, and
@@ -227,10 +228,10 @@ def receive_manifest(repo_root: Path, manifest: Any) -> dict[str, Any]:
     """Validate one manifest, then allocate its retained ordinary-work staging directory."""
     if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_MANIFEST",
-                "required_action": "send {manifest: {name, machine, files[], deletes[], manifest_sha256}}"}
+                "required_action": word('runtime.fleet.required_action.send_manifest')}
     if manifest_sha256(manifest) != manifest.get("manifest_sha256"):
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_MANIFEST_HASH",
-                "required_action": "recompute manifest_sha256 over the canonical manifest JSON"}
+                "required_action": word('runtime.fleet.required_action.recompute_manifest_sha256_over')}
     unsafe = [
         str(entry.get("path") if isinstance(entry, dict) else entry)
         for entry in list(manifest["files"]) + list(manifest.get("deletes") or [])
@@ -238,15 +239,14 @@ def receive_manifest(repo_root: Path, manifest: Any) -> dict[str, Any]:
     ]
     if unsafe:
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_PATH", "paths": unsafe[:5],
-                "required_action": "every submitted path must be repo-relative with no '..' segments, "
-                                   "leading slash, or drive letter"}
+                "required_action": word('runtime.fleet.required_action.every_submitted_path_repo')}
     allocation = allocate_tracked_work_directory(
         work_root=staging_root(repo_root),
         subject=_SUBMISSION_SUBJECT,
     )
     target = Path(str(allocation["path"]))
     (target / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=True, sort_keys=True, indent=2), encoding="utf-8")
+        json_text(manifest, sort_keys=True, indent=2), encoding="utf-8", newline="\n")
     return {"status": "OK", "submission_id": allocation["run_id"]}
 
 
@@ -262,11 +262,11 @@ def receive_chunk(repo_root: Path, body: dict[str, Any]) -> dict[str, Any]:
         data = base64.b64decode(str(body.get("data_b64") or "").encode("ascii"), validate=True)
     except Exception:
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_CHUNK",
-                "required_action": "data_b64 must be valid base64"}
+                "required_action": word('runtime.fleet.required_action.data_b64_valid_base64')}
     if _sha256(data) != body.get("chunk_sha256"):
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_CHUNK_HASH",
                 "path": body.get("path"), "index": body.get("index"),
-                "required_action": "resend the chunk; its bytes did not match chunk_sha256"}
+                "required_action": word('runtime.fleet.required_action.resend_chunk_bytes_did')}
     # Defense in depth: the manifest gate already refuses unsafe paths, but a staged manifest written
     # by an older build could carry one, so containment is re-proven against the resolved directory
     # immediately before the write rather than trusted from the declaration.
@@ -274,7 +274,7 @@ def receive_chunk(repo_root: Path, body: dict[str, Any]) -> dict[str, Any]:
     destination = staged / "files" / entry["path"]
     if not safe_relative_path(entry["path"]) or files_root not in destination.resolve().parents:
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_PATH", "path": entry["path"],
-                "required_action": "every submitted path must stay inside the submission's files/ directory"}
+                "required_action": word('runtime.fleet.required_action.every_submitted_path_stay')}
     destination.parent.mkdir(parents=True, exist_ok=True)
     mode = "ab" if int(body.get("index") or 0) > 0 else "wb"
     with destination.open(mode) as stream:
@@ -299,7 +299,7 @@ def complete_submission(repo_root: Path, submission_id: str) -> dict[str, Any]:
             failures.append({"path": entry["path"], "reason": "hash-mismatch"})
     if failures:
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_INCOMPLETE", "failures": failures,
-                "required_action": "resend the failed files; nothing was applied"}
+                "required_action": word('runtime.fleet.required_action.resend_failed_files_nothing')}
     return {"status": "OK", "submission_id": staged.parent.name, "files": len(manifest["files"]),
             "deletes": len(manifest.get("deletes") or []), "staged_at": str(staged)}
 
@@ -333,23 +333,22 @@ def apply_submission(store: Any, repo_root: Path, submission_id: str, mode: str 
     """Approve a verified staged submission. This NEVER touches the working tree.
 
     A sibling machine never writes to main at all: it submits a manifest, main decides, and main
-    itself is the only writer -- streaming the approved bytes to exactly one destination, the
-    staging folder under AI/work/. That folder is a staging area, not a final destination, so no
+    itself is the only writer, streaming the approved bytes to exactly one destination, the
+    staging folder under work/. That folder is a staging area, not a final destination, so no
     file is copied out of it onto a repository path and no declared delete is executed here. The
     manifest's operations are a description for the reader, not instructions this channel runs.
     Turning staged content into repository changes is a separate SAVMI process the user drives on
     main, after staging. The channel is transport plus gate, never a VCS."""
     if mode == "copy":
         return {"status": "DENIED", "code": "DENIED_HUB_APPLY_MODE", "mode": mode,
-                "required_action": "the exchange never writes into the working tree; approve the "
-                                   "submission and implement from AI/work/ as a SAVMI process on main"}
+                "required_action": word('runtime.fleet.required_action.exchange_never_writes_working')}
     verdict = complete_submission(repo_root, submission_id)
     if verdict.get("status") != "OK":
         return verdict
     staged = _submission_directory(repo_root, submission_id)
     if staged is None:
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_UNKNOWN", "submission_id": submission_id,
-                "required_action": "open the submission with /v1/submission/manifest first"}
+                "required_action": word('runtime.fleet.required_action.open_submission_v1_manifest')}
     manifest = json.loads((staged / "manifest.json").read_text(encoding="utf-8"))
     store.append_coord_event(
         "submission", "approved",
@@ -362,15 +361,14 @@ def apply_submission(store: Any, repo_root: Path, submission_id: str, mode: str 
             "staged_at": str(staged),
             "files": len(manifest.get("files") or []),
             "declared_deletes": len(manifest.get("deletes") or []),
-            "required_action": "implement from the staged folder as a SAVMI process on main; "
-                               "the exchange itself writes nothing outside AI/work/"}
+            "required_action": word('runtime.fleet.required_action.implement_staged_folder_savmi')}
 
 
 def _staged_dir(repo_root: Path, submission_id: str) -> Path | dict[str, Any]:
     staged = _submission_directory(repo_root, submission_id)
     if staged is None or not (staged / "manifest.json").is_file():
         return {"status": "DENIED", "code": "DENIED_SUBMISSION_UNKNOWN", "submission_id": submission_id,
-                "required_action": "open the submission with /v1/submission/manifest first"}
+                "required_action": word('runtime.fleet.required_action.open_submission_v1_manifest')}
     return staged
 
 
@@ -389,4 +387,4 @@ def _manifest_entry(staged: Path, path: str) -> dict[str, Any]:
         if entry["path"] == normalized:
             return entry
     return {"status": "DENIED", "code": "DENIED_SUBMISSION_PATH_UNKNOWN", "path": path,
-            "required_action": "chunks may only target paths declared in the manifest"}
+            "required_action": word('runtime.fleet.required_action.chunks_may_target_paths')}

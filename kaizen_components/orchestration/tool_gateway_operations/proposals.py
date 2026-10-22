@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Sequence, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..tool_gateway_support import (
     MAX_MISMATCHES,
     PROPOSAL_MAX_CHANGES,
@@ -14,10 +17,17 @@ from ..tool_gateway_support import (
     _APPLY_EXTENTS,
     json,
     re,
+    ToolContext,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters import BrokerApprovalResult
+    from kaizen_components.orchestration.tool_gateway_shared import ToolGatewayShared
+else:
+    ToolGatewayShared = object
 
-class ToolGatewayProposalsPart:
+
+class ToolGatewayProposalsPart(ToolGatewayShared):
 
     def _normalize_proposal(self, raw_args: Any) -> tuple[dict[str, Any], list[dict[str, Any]], tuple[str, ...]]:
         args = self._mapping(raw_args)
@@ -170,7 +180,7 @@ class ToolGatewayProposalsPart:
             raise ToolGatewayError(
                 "DENIED_TOOL_UNSUPPORTED",
                 fatal=True,
-                required_action="bind the authoritative daemon diff executor before proposing changes",
+                required_action=word('runtime.orchestration.required_action.bind_authoritative_daemon_diff'),
             )
         prepared_executor: Any = None
         prepare = getattr(self._proposal_executor, "prepare", None)
@@ -198,7 +208,7 @@ class ToolGatewayProposalsPart:
             raise ToolGatewayError(
                 "DENIED_APPROVAL_BODY_INVALID",
                 fatal=True,
-                required_action="stop this turn and repair the negotiated proposal executor",
+                required_action=word('runtime.orchestration.required_action.stop_turn_repair_negotiated'),
             )
         preapply_failure: ToolGatewayError | None = None
         normalized_approved = proposal
@@ -210,7 +220,7 @@ class ToolGatewayProposalsPart:
                 raise ToolGatewayError(
                     "DENIED_APPROVAL_BODY_INVALID",
                     fatal=True,
-                    required_action="stop this turn and rebuild the approval preview",
+                    required_action=word('runtime.orchestration.required_action.stop_turn_rebuild_approval'),
                 ) from None
             rebased = self._validate_rebased_proposal(
                 proposal, normalized_approved, approved.approval_revision,
@@ -239,7 +249,7 @@ class ToolGatewayProposalsPart:
                     raise ToolGatewayError(
                         "DENIED_APPROVAL_STALE_RERUN_REQUIRED",
                         fatal=True,
-                        required_action="stop this turn because approved bases changed before apply",
+                        required_action=word('runtime.orchestration.required_action.stop_turn_because_approved'),
                         details={"partial_apply": False, "mismatches": mismatches},
                     )
                 prepared_executor = rebound
@@ -274,7 +284,7 @@ class ToolGatewayProposalsPart:
                 preapply_failure = ToolGatewayError(
                     "DENIED_WORKSPACE_RECOVERY_REQUIRED",
                     fatal=True,
-                    required_action="bind the exact current writer claim before workspace apply",
+                    required_action=word('runtime.orchestration.required_action.bind_exact_current_writer'),
                     details={"partial_apply": False},
                 )
         apply_result: Mapping[str, Any] | None = None
@@ -296,7 +306,10 @@ class ToolGatewayProposalsPart:
                     else:
                         apply_result = prepared_executor.apply(normalized_approved)
                 else:
-                    apply_result = self._proposal_executor(normalized_approved)
+                    # An executor without prepare() is the plain apply callable.
+                    apply = self._proposal_executor
+                    assert callable(apply)
+                    apply_result = apply(normalized_approved)
                 if not isinstance(apply_result, Mapping) or apply_result.get("status") != "OK":
                     apply_failed = True
             except Exception:
@@ -405,7 +418,7 @@ class ToolGatewayProposalsPart:
                 status=preapply_failure.status if preapply_failure is not None else "DENIED",
                 retryable=preapply_failure.retryable if preapply_failure is not None else False,
                 required_action=preapply_failure.required_action if preapply_failure is not None
-                else "stop this turn; inspect exact partial-apply mismatches and rerun",
+                else word('runtime.orchestration.required_action.stop_turn_inspect_exact'),
                 details={
                     "apply_extent": apply_extent,
                     "partial_apply": partial_apply,
@@ -423,13 +436,5 @@ class ToolGatewayProposalsPart:
 
 
 __all__ = [
-    "LIST_FILES",
-    "PROPOSE_CHANGES",
-    "READ_FILE",
-    "RUN_PROCESS",
-    "SEARCH_TEXT",
-    "TOOL_NAMES",
-    "ToolContext",
-    "ToolGateway",
-    "ToolGatewayError",
+    "ToolGatewayProposalsPart",
 ]

@@ -1,0 +1,55 @@
+schema_version = 1
+
+[patterns."common.parenthetical.noun_prefix"]
+expression = '''\b(?:a|an|the|this|that|these|those|each|every)[ \t]+(?:[a-z]+[ \t]+){0,3}\Z'''
+flags = 2
+rationale = "An English determiner supplies noun context; invocation and technical declaration cues take precedence."
+
+[patterns."common.parenthetical.enumeration"]
+expression = '''[A-Z][A-Za-z0-9_]*(?:[ \t]+[A-Z][A-Za-z0-9_]*)*
+(?:[ \t]*,[ \t]*[A-Z][A-Za-z0-9_]*(?:[ \t]+[A-Z][A-Za-z0-9_]*)*)+'''
+flags = 64
+rationale = "A list of names can explain a prose noun without being a list of invocation arguments."
+
+[patterns."common.parenthetical.extensions"]
+expression = '''\.[a-zA-Z][a-zA-Z0-9]*(?:[ \t]*,[ \t]*\.[a-zA-Z][a-zA-Z0-9]*)+'''
+flags = 0
+rationale = "A parenthesized extension inventory has no receiver for its leading dots."
+
+[patterns."common.parenthetical.formula_intro"]
+expression = '''(?:as|using|by)'''
+flags = 2
+rationale = "These English connectives can introduce a grouped formula without naming a callable."
+
+[patterns."common.parenthetical.arithmetic"]
+expression = '''\((?=[^()\r\n]*[*/%^])[ \t]*(?:[A-Za-z_]\w*|[0-9]+(?:\.[0-9]+)?)
+(?:[ \t]*[+*/%^-][ \t]*(?:[A-Za-z_]\w*|[0-9]+(?:\.[0-9]+)?))+[ \t]*\)'''
+flags = 64
+rationale = "A flat grouped arithmetic expression with multiplication or division preserves its additive operators too."
+
+[patterns."common.parenthetical.comparison"]
+expression = '''(?P<left>[A-Za-z_]\w*)[ \t]*(?:==|!=|<=|>=|<|>)[ \t]*(?P<right>[A-Za-z_]\w*)'''
+flags = 0
+rationale = "A flat comparison exposes its operand names for binding to explanatory prose."
+
+[patterns."common.parenthetical.comparison_relation"]
+expression = '''\b(?P<left>[A-Za-z_]\w*)[ \t]+(?:is|are)[ \t]+(?:not[ \t]+)?
+(?:equal[ \t]+to|equivalent[ \t]+to|identical[ \t]+to|greater[ \t]+than|less[ \t]+than)
+[ \t]+(?:[A-Za-z_]\w*[ \t]+){0,2}(?P<right>[A-Za-z_]\w*)\Z'''
+flags = 66
+rationale = "A comparative noun phrase can explain a following expression using those same operands."
+
+[patterns."common.parenthetical.comparison_pair"]
+expression = '''\b(?P<left>[A-Za-z_]\w*)[ \t]+(?:and|or)[ \t]+(?:[A-Za-z_]\w*[ \t]+){0,2}
+(?P<right>[A-Za-z_]\w*)[ \t]+(?:are|remain)[ \t]+(?:not[ \t]+)?
+(?:equal|unequal|equivalent|identical)\Z'''
+flags = 66
+rationale = "A paired-subject comparison names both operands rather than a callable adjective."
+
+[patterns."common.parenthetical.coordinate_annotation"]
+expression = '''\b(?:around|about|along|through|from|at|towards?|to)[ \t]+(?:(?:a|an|the)[ \t]+)?
+(?-i:axis|point|vector|direction|origin|position|coordinates?)[ \t]*\(
+[ \t]*[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?
+(?:[ \t]*,[ \t]*[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)+[ \t]*\)\Z'''
+flags = 66
+rationale = "A spatial preposition and ordinary coordinate noun introduce a numeric annotation."

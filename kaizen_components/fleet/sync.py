@@ -1,13 +1,13 @@
-"""fleet.db connection opener — plain stdlib sqlite3 WAL (concurrency-target migration, W6/CP-4).
+"""fleet.db connection opener: plain stdlib sqlite3 WAL.
 
-turso.sync merge replication is REMOVED: last-writer-wins merge cannot carry a governance ledger, and
-the CP-4 rulings replace it with explicit hub-style event exchange over control_http through the
-tailnet (star on the current main; SHA-256 integrity only, no auth or signing on the wire). This
-module now owns exactly one job: opening fleet.db as a shared cross-thread sqlite3 handle.
+Replication is explicit hub-style event exchange over control_http through the tailnet (star on the
+current main; SHA-256 integrity only, no auth or signing on the wire), because last-writer-wins merge
+cannot carry a governance ledger. This module owns exactly one job: opening fleet.db as a shared
+cross-thread sqlite3 handle.
 
-A pre-migration fleet.db carries the pyturso-stamped header stdlib sqlite3 refuses. fleet.db is
+stdlib sqlite3 refuses a fleet.db carrying the pyturso-stamped header. fleet.db is
 DISPOSABLE BY DESIGN (re-bootstrap from the hub ledger), so an unreadable file is renamed aside to
-``fleet.db.turso-retired`` and a fresh database is created — never silently deleted.
+``fleet.db.turso-retired`` and a fresh database is created, so the file is never silently deleted.
 """
 
 from __future__ import annotations

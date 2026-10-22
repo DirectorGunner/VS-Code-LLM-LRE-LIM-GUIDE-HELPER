@@ -1,0 +1,10 @@
+# kaizen-language-pack {"kind":"language_pack","language":"spanish","schema_version":1,"role":"manifest"}
+"""Compose Spanish content-type PACK mappings for setup into PARTS."""
+
+from .spanish_help import PACK as HELP
+from .spanish_selectors_arguments import PACK as SELECTORS_ARGUMENTS
+
+PARTS = (
+    HELP,
+    SELECTORS_ARGUMENTS,
+)

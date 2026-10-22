@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from . import readiness
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..supervisor_core import (
     KaizenDenied,
     Mapping,
@@ -23,8 +25,14 @@ from ..supervisor_core import (
     workflow_probe_input_sha256,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.session_drive_support import DrivenSession
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorWorkflowRoutesPart:
+
+class SupervisorWorkflowRoutesPart(SupervisorShared):
     def _workflow_routes(self, session: DrivenSession) -> dict[str, dict[str, Any]]:
         """Project the live adapter's exact per-route probe results; every malformed result stays dark."""
 
@@ -58,7 +66,7 @@ class SupervisorWorkflowRoutesPart:
                 projected[route] = {
                     "available": False,
                     "code": "DENIED_WORKFLOW_LIVE_PROBE_REQUIRED",
-                    "reason": "launch, status, and Stop proof must precede relaunch authority",
+                    "reason": word('runtime.orchestration.supervision.answer.launch_status_stop_proof'),
                     "authority": "model_mediated_workflow",
                 }
         return projected
@@ -81,138 +89,40 @@ class SupervisorWorkflowRoutesPart:
         session_id: str,
         workflow_id: str,
         probe_id: str,
-    ) -> _WorkflowProbeToken | dict[str, Any]:
-        """Mint one non-serializable live-harness Stop capability for an exact canonical owned workflow."""
+    ) -> dict[str, Any]:
+        """The probe-stop capability proved its input against the retired
+        model-I/O plane; the live-harness Stop path is retired with it."""
 
-        denied = {
+        del agent_run_id, session_id, workflow_id, probe_id
+        return {
             "status": "DENIED",
-            "code": "DENIED_WORKFLOW_LIVE_PROBE_REQUIRED",
-            "required_action": "run the exact owner-authorized live Workflow probe",
+            "code": "DENIED_LEGACY_EXECUTION_STREAM_RETIRED",
+            "required_action": word('runtime.orchestration.supervision.required_action.live_probe_stop_capability'),
         }
-        if os.environ.get("KAIZEN_RUN_LIVE") != "1" or self._live_test_authorized is not True \
-                or not readiness.domain_ready(self, "model_provider_writes"):
-            return denied
-        session = self._get_driven(agent_run_id)
-        if session is None or session.engine != "claude" or session.session_id != session_id:
-            return denied
-        active = [
-            item for item in session.workflow_snapshot()
-            if item.get("source") != "external" and item.get("state") == "running"
-        ]
-        if len(active) != 1 or active[0].get("workflow_id") != workflow_id:
-            return denied
-        occurrence = active[0]
-        tool_use_id = occurrence.get("tool_use_id")
-        task_id = occurrence.get("provider_task_id")
-        source_model_io_id = occurrence.get("source_model_io_id")
-        if not all(isinstance(value, str) and value for value in (tool_use_id, task_id, source_model_io_id)):
-            return denied
-        try:
-            expected_sha256 = workflow_probe_input_sha256(probe_id)
-        except WorkflowServiceError:
-            return denied
-        if occurrence.get("input_sha256") != expected_sha256:
-            return denied
-        try:
-            original = self._model_io_store.get(str(source_model_io_id))
-            if not isinstance(original, Mapping) or original.get("session_id") != session_id \
-                    or original.get("agent_run_id") != agent_run_id \
-                    or original.get("direction") != "inbound" \
-                    or original.get("boundary_kind") != "callback_input" \
-                    or original.get("delivery_state") != "committed":
-                return denied
-            callback = json.loads(bytes(original["payload"]).decode("utf-8"))
-            if not isinstance(callback, Mapping):
-                return denied
-            options = callback.get("options")
-            tool_input = callback.get("tool_input")
-            if callback.get("callback") != "canUseTool" or callback.get("tool_name") != "Workflow" \
-                    or not isinstance(options, Mapping) or options.get("toolUseID") != tool_use_id:
-                return denied
-            if validate_canonical_workflow_probe_input(tool_input, probe_id=probe_id) \
-                    != canonical_workflow_probe_input(probe_id):
-                return denied
-        except (KaizenDenied, KeyError, TypeError, UnicodeError, ValueError, WorkflowServiceError):
-            return denied
-        secret = secrets.token_hex(32)
-        token_sha256 = hashlib.sha256(secret.encode("ascii")).hexdigest()
-        binding = _WorkflowProbeStopBinding(
-            probe_id=probe_id,
-            agent_run_id=agent_run_id,
-            session_id=session_id,
-            workflow_id=workflow_id,
-            tool_use_id=str(tool_use_id),
-            task_id=str(task_id),
-            input_sha256=expected_sha256,
-        )
-        with self._workflow_probe_stop_lock:
-            if self._workflow_probe_stop_capabilities:
-                return denied
-            self._workflow_probe_stop_capabilities[token_sha256] = binding
-        return _WorkflowProbeToken(secret)
 
     def _consume_workflow_probe_stop_capability(self, token: object) -> dict[str, Any]:
-        """Consume one exact private capability before asking its owning adapter to journal and issue Stop."""
+        """Consumption pairs with minting; both are retired."""
 
-        denied = {
+        del token
+        return {
             "status": "DENIED",
-            "code": "DENIED_WORKFLOW_LIVE_PROBE_REQUIRED",
-            "required_action": "mint a fresh exact live Workflow probe capability",
+            "code": "DENIED_LEGACY_EXECUTION_STREAM_RETIRED",
+            "required_action": word('runtime.orchestration.supervision.required_action.live_probe_stop_capability'),
         }
-        if not isinstance(token, _WorkflowProbeToken) or os.environ.get("KAIZEN_RUN_LIVE") != "1" \
-                or self._live_test_authorized is not True \
-                or not readiness.domain_ready(self, "model_provider_writes"):
-            return denied
-        token_sha256 = hashlib.sha256(token._secret.encode("ascii")).hexdigest()
-        with self._workflow_probe_stop_lock:
-            binding = self._workflow_probe_stop_capabilities.pop(token_sha256, None)
-        if binding is None:
-            return denied
-        session = self._get_driven(binding.agent_run_id)
-        if session is None or session.engine != "claude" or session.session_id != binding.session_id:
-            return denied
-        occurrence = next(
-            (item for item in session.workflow_snapshot() if item.get("workflow_id") == binding.workflow_id),
-            None,
-        )
-        if not isinstance(occurrence, Mapping) or occurrence.get("source") == "external" \
-                or occurrence.get("state") != "running" or occurrence.get("tool_use_id") != binding.tool_use_id \
-                or occurrence.get("provider_task_id") != binding.task_id \
-                or occurrence.get("input_sha256") != binding.input_sha256:
-            return denied
-        method = getattr(session.adapter, "probe_stop_workflow", None)
-        if not callable(method):
-            return denied
-        try:
-            result = method(
-                workflow_id=binding.workflow_id,
-                probe_id=binding.probe_id,
-                tool_use_id=binding.tool_use_id,
-                task_id=binding.task_id,
-                input_sha256=binding.input_sha256,
-            )
-        except Exception:
-            result = None
-        if not isinstance(result, Mapping):
-            return denied
-        workflow = result.get("workflow")
-        if isinstance(workflow, Mapping):
-            session.update_workflow(workflow)
-        return dict(result)
 
     def _handle_workflow_list(self, args: dict[str, Any]) -> dict[str, Any]:
         """List detached live rows or bounded durable history for one exact conversation run."""
 
         agent_run_id = args.get("agent_run_id")
         if not isinstance(agent_run_id, str) or not agent_run_id or set(args) - {"agent_run_id", "session_id", "refresh"}:
-            return {"status": "DENIED", "code": "DENIED_AGENT_RUN_REQUIRED", "required_action": "provide the active agent_run_id"}
+            return {"status": "DENIED", "code": "DENIED_AGENT_RUN_REQUIRED", "required_action": word('runtime.orchestration.supervision.required_action.provide_active_agent_run')}
         if "refresh" in args and not isinstance(args.get("refresh"), bool):
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_FIELDS_REQUIRED", "required_action": "refresh must be a boolean"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_FIELDS_REQUIRED", "required_action": word('runtime.orchestration.supervision.required_action.refresh_boolean')}
         session = self._get_driven(agent_run_id)
         if session is None:
             session_id = args.get("session_id")
             if not isinstance(session_id, str) or not session_id:
-                return {"status": "DENIED", "code": "DENIED_WORKFLOW_SCOPE_MISMATCH", "required_action": "provide the exact historical session_id"}
+                return {"status": "DENIED", "code": "DENIED_WORKFLOW_SCOPE_MISMATCH", "required_action": word('runtime.orchestration.supervision.required_action.provide_exact_historical_session')}
             try:
                 page = self._workflow_journal.page(session_id=session_id, agent_run_id=agent_run_id)
             except KaizenDenied as denied:
@@ -225,7 +135,7 @@ class SupervisorWorkflowRoutesPart:
                 ),
             }
         if args.get("session_id") is not None and args.get("session_id") != session.session_id:
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_SCOPE_MISMATCH", "required_action": "refresh the active workflow conversation"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_SCOPE_MISMATCH", "required_action": word('runtime.orchestration.supervision.required_action.refresh_active_workflow_conversation')}
         refresh_result: dict[str, Any] | None = None
         if args.get("refresh") is True:
             refresher = getattr(session.adapter, "refresh_workflow_probe", None)
@@ -238,7 +148,7 @@ class SupervisorWorkflowRoutesPart:
                         "status": "OK" if isinstance(refreshed, Mapping) and refreshed.get("status") == "OK" else "DENIED",
                         **({"code": str(refreshed.get("code"))} if isinstance(refreshed, Mapping) and isinstance(refreshed.get("code"), str) else {}),
                     }
-                except Exception as error:  # noqa: BLE001 -- provider payloads never enter the diagnostic response
+                except Exception as error:  # noqa: BLE001 (provider payloads never enter the diagnostic response)
                     refresh_result = {
                         "status": "DENIED",
                         "code": str(getattr(error, "code", "DENIED_WORKFLOW_LIVE_PROBE_REQUIRED")),
@@ -296,71 +206,14 @@ class SupervisorWorkflowRoutesPart:
         session: DrivenSession,
         occurrence: Mapping[str, Any],
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        """Load one exact committed original or selected revision Workflow input within session/run scope."""
+        """The committed Workflow source lived in the retired model-I/O
+        plane; relaunch from recorded source is retired with it."""
 
-        original_id = occurrence.get("source_model_io_id")
-        if not isinstance(original_id, str) or not original_id:
-            return None, self._workflow_relaunch_denial(
-                "DENIED_WORKFLOW_REVISION_LINEAGE", "refresh the committed Workflow source",
-            )
-        try:
-            original = self._model_io_store.get(original_id)
-        except Exception:
-            original = None
-        if not isinstance(original, Mapping) or original.get("session_id") != session.session_id \
-                or original.get("agent_run_id") != session.agent_run_id \
-                or original.get("direction") != "inbound" or original.get("boundary_kind") != "callback_input" \
-                or original.get("delivery_state") != "committed":
-            return None, self._workflow_relaunch_denial(
-                "DENIED_WORKFLOW_REVISION_LINEAGE", "refresh the committed Workflow source",
-            )
-
-        def parse_payload(entry: Mapping[str, Any]) -> Any:
-            payload = entry.get("payload")
-            if not isinstance(payload, (bytes, bytearray, memoryview)):
-                raise ValueError("payload")
-            return json.loads(bytes(payload).decode("utf-8"))
-
-        try:
-            callback = parse_payload(original)
-            source_revision_id = occurrence.get("source_revision_id")
-            if source_revision_id is not None:
-                if not isinstance(source_revision_id, str) or not source_revision_id:
-                    raise ValueError("source_revision_id")
-                revision = self._model_io_store.get(source_revision_id)
-                if not isinstance(revision, Mapping) or revision.get("session_id") != session.session_id \
-                        or revision.get("agent_run_id") != session.agent_run_id \
-                        or revision.get("direction") != "internal" or revision.get("boundary_kind") != "revision" \
-                        or revision.get("delivery_state") != "recorded":
-                    raise ValueError("revision")
-                envelope = parse_payload(revision)
-                if not isinstance(envelope, Mapping) or set(envelope) != {
-                    "edited_payload", "reason", "revises_model_io_id",
-                } or envelope.get("revises_model_io_id") != original_id:
-                    raise ValueError("revision")
-                callback = envelope.get("edited_payload")
-            if not isinstance(callback, Mapping) or callback.get("callback") != "canUseTool" \
-                    or callback.get("tool_name") != "Workflow" or not isinstance(callback.get("tool_input"), Mapping):
-                raise ValueError("callback")
-            options = callback.get("options")
-            if not isinstance(options, Mapping) or options.get("toolUseID") != occurrence.get("tool_use_id"):
-                raise ValueError("callback")
-            source_input = validate_workflow_input(callback["tool_input"])
-            if "scriptPath" in source_input:
-                raise WorkflowServiceError("DENIED_WORKFLOW_EVENT_INVALID", "workflow.input.scriptPath")
-            return source_input, None
-        except WorkflowServiceError as error:
-            return None, self._workflow_relaunch_denial(
-                error.code, "select an inline or named immutable Workflow source", field=error.field,
-            )
-        except (KeyError, TypeError, UnicodeError, ValueError):
-            return None, self._workflow_relaunch_denial(
-                "DENIED_WORKFLOW_REVISION_LINEAGE", "refresh the exact committed Workflow source or revision",
-            )
-        except Exception:
-            return None, self._workflow_relaunch_denial(
-                "DENIED_WORKFLOW_REVISION_LINEAGE", "repair model-I/O persistence before relaunch",
-            )
+        del session, occurrence
+        return None, self._workflow_relaunch_denial(
+            "DENIED_LEGACY_EXECUTION_STREAM_RETIRED",
+            word('runtime.orchestration.supervision.required_action.workflow_relaunch_recorded_source'),
+        )
 
     def _cancel_workflow_relaunch(self, session: DrivenSession, latch_id: str) -> bool:
         """Cancel one exact staged adapter latch and clear matching session correlation."""

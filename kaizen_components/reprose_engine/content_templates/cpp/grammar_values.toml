@@ -1,0 +1,36 @@
+schema_version = 1
+
+[patterns."cpp.declaration.type_words"]
+expression = "(?:auto|bool|char|class|const|double|enum|float|int|int16|int16_t|int32|int32_t|int64|int64_t|int8|int8_t|long|short|signed|size_t|struct|typename|uint16|uint16_t|uint32|uint32_t|uint64|uint64_t|uint8|uint8_t|unsigned|void|volatile)"
+flags = 0
+rationale = "C++ lexical values consumed by bounded structural matching algorithms."
+
+[patterns."cpp.declaration.specifiers"]
+expression = "(?:static|inline|constexpr|consteval|extern|virtual|friend)"
+flags = 0
+rationale = "C++ lexical values consumed by bounded structural matching algorithms."
+
+[patterns."cpp.formula.series"]
+expression = "(?:~=|=)[ \\t]*[+-]?(?:(?:\\d+(?:\\.\\d+)?|\\(\\d+/\\d+\\))(?:[ \\t]*\\*?[ \\t]*[A-Za-z](?:\\^\\d+)?)?|[A-Za-z](?:\\^\\d+)?)(?:[ \\t]*[+-][ \\t]*(?:(?:\\d+(?:\\.\\d+)?|\\(\\d+/\\d+\\))(?:[ \\t]*\\*?[ \\t]*[A-Za-z](?:\\^\\d+)?)?|[A-Za-z](?:\\^\\d+)?))*(?:[ \\t]*\\+[ \\t]*\\.\\.\\.)?"
+flags = 0
+rationale = "C++ lexical values consumed by bounded structural matching algorithms."
+
+[patterns."cpp.formula.operations"]
+expression = "(?:[A-Za-z_]\\w*(?:::\\w+)*|true|false|nullptr|[+-]?(?:0[xX][0-9A-Fa-f]+(?:\\.[0-9A-Fa-f]*)?[pP][+-]?\\d+|\\d+(?:\\.\\d+)?)|\"(?:\\\\.|[^\"\\\\])*\")(?:\\s*(?:==|!=|<=|>=|<=>|<<|>>|[+\\-*/%&|^]?=|[+\\-*/%&|^<>])\\s*(?:[A-Za-z_]\\w*(?:::\\w+)*|true|false|nullptr|[+-]?(?:0[xX][0-9A-Fa-f]+(?:\\.[0-9A-Fa-f]*)?[pP][+-]?\\d+|\\d+(?:\\.\\d+)?)|\"(?:\\\\.|[^\"\\\\])*\"))+\\s*[,;]?"
+flags = 0
+rationale = "C++ lexical values consumed by bounded structural matching algorithms."
+
+[patterns."cpp.arithmetic.expression"]
+expression = "[+-]?(?:[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?:[ \\t]*[+*/%^\\-][ \\t]*[+-]?(?:[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?))*"
+flags = 0
+rationale = "C++ lexical values consumed by bounded structural matching algorithms."
+
+[patterns."cpp.arithmetic.inner"]
+expression = "(?P<callee>[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*)?[ \\t]*\\((?P<body>[^()]*)\\)"
+flags = 0
+rationale = "C++ lexical values consumed by bounded structural matching algorithms."
+
+[patterns."cpp.arithmetic.subtraction"]
+expression = "\\b[A-Za-z][ \\t]*-[ \\t]*[A-Za-z]\\b|\\d|[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*[ \\t]*\\("
+flags = 0
+rationale = "C++ lexical values consumed by bounded structural matching algorithms."

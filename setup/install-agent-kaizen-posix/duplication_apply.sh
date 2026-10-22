@@ -3,72 +3,71 @@
 step_dup_extension() {
   # Apply only the classified extension action; link-to-copy stages first, then quarantines and verifies the moved link before commit.
   local tgt python src ext stage quarantine; tgt="$(dup_target)"; python="$DUP_VENV/bin/python"
-  src="$AK_SOURCE_PROJECT/extension"; ext="$tgt/extension"
+  src="$AK_SOURCE_PROJECT/vscode_ext"; ext="$tgt/vscode_ext"
   resolve_duplication_plan
   assert_duplication_plan_allowed
   case "$AK_DUP_ACTION" in
-    NOOP_LINK|NOOP_COPY) printf '  no-op: extension (%s)\n' "$AK_EXTENSION_STATE" ;;
+    NOOP_LINK|NOOP_COPY) printf "$(ak_word 'posix.duplication_apply.message_001')" "$AK_EXTENSION_STATE" ;;
     CREATE_LINK)
       ln -s "$src" "$ext"
-      link_matches "$ext" "$src" || die "extension link creation did not bind to the exact master: $ext" 74
-      printf '  link : extension\n'
+      link_matches "$ext" "$src" || die "$(ak_word 'posix.duplication_apply.message_002' "$ext")" 74
+      printf "$(ak_word 'posix.duplication_apply.message_003')"
       ;;
     CREATE_COPY)
       stage="$(stage_extension_copy "$src" "$tgt" "$python")"
       resolve_duplication_plan
-      if [ "$AK_DUP_ACTION" != CREATE_COPY ] || [ "$AK_EXTENSION_STATE" != ABSENT ]; then cleanup_extension_stage "$stage" "$tgt"; die 'extension binding changed while the copy was staged; the current path was left untouched' 74; fi
-      commit_extension_stage "$python" "$stage" "$ext" || { cleanup_extension_stage "$stage" "$tgt"; die 'staged extension copy could not be committed exclusively' 74; }
-      printf '  copy : extension (%s)\n' "$AK_EXTENSION_ID"
+      if [ "$AK_DUP_ACTION" != CREATE_COPY ] || [ "$AK_EXTENSION_STATE" != ABSENT ]; then cleanup_extension_stage "$stage" "$tgt"; die "$(ak_word 'posix.duplication_apply.message_004')" 74; fi
+      commit_extension_stage "$python" "$stage" "$ext" || { cleanup_extension_stage "$stage" "$tgt"; die "$(ak_word 'posix.duplication_apply.message_005')" 74; }
+      printf "$(ak_word 'posix.duplication_apply.message_006')" "$AK_EXTENSION_ID"
       ;;
     CONVERT_LINK_TO_COPY)
       stage="$(stage_extension_copy "$src" "$tgt" "$python")"
       resolve_duplication_plan
       if [ "$AK_DUP_ACTION" != CONVERT_LINK_TO_COPY ] || [ "$AK_EXTENSION_STATE" != LINK_CURRENT ] || ! link_matches "$ext" "$src"; then
         cleanup_extension_stage "$stage" "$tgt"
-        die 'extension binding changed while the copy was staged; the current path was left untouched' 74
+        die "$(ak_word 'posix.duplication_apply.message_007')" 74
       fi
       if ! quarantine_extension_link "$python" "$ext" "$src" "$tgt"; then
         cleanup_extension_stage "$stage" "$tgt"
-        die "$AK_EXTENSION_QUARANTINE_ERROR" 74
+        die "$(ak_language_retained AK_EXTENSION_QUARANTINE_ERROR "$AK_EXTENSION_QUARANTINE_ERROR")" 74
       fi
       quarantine="$AK_EXTENSION_QUARANTINE"
       if ! commit_extension_stage "$python" "$stage" "$ext"; then
         cleanup_extension_stage "$stage" "$tgt"
-        if restore_extension_link_quarantine "$python" "$quarantine" "$ext" "$src"; then die 'staged extension copy could not be committed; the exact master link was restored' 74; fi
-        die "$AK_EXTENSION_QUARANTINE_ERROR" 74
+        if restore_extension_link_quarantine "$python" "$quarantine" "$ext" "$src"; then die "$(ak_word 'posix.duplication_apply.message_008')" 74; fi
+        die "$(ak_language_retained AK_EXTENSION_QUARANTINE_ERROR "$AK_EXTENSION_QUARANTINE_ERROR")" 74
       fi
-      link_matches "$quarantine" "$src" || die "RECOVERY REQUIRED: committed extension copy is present but its retained master-link quarantine is no longer provable: $quarantine" 74
-      printf '  recovery: retained inactive exact master link for owner-controlled rollback at %s\n' "$quarantine"
-      printf '  copy : extension (%s; converted from exact master link)\n' "$AK_EXTENSION_ID"
+      link_matches "$quarantine" "$src" || die "$(ak_word 'posix.duplication_apply.message_009' "$quarantine")" 74
+      printf "$(ak_word 'posix.duplication_apply.message_010')" "$quarantine"
+      printf "$(ak_word 'posix.duplication_apply.message_011')" "$AK_EXTENSION_ID"
       ;;
   esac
-  write_master_config "$AK_SOURCE_PROJECT"
 }
 
 step_dup_wrapper() {
   local tgt; tgt="$(dup_target)"
-  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf 'wrapper preserved on managed-project rerun\n'; return 0; fi
+  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf "$(ak_word 'posix.duplication_apply.message_012')"; return 0; fi
   local wrapper="$tgt/kaizen.sh"
   {
     printf '#!/usr/bin/env bash\n'
-    printf '# Agent Kaizen project wrapper: run the shared engine against THIS project'"'"'s own DB.\n'
-    printf 'export KAIZEN_REPO_ROOT="%s"\n' "$tgt"
+    printf '# Agent Kaizen project wrapper: run the shared engine against THIS project'"'"'s own data plane.\n'
+    printf 'export KAIZEN="%s"\n' "$tgt"
     printf 'exec "%s/bin/python" "%s/kaizen.py" "$@"\n' "$DUP_VENV" "$tgt"
   } > "$wrapper"
   chmod +x "$wrapper"
-  printf 'wrapper: %s (sets KAIZEN_REPO_ROOT so the linked engine writes here)\n' "$wrapper"
+  printf "$(ak_word 'posix.duplication_apply.message_017')" "$wrapper"
 }
 
 step_dup_db() {
   local tgt; tgt="$(dup_target)"
-  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf 'DB preserved on managed-project rerun\n'; return 0; fi
-  run_cmd --note "Initializing the new project's own Kaizen DB." bash "$tgt/kaizen.sh" K1 --json
+  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf "$(ak_word 'posix.duplication_apply.message_018')"; return 0; fi
+  run_cmd --note "Initializing the new project's own Kaizen DB." bash "$tgt/kaizen.sh" manage database reconcile --output_json
 }
 
 step_dup_skills() {
   local tgt; tgt="$(dup_target)"
-  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf 'skills preserved on managed-project rerun\n'; return 0; fi
-  local store="$DEVROOT/SKILLS/skills"
+  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf "$(ak_word 'posix.duplication_apply.message_019')"; return 0; fi
+  local store="$DEVROOT/SKILLS"
   mkdir -p "$store" "$tgt/.agents/skills" "$tgt/.claude/skills"
   local -a names=() urls=() want=()
   if [ "$AK_NO_INPUT" -eq 0 ] && [ "$AK_NO_NETWORK" -eq 0 ] && [ "$AK_NO_EXTERNAL" -eq 0 ] && [ -t 0 ]; then
@@ -102,15 +101,15 @@ PY
       done
     fi
     if [ "${#names[@]}" -gt 0 ]; then
-      printf '\nSkills ([*] = already in the shared store, links with no download):\n' >&2
+      printf "$(ak_word 'posix.duplication_apply.message_020')" >&2
       local i mark
       for i in "${!names[@]}"; do
         mark='   '; [ -d "$store/${names[$i]}" ] && mark='[*]'
         printf '  %2d) %s %s\n' "$((i+1))" "$mark" "${names[$i]}" >&2
       done
-      printf "Enter numbers to link (comma-separated), 'all', or Enter for none: " >&2
+      printf "$(ak_word 'posix.duplication_apply.message_021')" >&2
       local ans; read -r ans || ans=""
-      case "$ans" in
+      case "$(ak_language_choice selection "$ans")" in
         all|ALL|a) for i in "${!names[@]}"; do want+=("$i"); done ;;
         "") : ;;
         *) local tok; local -a sel; IFS=', ' read -r -a sel <<< "$ans"
@@ -139,15 +138,15 @@ PY
       for m in "$tgt/.agents/skills" "$tgt/.claude/skills"; do
         [ -e "$m/$n" ] || ln -s "$store/$n" "$m/$n"
       done
-      linked=$((linked + 1)); printf '  linked: %s\n' "$n"
+      linked=$((linked + 1)); printf "$(ak_word 'posix.duplication_apply.message_022')" "$n"
     done
   fi
-  printf '%d skill(s) linked into the new project (shared store: %s).\n' "$linked" "$store"
+  printf "$(ak_word 'posix.duplication_apply.message_023')" "$linked" "$store"
 }
 
 step_dup_workspace() {
   local tgt; tgt="$(dup_target)"
-  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf 'workspace preserved on managed-project rerun\n'; return 0; fi
+  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf "$(ak_word 'posix.duplication_apply.message_024')"; return 0; fi
   local name="$AK_DUPLICATE" ws_dir ws_file launcher
   ws_dir="$tgt/_workspace"; ws_file="$ws_dir/${name}-tools.code-workspace"
   mkdir -p "$ws_dir"
@@ -160,27 +159,27 @@ step_dup_workspace() {
     printf '  "settings": {\n'
     printf '    "python.defaultInterpreterPath": "%s/bin/python",\n' "$DUP_VENV"
     printf '    "python.terminal.activateEnvironment": false,\n'
-    printf '    "terminal.integrated.env.linux": { "KAIZEN_REPO_ROOT": "%s" },\n' "$tgt"
+    printf '    "terminal.integrated.env.linux": { "KAIZEN": "%s" },\n' "$tgt"
     printf '    "files.exclude": { "**/__pycache__": true },\n'
     printf '    "search.exclude": { "**/__pycache__": true }\n'
     printf '  }\n'
     printf '}\n'
   } > "$ws_file"
-  printf 'workspace: %s\n' "$ws_file"
+  printf "$(ak_word 'posix.duplication_apply.message_034')" "$ws_file"
   launcher="$tgt/open-${name}-vscode.sh"
   { printf '#!/usr/bin/env bash\n'; printf 'exec code -n "%s"\n' "$ws_file"; } > "$launcher"
   chmod +x "$launcher"
-  printf 'launcher : %s\n' "$launcher"
+  printf "$(ak_word 'posix.duplication_apply.message_037')" "$launcher"
 }
 
 step_dup_summary() {
   local tgt; tgt="$(dup_target)"
-  printf '\nNew Agent Kaizen project ready.\n'
-  printf '  Project : %s\n' "$tgt"
-  printf '  Engine  : linked from %s (shared codebase)\n' "$AK_SOURCE_PROJECT"
-  printf '  Venv    : %s\n' "$DUP_VENV"
-  printf '  DB      : %s/AI/db/kaizen.db (its own)\n' "$tgt"
-  printf '  Run     : bash "%s/kaizen.sh" K1 --json\n' "$tgt"
-  printf '  Open    : code -n "%s/_workspace/%s-tools.code-workspace"\n' "$tgt" "$AK_DUPLICATE"
-  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf '  Preserve: copied docs/setup, wrapper, DB, skills, and workspace were not rewritten\n'; fi
+  printf "$(ak_word 'posix.duplication_apply.message_038')"
+  printf "$(ak_word 'posix.duplication_apply.message_039')" "$tgt"
+  printf "$(ak_word 'posix.duplication_apply.message_040')" "$AK_SOURCE_PROJECT"
+  printf "$(ak_word 'posix.duplication_apply.message_041')" "$DUP_VENV"
+  printf "$(ak_word 'posix.duplication_apply.message_042')" "$tgt"
+  printf "$(ak_word 'posix.duplication_apply.message_043')" "$tgt"
+  printf "$(ak_word 'posix.duplication_apply.message_044')" "$tgt" "$AK_DUPLICATE"
+  if [ "$AK_DUP_PROJECT_WARM" -eq 1 ]; then printf "$(ak_word 'posix.duplication_apply.message_045')"; fi
 }

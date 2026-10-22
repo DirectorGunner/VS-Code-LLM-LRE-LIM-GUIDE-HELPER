@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from kaizen_components.language_text import word
 from .. import children
 from . import ApprovalBrokerCallback, MutationGuard, TurnResult
 from .claude_adapter_errors import (
@@ -27,7 +28,7 @@ from .claude_adapter_errors import (
     DENIED_TOOL_UNSUPPORTED,
     DENIED_WORKER_OVERSIZE,
     DENIED_WORKER_PROTOCOL,
-    ClaudeSdkAdapterError,
+    ClaudeCliAdapterError,
 )
 
 
@@ -43,9 +44,6 @@ CLAUDE_CLI_CHILD_EXITED = "CLAUDE_CLI_CHILD_EXITED"
 CLAUDE_CLI_CANCELED = "CLAUDE_CLI_CANCELED"
 _TRANSPORTS = frozenset({"claude-cli", "claude-vscode"})
 _PERMISSION_MODES = {"plan": "plan", "ask": "default", "agent": "dontAsk"}
-
-
-ClaudeCliAdapterError = ClaudeSdkAdapterError
 
 
 def _safe_text(value: Any) -> str | None:
@@ -385,7 +383,7 @@ def probe_exact_capability(
             "attested_effort_levels": efforts,
             "provenance": provenance,
         }
-    except Exception as error:  # noqa: BLE001 -- discovery is a non-throwing API surface
+    except Exception as error:  # noqa: BLE001 (discovery is a non-throwing API surface)
         code = error.code if isinstance(error, _CapabilityProbeError) else DENIED_ENGINE_UNAVAILABLE
         return {
             **base,
@@ -393,11 +391,43 @@ def probe_exact_capability(
             "availability": {
                 "state": "unavailable",
                 "code": code,
-                "message": f"Claude exact capability probe failed ({type(error).__name__})",
+                "message": word('runtime.orchestration.adapters.answer.claude_exact_capability_probe', name=type(error).__name__),
             },
             "provenance": provenance,
         }
 
 
 
-__all__ = tuple(name for name in globals() if not name.startswith("__"))
+__all__ = [
+    "CLAUDE_CLI_CANCELED",
+    "CLAUDE_CLI_CHILD_EXITED",
+    "ClaudeCliAdapterError",
+    "DENIED_AUTH_MODE_MISMATCH",
+    "DENIED_CAPABILITY_PROBE_TIMEOUT",
+    "DENIED_EFFORT_UNSUPPORTED",
+    "DENIED_MODEL_REQUIRED",
+    "DENIED_PROVIDER_IO_PERSISTENCE",
+    "DENIED_TOOL_UNSUPPORTED",
+    "DENIED_WORKER_OVERSIZE",
+    "DENIED_WORKER_PROTOCOL",
+    "MAX_LINE_BYTES",
+    "MAX_PROBE_STREAM_BYTES",
+    "MAX_PROMPT_BYTES",
+    "MAX_STDERR_PAYLOAD_BYTES",
+    "MAX_TURN_PAYLOAD_BYTES",
+    "Mapping",
+    "Path",
+    "TurnResult",
+    "_PERMISSION_MODES",
+    "_TRANSPORTS",
+    "_message_parts",
+    "_safe_text",
+    "_source_id",
+    "children",
+    "hashlib",
+    "json",
+    "probe_exact_capability",
+    "subprocess",
+    "threading",
+    "uuid",
+]

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
+from ..local_llm_final_delta import _FinalDeltaExtractor
 from ..local_llm_support import (
     BACKEND_ERROR,
     CANONICAL_TOOL_NAMES,
@@ -20,17 +25,26 @@ from ..local_llm_support import (
     LocalModelIOPersistenceError,
     LocalProviderIOPersistenceError,
     Mapping,
-    _FinalDeltaExtractor,
     _MAX_HISTORY_MESSAGES,
     _StreamInterrupted,
     _THINKING_TURN_MAX_BYTES,
-    json,
     neutralize_at_refs,
     parse_tool_intent,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters.local_llm_shared import LocalLLMAdapterShared
+else:
+    LocalLLMAdapterShared = object
 
-class LocalLLMAdapterTurnsPart:
+
+class LocalLLMAdapterTurnsPart(LocalLLMAdapterShared):
+
+    def _clear_tool_failures(self) -> None:
+        """Forget the gateway and partial-apply failures the previous turn's tools recorded; this turn's tools
+        record their own, which the loop reads after each call."""
+        self._post_apply_failure = None
+        self._gateway_failure = None
 
     def _open_turn(self, turn_id: str) -> None:
         """Emit ``turn open`` exactly once for ``turn_id`` (idempotent; codex parity)."""
@@ -58,7 +72,7 @@ class LocalLLMAdapterTurnsPart:
             payload.update(payload_extra)
         self._emit("turn", marker, correlation_id=turn_id, summary=f"local-llm turn {status or marker}",
                    payload=payload, code=code)
-        # D15: settle the turn's outbound occurrences at its terminal marker (idempotent; a settle
+        # Settle the turn's outbound occurrences at its terminal marker (idempotent; a settle
         # failure leaves rows for the boot-time stranded sweep instead of masking the turn result).
         if self._model_io is not None:
             self._model_io.settle_turn(turn_id)
@@ -66,11 +80,11 @@ class LocalLLMAdapterTurnsPart:
     def start_turn(self, prompt: str, overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Run the synchronous Kaizen-owned loop for ONE turn. Every model call counts toward
         ``max_turns`` (parse failures included); the loop never makes a ``max_turns+1``-th chat call.
-        EVERY exit path is terminal -- it closes the turn span with exactly one marker AND returns a
+        EVERY exit path is terminal, it closes the turn span with exactly one marker AND returns a
         status dict.
 
         Per-iteration: (1) interrupt check -> close_canceled + CANCELED; (2) drain the steer queue into
-        user messages; (3) call the chat provider -- ANY exception => close_fail BACKEND_ERROR + FAILED;
+        user messages; (3) call the chat provider: ANY exception => close_fail BACKEND_ERROR + FAILED;
         (4) count the iteration; (5) parse the reply -> final (close_ok + OK), parse_error/unknown-tool/
         malformed-args (append a corrective user message, no decide(), continue), or a tool intent ->
         decide() (THE GATE) -> allow: run the runner; deny: declined (identical to codex); ask: fail-
@@ -80,24 +94,24 @@ class LocalLLMAdapterTurnsPart:
             if self._killed:
                 raise LocalLLMAdapterError(
                     DENIED_KILLED,
-                    required_action="a killed adapter starts no turns; build a fresh adapter",
+                    required_action=word('runtime.orchestration.adapters.required_action.killed_adapter_starts_turns'),
                 )
             if self._closed:
                 raise LocalLLMAdapterError(
                     DENIED_CLOSED,
-                    required_action="a closed adapter starts no turns; build a fresh adapter",
+                    required_action=word('runtime.orchestration.adapters.required_action.closed_adapter_starts_turns'),
                 )
         attachments = self._consume_next_turn_artifacts()
         if not self._backend_flags["completion"]:
             raise LocalLLMAdapterError(
                 DENIED_MODEL_CAPABILITY_UNAVAILABLE,
                 capability="completion",
-                required_action="select a model whose exact backend flags include completion",
+                required_action=word('runtime.orchestration.adapters.required_action.select_model_exact_backend'),
             )
         if attachments and not self._backend_flags["vision"]:
             raise LocalLLMAdapterError(
                 DENIED_ATTACHMENT_UNSUPPORTED,
-                required_action="select a model whose exact backend flags include vision",
+                required_action=word('runtime.orchestration.adapters.required_action.select_model_exact_backend_flags'),
             )
         opts = self._provider_options(overrides)
         safe_prompt = neutralize_at_refs(prompt)
@@ -108,24 +122,23 @@ class LocalLLMAdapterTurnsPart:
         turn_id = self._id_factory("turn")
         # Fresh-turn hygiene: the interrupt flag is PER-TURN (a prior turn's interrupt must not cancel
         # this one) and a steer that raced the previous turn's close must not bleed into this one.
-        # F5 exception: an interrupt the supervisor accepted for THIS turn while it was reserved but
-        # not yet launched is inherited, never erased -- the loop then cancels at its first check.
+        # Exception: an interrupt the supervisor accepted for THIS turn while it was reserved but
+        # not yet launched is inherited, never erased, the loop then cancels at its first check.
         with self._span_lock:
             self._interrupt_gate_open = False
             if self._interrupt_pending:
                 self._interrupt_pending = False
             else:
                 self._interrupt.clear()
-        self._post_apply_failure = None
-        self._gateway_failure = None
+        self._clear_tool_failures()
         self._workspace_recovery_paths = ()
         with self._steer_lock:
             self._steer_queue.clear()
         self._open_turn(turn_id)
 
-        # D15: persist the turn's query configuration and wrap the provider so every request/response
+        # Persist the turn's query configuration and wrap the provider so every request/response
         # pair crosses the model-I/O boundaries. A persistence refusal ends the turn before any
-        # provider call (outbound DB failure sends nothing -- D05 parity with the Claude journal).
+        # provider call (outbound DB failure sends nothing, parity with the Claude journal).
         if self._model_io is not None:
             try:
                 provider = self._model_io.begin_turn(provider, turn_id, {
@@ -167,7 +180,7 @@ class LocalLLMAdapterTurnsPart:
         iterations = 0
         thinking_parts: list[str] = []
         thinking_bytes = 0
-        # ARC-033: the display fragments of the CURRENT streaming model call; reset per call so an
+        # The display fragments of the CURRENT streaming model call; reset per call so an
         # interrupted or failed call reports exactly what the user already saw of that reply.
         partial_parts: list[str] = []
 
@@ -223,10 +236,10 @@ class LocalLLMAdapterTurnsPart:
                                  payload_extra={"iterations": iterations, "mid_stream": True})
                 return {"status": "CANCELED", "turn_id": turn_id, "iterations": iterations,
                         **partial_extra()}
-            except Exception as error:  # noqa: BLE001 -- any provider failure ends the turn terminally
+            except Exception as error:  # noqa: BLE001 (any provider failure ends the turn terminally)
                 error_type = type(error).__name__
                 if self._interrupt.is_set():
-                    # UIX-027/ARC-033: the user requested this stop; a stream that then dies or times
+                    # The user requested this stop; a stream that then dies or times
                     # out closes canceled with its accumulated partial, never as a backend failure.
                     self._close_turn(turn_id, "close_canceled", status="interrupt",
                                      payload_extra={"iterations": iterations, "mid_stream": True,
@@ -247,7 +260,7 @@ class LocalLLMAdapterTurnsPart:
                 return {"status": "FAILED", "code": failure_code, "turn_id": turn_id,
                         "iterations": iterations, "error_type": error_type, **partial_extra()}
 
-            # (4) EVERY model call counts (parse failures included) -- the ceiling is on model calls.
+            # (4) EVERY model call counts (parse failures included), the ceiling is on model calls.
             iterations += 1
             response = resp if isinstance(resp, Mapping) else {"text": str(resp)}
             text = response.get("text", "")
@@ -308,10 +321,10 @@ class LocalLLMAdapterTurnsPart:
                                 "iterations": iterations, **partial_extra()}
                     name = call["name"]
                     if name not in CANONICAL_TOOL_NAMES:
-                        denial = json.dumps({
+                        denial = json_text({
                             "status": "DENIED", "tool": name,
                             "code": "DENIED_TOOL_UNSUPPORTED", "fatal": False,
-                        }, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+                        }, sort_keys=True, separators=(",", ":"))
                         messages.append({
                             "role": "tool", "tool_call_id": call["id"],
                             "name": name, "content": denial,
@@ -375,14 +388,14 @@ class LocalLLMAdapterTurnsPart:
             known_gateway_tool = self._gateway_mode and self._backend_flags["tools"] \
                 and name in CANONICAL_TOOL_NAMES
             if spec is None and not known_gateway_tool:
-                # Unknown tool: no decide(), no spans -- correct and re-prompt with the tool list.
+                # Unknown tool: no decide(), no spans. Correct and re-prompt with the tool list.
                 available = ", ".join(CANONICAL_TOOL_NAMES if self._gateway_mode else self._tools.keys()) \
                     or "(none)"
                 messages.append({"role": "user", "content": (
                     f"Unknown tool {name!r}. Available tools: {available}. Reply with one JSON object.")})
                 continue
 
-            # F5: a stop requested while the reply streamed or parsed must not launch another tool;
+            # A stop requested while the reply streamed or parsed must not launch another tool;
             # the turn closes canceled here instead of after one full tool execution.
             if self._interrupt.is_set():
                 self._close_turn(turn_id, "close_canceled", status="interrupt",
@@ -391,7 +404,7 @@ class LocalLLMAdapterTurnsPart:
                         **partial_extra()}
 
             # A canonical tool reaches the one provider-neutral gateway policy/broker/mutation path.
-            # Explicit legacy ToolSpecs keep the pre-v5 hermetic/dispatch seam unchanged.
+            # Explicit legacy ToolSpecs keep the hermetic/dispatch seam unchanged.
             if known_gateway_tool:
                 self._run_gateway_tool(turn_id, name, args, messages)
                 if self._gateway_failure is not None:
@@ -405,7 +418,7 @@ class LocalLLMAdapterTurnsPart:
                         "status": "FAILED", "code": code, "turn_id": turn_id,
                         "iterations": iterations,
                     }
-            else:
+            elif spec is not None:
                 self._run_gated_tool(turn_id, spec, name, args, messages)
             if self._post_apply_failure is not None:
                 failure_code = str(self._post_apply_failure.get("code") or DENIED_PARTIAL_APPLY)

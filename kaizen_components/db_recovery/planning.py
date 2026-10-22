@@ -1,28 +1,31 @@
-"""Assemble the canonical, hash-confirmable restore plan (plan task 2.2; CLAUDE F-18, CODEX R-02).
+"""Assemble the canonical, hash-confirmable restore plan.
 
-The plan is the whole of K4's read phase: it names one confined backup directory, proves the bytes
+The plan is the whole of the restore's read phase: it names one confined backup directory, proves the bytes
 in it are the bytes the manifest hashed, classifies the schema they carry against this engine,
 proves nothing is holding the databases it would replace, gives every corpus exactly one
 disposition, and ends with a ``plan_sha256`` the apply phase demands back unchanged.
 
 Three properties make that hash worth demanding. It is canonical, so the order keys happen to be
-written in cannot change it. It is derived only from bytes on disk and engine constants -- no clock,
-no machine path, no pid on the applicable path -- so re-planning the same backup reproduces it
+written in cannot change it. It is derived only from bytes on disk and engine constants (no clock,
+no machine path, no pid on the applicable path) so re-planning the same backup reproduces it
 exactly. And ``operations`` is emitted only when the plan is applicable: a plan that cannot run
 proposes nothing, so apply never has to decide which of a blocked plan's steps were still safe.
 """
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .. import paths
 from ..db_schema import MIGRATION_ID, SCHEMA_VERSION
 from ..denials import KaizenDenied
 from ..hashing import utc_text_hash
-from . import process_absence, verification
+from . import process_absence, verification, spec_bundles
 from .backup_root import SIDECAR_SUFFIXES, resolve_backup_dir, rooted, stale_sidecars
 
 PLAN_VERSION = 1
@@ -32,9 +35,8 @@ def plan_sha256(plan: dict[str, Any]) -> str:
     """The plan's confirmation hash, ignoring its own self-referential field.
 
     ``utc_text_hash`` is byte-for-byte the canonical JSON the skill-management plan/confirm idiom
-    uses (``support_scripts/skill_management/core.py:102-116``) -- sorted keys, no whitespace,
-    UTF-8 -- so the two confirmation surfaces cannot drift, and ``kaizen_components`` takes no
-    dependency on ``support_scripts`` to get it.
+    uses (``kaizen_components/skill_management/core.py``), sorted keys, no whitespace,
+    UTF-8, so the two confirmation surfaces cannot drift.
     """
     return utc_text_hash({key: value for key, value in plan.items() if key != "plan_sha256"})
 
@@ -43,10 +45,10 @@ def plan_sha256(plan: dict[str, Any]) -> str:
 class RestoreTargets:
     """Every root a restore plan reads or would write, passed in rather than looked up.
 
-    ``paths.DB_PATH`` and friends resolve against the process-global ``REPO_ROOT`` bound from the
-    environment at import time, so a planner that read them could not be exercised in process
-    without aiming at the live data plane. Taking them as arguments is what lets the deterministic
-    half of K4 run as ordinary fast tests.
+    ``paths.DB_PATH`` and friends are process-global anchors bound from the environment at import
+    time, so a planner that read them could not be exercised in process without aiming at the live
+    data plane. Taking them as arguments is what lets the deterministic half of the restore run as
+    ordinary fast tests; ``current`` is the one place that reads them.
     """
 
     repo_root: Path
@@ -58,20 +60,24 @@ class RestoreTargets:
     supervisor_pidfile: Path
 
     @classmethod
-    def from_repo_root(cls, repo_root: str | os.PathLike[str]) -> RestoreTargets:
-        """Derive the standard workspace layout beneath one root."""
-        root = Path(os.path.realpath(repo_root))
+    def current(cls) -> RestoreTargets:
+        """The targets of this process's data plane, read from the path anchors when called.
+
+        The control database, its backups and the vector shards sit in the data root's record
+        folder, the vector funnels and the supervisor in the data root's runtime folder, and the
+        tool root is the base that stored shard paths are relative to.
+        """
         return cls(
-            repo_root=root,
-            backups_root=root / "AI" / "db" / "backups",
+            repo_root=Path(os.path.realpath(paths.TOOL_ROOT)),
+            backups_root=paths.BACKUP_ROOT,
             # Beside the backups rather than inside one: a backup directory is immutable evidence,
             # and an apply that wrote its rescue copy into the artefact it is restoring FROM would
             # change the thing whose hashes it just verified.
-            rescue_root=root / "AI" / "db" / "restore-rescue",
-            target_db=root / "AI" / "db" / "kaizen.db",
-            vectors_root=root / "AI" / "db" / "vectors",
-            vector_runtime_root=root / "AI" / "runtime" / "orchestration" / "vector",
-            supervisor_pidfile=root / "AI" / "runtime" / "orchestration" / "runtime" / "supervisor.pid",
+            rescue_root=paths.DB_PATH.parent / "restore-rescue",
+            target_db=paths.DB_PATH,
+            vectors_root=paths.VECTORS_ROOT,
+            vector_runtime_root=paths.PROJECT_RUNTIME_ROOT / "orchestration" / "vector",
+            supervisor_pidfile=paths.PROJECT_RUNTIME_ROOT / "orchestration" / "runtime" / "supervisor.pid",
         )
 
 
@@ -104,10 +110,10 @@ def _shard_dispositions(
     """Give every corpus exactly one of restore, quarantine, omit, rebuild.
 
     ``restore`` installs a verified copy. ``quarantine`` refuses to install one that failed
-    verification and leaves it exactly where it is -- a backup is evidence, and renaming it would
-    destroy the artefact a later forensic pass needs -- while marking the corpus for rebuild.
+    verification and leaves it exactly where it is (a backup is evidence, and renaming it would
+    destroy the artefact a later forensic pass needs) while marking the corpus for rebuild.
     ``rebuild`` covers a corpus the backup never captured but whose derived data exists or was
-    explicitly recorded unrecoverable (ARC-051: shard content is derived, so rebuilding is always
+    explicitly recorded unrecoverable (KAI-314: shard content is derived, so rebuilding is always
     available). ``omit`` is the corpus with nothing on either side, where the correct action is none.
     """
     entries = {
@@ -170,7 +176,7 @@ def _corpora_to_prove_quiet(targets: RestoreTargets,
     The backup's own corpus list is not enough. Apply replaces the control database in which every
     corpus's registry row lives, so a funnel live for a corpus the TARGET workspace has and the
     backup does not would be orphaned by the swap. The target's published funnel directories answer
-    that without opening the target control database -- which a restore may not assume is readable,
+    that without opening the target control database, which a restore may not assume is readable,
     since being unreadable is the usual reason a restore is happening.
     """
     named = {str(record["corpus_id"]) for record in dispositions}
@@ -182,18 +188,20 @@ def _corpora_to_prove_quiet(targets: RestoreTargets,
 
 
 def _operations(control_source: str, target_db: str,
-                dispositions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                dispositions: list[dict[str, Any]], specifications: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The exact ordered work an apply would do. Order is the contract, not a rendering choice.
 
     ``clear-sidecars`` precedes each replacement rather than following it, and the ordering is a
     correctness requirement rather than a preference. A write-ahead log left beside a name while a
     different database is renamed onto that name is a log SQLite may try to recover into bytes it
-    was never written for. Clearing first -- after the log has been folded into the file it belongs
-    to -- means no window exists in which that pairing is on disk at all.
+    was never written for. Clearing first (after the log has been folded into the file it belongs
+    to) means no window exists in which that pairing is on disk at all.
     """
     sidecars = list(SIDECAR_SUFFIXES)
     operations: list[dict[str, Any]] = [
         {"op": "rescue-snapshot", "target": target_db},
+        *[{"op": "install-specification", "source": item["source"], "target": item["target"]}
+          for item in specifications],
         {"op": "clear-sidecars", "target": target_db, "suffixes": sidecars},
         {"op": "replace-control", "source": control_source, "target": target_db},
     ]
@@ -229,9 +237,9 @@ def plan_restore(raw_backup: object, *, targets: RestoreTargets) -> dict[str, An
         raise KaizenDenied(
             "DENIED_RESTORE_MANIFEST_MALFORMED",
             {
-                "backup_dir": str(backup_dir),
-                "reason": "the manifest lists no control database",
-                "required_action": "restore from a backup whose manifest names its control database",
+                "backup_dir": paths.shown_path(backup_dir),
+                "reason": word('core.manage.restore.planning.control_absent'),
+                "required_action": word('core.manage.restore.planning.manifest_control'),
             },
             exit_code=2,
         )
@@ -240,6 +248,13 @@ def plan_restore(raw_backup: object, *, targets: RestoreTargets) -> dict[str, An
     schema = verification.classify_schema(verification.read_schema_stamp(control_snapshot))
     corpora = verification.read_corpora(control_snapshot) if control_check["verified"] else []
     dispositions, blockers = _shard_dispositions(targets, backup_dir, manifest, corpora)
+    specifications = []
+    if control_check["verified"]:
+        try:
+            specifications = spec_bundles.plan_spec_bundles(targets, backup_dir, manifest, control_snapshot)
+        except (KaizenDenied, OSError, ValueError, TypeError, KeyError) as error:
+            reason = error.fields.get("reason", error.code) if isinstance(error, KaizenDenied) else paths.shown_error(error)
+            blockers.append(_blocker("DENIED_RESTORE_DESIGN_SPEC", "design_specs", reason))
 
     absence = {
         "engine": process_absence.engine_absence(targets.supervisor_pidfile),
@@ -291,7 +306,6 @@ def plan_restore(raw_backup: object, *, targets: RestoreTargets) -> dict[str, An
         "plan_version": PLAN_VERSION,
         "engine": {"schema_version": SCHEMA_VERSION, "migration_id": MIGRATION_ID},
         "backup_dir": rooted(targets.repo_root, backup_dir),
-        "manifest_version": manifest.get("version"),
         "manifest_sha256": manifest_sha256,
         "target_db": target_db,
         "control": {
@@ -306,7 +320,8 @@ def plan_restore(raw_backup: object, *, targets: RestoreTargets) -> dict[str, An
         "schema": schema,
         "process_absence": absence,
         "shards": dispositions,
-        "operations": _operations(control_source, target_db, dispositions) if applicable else [],
+        "specifications": specifications,
+        "operations": _operations(control_source, target_db, dispositions, specifications) if applicable else [],
         "blockers": blockers,
         "applicable": applicable,
     }

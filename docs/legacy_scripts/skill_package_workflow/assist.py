@@ -37,6 +37,10 @@ from skill_package_prompt_base import (
     json,
     re,
 )
+from skill_package_prompt_support import (
+    RunEntry,
+    SessionEntry,
+)
 # ---- Optional copy-paste LLM-assist loop ------------------------------------
 def read_pasted_block(expect_json: bool = False) -> str:
     """Read a pasted reply and return its text, finishing the way users paste.

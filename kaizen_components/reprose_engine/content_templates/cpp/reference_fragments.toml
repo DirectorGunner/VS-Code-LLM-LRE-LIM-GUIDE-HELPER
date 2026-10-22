@@ -1,0 +1,153 @@
+schema_version = 1
+
+[[rules]]
+id = "cpp.reference.labeled_callable"
+revision = 1
+description = "Preserve a typed callable signature followed by a documentation label."
+rationale = "Parameter declarations remain source syntax when a reference omits the return type."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''\b[A-Za-z_][A-Za-z0-9_:]*\([^()\r\n]*\b[A-Za-z_][A-Za-z0-9_:<>]*[ \t]*[&*]+[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\)(?=[ \t]+\[)'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.signature"
+reason = "Keep the callable identifier and typed parameters exact."
+[[rules.fixtures]]
+name = "reference_parameter"
+input = "MakeKey(Value... values, KeyType& output) [required] Computes a grouping key."
+protected = ["MakeKey(Value... values, KeyType& output)"]
+rewrite = ["Computes a grouping key."]
+[[rules.fixtures]]
+name = "pointer_parameter"
+input = "ReadItem(int index, RecordType* output) [optional] Reads one record."
+protected = ["ReadItem(int index, RecordType* output)"]
+rewrite = ["Reads one record."]
+[[rules.fixtures]]
+name = "prose_call"
+input = "Read(value) [guide](guide.md) explains the operation."
+protected = []
+rewrite = ["explains the operation."]
+
+[[rules]]
+id = "cpp.reference.linked_type_qualifier"
+revision = 1
+description = "Preserve language qualifiers directly preceding a linked type."
+rationale = "Link formatting must not detach a declaration qualifier from its type."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''\b(?:const|volatile|typename)[ \t]*(?=\[[A-Za-z_][A-Za-z0-9_:]*\]\()'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.qualifier"
+reason = "The qualifier is part of a typed declaration."
+[[rules.fixtures]]
+name = "compact"
+input = "const[Record](types/record.md)"
+protected = ["const"]
+[[rules.fixtures]]
+name = "spaced"
+input = "typename [Item](#item)"
+protected = ["typename "]
+[[rules.fixtures]]
+name = "prose"
+input = "The const qualifier restricts modification."
+protected = []
+rewrite = ["The const qualifier restricts modification."]
+
+[[rules]]
+id = "cpp.reference.variable_declaration"
+revision = 1
+description = "Preserve a variable declaration followed by member access on that variable."
+rationale = "A type, declarator, semicolon, and repeated member-access receiver identify an embedded example."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''\b(?:const[ \t]+)?[A-Z](?:[A-Z]|[a-z0-9]+[A-Z])[A-Za-z0-9_:]*(?:[ \t]*[&*])?[ \t]+(?P<variable>[A-Za-z_][A-Za-z0-9_]*)[ \t]*;(?=[ \t]*(?P=variable)(?:\.|->))'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.variable_declaration"
+reason = "The type and variable identifier are executable example syntax."
+[[rules.fixtures]]
+name = "mixed_case_type"
+input = "Create the state: PropertyBag bag; bag.Add(values); then add properties."
+protected = ["PropertyBag bag;"]
+rewrite = ["then add properties."]
+[[rules.fixtures]]
+name = "prefixed_type"
+input = "ZRecord record; record.Read();"
+protected = ["ZRecord record;"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Read the instructions; then continue."
+protected = []
+rewrite = ["Read the instructions; then continue."]
+[[rules.fixtures]]
+name = "named_prose_subject"
+input = "Store properties in the NodeMemory block; allocate enough space."
+protected = []
+rewrite = ["Store properties in the NodeMemory block; allocate enough space."]
+
+[[rules]]
+id = "cpp.reference.example_declarator"
+revision = 1
+description = "Preserve a variable declaration introduced as an example."
+rationale = "An example label and a terminated typed declarator establish code context."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''\b(?:[Ee]xample(?: [Uu]sage)?|[Ff]or example):[ \t]*(?P<declaration>(?:u?int(?:8|16|32|64)(?:_t)?|void|bool|float|double|[A-Z](?:[A-Z]|[a-z0-9]+[A-Z])[A-Za-z0-9_:]*)[ \t]*[*&]?[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*;)'''
+capture = "declaration"
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.variable_declaration"
+reason = "Preserve the example's type and variable identifier."
+[[rules.fixtures]]
+name = "object"
+input = "A buffer owns samples. Example: SampleBuffer buffer;"
+protected = ["SampleBuffer buffer;"]
+rewrite = ["A buffer owns samples."]
+[[rules.fixtures]]
+name = "scalar"
+input = "Example usage: int16 sample;"
+protected = ["int16 sample;"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Read the NodeMemory block; then continue."
+protected = []
+rewrite = ["Read the NodeMemory block; then continue."]
+
+[[rules]]
+id = "cpp.reference.template_type_inventory"
+revision = 1
+description = "Preserve template-type references in a derived-type inventory."
+rationale = "Generated inventories may contain damaged Markdown delimiters around otherwise recognizable type expressions."
+[rules.scope]
+containers = ["line"]
+heading = "(?i)^derived (?:classes|types)$"
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern = '''[ \t]*\[\*?\[?[A-Za-z_][A-Za-z0-9_]*<[^\r\n]+[)\]*][ \t]*'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.type_inventory"
+reason = "The inventory entry is a literal type reference."
+[[rules.fixtures]]
+name = "reference"
+input = "[Callable< Return Class::*, Args... >](types/callable)*](types/other)"
+protected = ["[Callable< Return Class::*, Args... >](types/callable)*](types/other)"]
+[rules.fixtures.context]
+heading = "Derived Classes"
+[[rules.fixtures]]
+name = "narrative"
+input = "The derived types implement this interface."
+protected = []
+rewrite = ["The derived types implement this interface."]
+[rules.fixtures.context]
+heading = "Derived Classes"

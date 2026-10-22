@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Mapping, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..session_receipts import turn_request_sha256
 from ..supervisor_core import (
     KaizenDenied,
@@ -14,6 +17,13 @@ from ..supervisor_core import (
     time,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.session_drive_support import DrivenSession, TurnReservation
+    from kaizen_components.orchestration.writer_lease_support import WriterClaim
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
+
 
 #: A receipt refusal reaching the launch path means a racer owns this request's one durable effect.
 #: The conversation itself is healthy, so these two codes roll the turn back to idle rather than
@@ -21,9 +31,9 @@ from ..supervisor_core import (
 RECEIPT_CONFLICT_CODES = ("DENIED_CLIENT_REQUEST_IN_PROGRESS", "DENIED_CLIENT_REQUEST_REPLAYED")
 
 
-class SupervisorTurnLaunchPart:
+class SupervisorTurnLaunchPart(SupervisorShared):
     def _settle_prelaunch_interrupt(self, session: DrivenSession) -> None:
-        """F5: the reserved turn rolled back before launch; settle an accepted interrupt truthfully
+        """The reserved turn rolled back before launch; settle an accepted interrupt truthfully
         so it neither lingers set nor cancels a later unrelated turn."""
         settle = getattr(session.adapter, "settle_interrupt_gate", None)
         if not callable(settle):
@@ -33,7 +43,7 @@ class SupervisorTurnLaunchPart:
                 self.log(
                     f"pre-launch interrupt settled with its rolled-back turn ({session.agent_run_id})",
                 )
-        except Exception:  # noqa: BLE001 -- settling is bookkeeping; the denial still returns
+        except Exception:  # noqa: BLE001 (settling is bookkeeping; the denial still returns)
             pass
 
     def _reserve_driven_turn(
@@ -48,11 +58,10 @@ class SupervisorTurnLaunchPart:
         if state_denial is not None:
             return None, None, self._turn_denial(session, state_denial)
         assert reservation is not None
-        # F5: interrupts are accepted the moment the state is running; open the pre-launch gate so an
+        # Interrupts are accepted the moment the state is running; open the pre-launch gate so an
         # interrupt landing anywhere in the reservation-to-start_turn span survives (or settles).
         self._open_interrupt_gate(session.adapter)
 
-        request_claim = owned_claim
         if session.permission_mode not in _SOURCE_WRITER_MODES:
             return reservation, None, None
 
@@ -83,6 +92,8 @@ class SupervisorTurnLaunchPart:
             self._settle_prelaunch_interrupt(session)
             self._writer_lease.require_recovery("preowned writer claim was not bound to its request session")
             return None, None, self._writer_lease.recovery_denial()
+        else:
+            request_claim = owned_claim
 
         writer_denial = self._writer_lease.verify(
             request_claim.claim_id, agent_run_id=session.agent_run_id,
@@ -134,7 +145,7 @@ class SupervisorTurnLaunchPart:
             )
             return {**self._writer_lease.recovery_denial(), "agent_run_id": session.agent_run_id,
                     "turn_state": TURN_TERMINAL}
-        # F5: an interrupt accepted while this turn was reserved has nothing left to cancel; settle it
+        # An interrupt accepted while this turn was reserved has nothing left to cancel; settle it
         # truthfully with the rollback so it cannot cancel a later turn.
         self._settle_prelaunch_interrupt(session)
         return dict(denial)
@@ -158,7 +169,7 @@ class SupervisorTurnLaunchPart:
     ) -> dict[str, Any]:
         """Persist the raw user prompt and launch its adapter worker; either consume the supplied pre-reserved reservation/claims/prepared attachments or reserve/stage them here, while adapter_prompt is the model-only continuation text."""
 
-        # UIX-035: the same turn:<agent_run_id> scope the _handle_session_turn entry uses, so the
+        # The same turn:<agent_run_id> scope the _handle_session_turn entry uses, so the
         # composer status strip sees one continuous per-run step trail from envelope through backend.
         run_scope = f"turn:{session.agent_run_id}"
         if not turn_reserved:
@@ -192,7 +203,7 @@ class SupervisorTurnLaunchPart:
                 request_claim,
                 {
                     "status": "DENIED", "code": "DENIED_WORKSPACE_RECOVERY_REQUIRED",
-                    "required_action": "restart the daemon before retrying the turn",
+                    "required_action": word('runtime.orchestration.supervision.required_action.restart_daemon_retrying_turn'),
                 },
                 workflow_relaunch_latch_id=workflow_relaunch_latch_id,
             )
@@ -201,15 +212,15 @@ class SupervisorTurnLaunchPart:
                 self._artifact_cache.add_image_reference(
                     [item["artifact_ref"] for item in turn_artifacts.attachments], session.session_id,
                 )
-            except Exception as error:  # noqa: BLE001 -- committed turn must terminalize truthfully
+            except Exception as error:  # noqa: BLE001 (committed turn must terminalize truthfully)
                 self._clear_adapter_attachments(session.adapter)
                 if bool(getattr(error, "rollback_unproven", False)):
                     self._writer_lease.require_recovery("image retention metadata rollback was unproven")
                 raise
-        # ARC-068: a turn's initial authoritative record effect is this user chat_message, so its
-        # receipt claim commits in the SAME transaction -- before the worker below can submit anything
+        # A turn's initial authoritative record effect is this user chat_message, so its
+        # receipt claim commits in the SAME transaction, before the worker below can submit anything
         # to the vendor. ``receipt_claimed`` is set by session/start and by the resume path, which
-        # already claimed the request alongside their C1/T5; claiming again would refuse their own turn.
+        # already claimed the request alongside their session/run; claiming again would refuse their own turn.
         try:
             self._record_chat_message(
                 session.agent_run_id, "user", prompt,
@@ -218,14 +229,14 @@ class SupervisorTurnLaunchPart:
                 session_id=session.session_id,
                 receipt=None if receipt_claimed or not client_request_id else {
                     "client_request_id": client_request_id,
-                    "request_sha256": turn_request_sha256(session.agent_run_id, prompt),
+                    "request_sha256": turn_request_sha256(session.session_id, prompt),
                 },
             )
         except KaizenDenied as denied:
             if denied.code not in RECEIPT_CONFLICT_CODES:
                 raise
             # The claim lost to a racer, so the chat_message rolled back with it and this turn produced
-            # nothing. The conversation itself is healthy -- the winner owns the effect -- so return it
+            # nothing. The conversation itself is healthy (the winner owns the effect) so return it
             # to idle rather than terminalizing a run that is about to answer someone.
             from ..adapters import TurnResult
 
@@ -259,14 +270,14 @@ class SupervisorTurnLaunchPart:
                 correlation_id=stream_turn_id or result.vendor_turn_id,
             )
             # Durable vendor resume key (continuation across daemon restarts): first-writer-wins on the
-            # C1 row; bookkeeping only, never fails the turn.
+            # session row; bookkeeping only, never fails the turn.
             vendor_root = getattr(session.adapter, "vendor_session_id", None)
             if vendor_root:
                 try:
-                    from ... import session_records
+                    from ...session_record_store.records_and_timeline import set_vendor_session_root
 
-                    session_records.set_vendor_session_root(session.session_id, str(vendor_root))
-                except Exception as error:  # noqa: BLE001 -- bookkeeping must not affect the turn
+                    set_vendor_session_root(session.session_id, str(vendor_root))
+                except Exception as error:  # noqa: BLE001 (bookkeeping must not affect the turn)
                     self.log(f"vendor-root persistence failed ({session.session_id}): {type(error).__name__}")
             return TurnResult(
                 status=result.status,
@@ -278,7 +289,7 @@ class SupervisorTurnLaunchPart:
             )
 
         def record_partial(result: Any) -> None:
-            """Persist an interrupted/failed turn's accumulated partial reply durably (ARC-033)."""
+            """Persist an interrupted/failed turn's accumulated partial reply durably."""
             stream_turn_id = session.complete_delta_turn()
             self._record_chat_message(
                 session.agent_run_id,
@@ -294,7 +305,7 @@ class SupervisorTurnLaunchPart:
             if getattr(result, "status", None) == "OK":
                 self._record_completed_workflow_relaunch_proof(driven)
             driven.clear_workflow_relaunch()
-            # D-v7-04: a governed turn links to its task ledger (one W2 row per turn, engine-written).
+            # A governed turn links to its task ledger (one task ledger row per turn, engine-written).
             from ..governed_mode import record_turn_ledger
 
             record_turn_ledger(
@@ -304,7 +315,7 @@ class SupervisorTurnLaunchPart:
             )
             return self._writer_turn_finally(driven, result, termination_proven)
 
-        # UIX-017: bracket the worker's actual model generation so the strip advances off backend-dispatch
+        # Bracket the worker's actual model generation so the strip advances off backend-dispatch
         # the instant the backend is handed the prompt, and lands a terminal generation label when output
         # is complete. The timer is captured on start and consumed on finish; both run on the worker thread.
         generation_timer: dict[str, float] = {}
@@ -337,7 +348,7 @@ class SupervisorTurnLaunchPart:
         )
         session.thread = thread
         # Backend request dispatch: starting the worker thread is the synchronous hand-off to the model
-        # backend; the turn thread streams T6 events and the finalization stage lands from _finalize_driven.
+        # backend; the turn thread streams events and the finalization stage lands from _finalize_driven.
         dispatch_started = self._stage_start(run_scope, "backend-dispatch")
         try:
             thread.start()

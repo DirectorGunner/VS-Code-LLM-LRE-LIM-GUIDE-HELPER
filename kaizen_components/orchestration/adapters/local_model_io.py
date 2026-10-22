@@ -1,12 +1,11 @@
-"""DB-first D15 model-I/O binding for the in-process local-LLM adapter.
+"""DB-first model-I/O binding for the in-process local-LLM adapter.
 
-The Claude worker journals through a chunked out-of-process ACK protocol (claude_model_io.py); the
-local adapter runs in-process, so this binder calls :class:`ModelIOStore` directly with the same
-boundary vocabulary. Per turn: one outbound ``query_configuration`` (the resolved local turn
+The local adapter runs in-process, so this binder calls :class:`ModelIOStore` directly with the
+model-I/O boundary vocabulary. Per turn: one outbound ``query_configuration`` (the resolved local turn
 envelope; ``context_sha256`` hashes its exact canonical bytes), one outbound ``user_message`` per
 provider chat call (the exact request envelope, prepared before the HTTP send), and one inbound
 ``sdk_message`` per complete provider response (committed before any parsing or reuse). Payloads are
-``sdk-json-v1`` with a self-describing ``{"provider": "local_llm"}`` envelope key (D-v7-09).
+``sdk-json-v1`` with a self-describing ``{"provider": "local_llm"}`` envelope key.
 Kaizen-owned Ollama and llama.cpp transports additionally commit exact raw wire occurrences through
 the existing :class:`ProviderIOStore` before parsing or display.
 
@@ -24,11 +23,11 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from kaizen_components.language_text import word
 from ...denials import KaizenDenied
 from ...backends.openai_compat import STREAM_FRAME_CHECKPOINT
 from ..model_io_protocol import canonical_json_bytes
 from ..provider_io_protocol import validate_provider_event
-from ..provider_io_store import ProviderIOStore
 
 PROVIDER_TAG = "local_llm"
 WIRE_CAPTURE_MARKER = "_kaizen_exact_wire_capture_v1"
@@ -38,14 +37,14 @@ LOCAL_PROVIDER_TARGETS = {
     "llama_cpp": ("llama-cpp", "llama.cpp"),
 }
 
-# ARC-033 stream coalescing: flush buffered raw fragments as one committed inbound occurrence when
+# Stream coalescing: flush buffered raw fragments as one committed inbound occurrence when
 # either bound trips, so an interrupted run keeps its arrived content without per-token writes.
 STREAM_FLUSH_BYTES = 8 * 1024
 STREAM_FLUSH_SECONDS = 2.0
 
 
 class LocalModelIOPersistenceError(Exception):
-    """A required D15 persistence boundary failed; the provider call must not proceed."""
+    """A required model-I/O persistence boundary failed; the provider call must not proceed."""
 
     def __init__(self, cause: Exception) -> None:
         """Retain the denial cause without exposing payload bytes in the message."""
@@ -66,8 +65,8 @@ class LocalProviderIOPersistenceError(Exception):
 class LocalModelIOBinder:
     """Own exact local-turn model-I/O persistence over a directly bound :class:`ModelIOStore`.
 
-    Bound once per driven run via ``LocalLLMAdapter.bind_model_io``; ``session_id`` resolves lazily
-    through ``session_id_getter`` because the supervisor binds the C1 session after construction.
+    Bound once per direct-driven run via ``LocalLLMAdapter.bind_model_io``; ``session_id`` resolves lazily
+    through ``session_id_getter`` because the supervisor binds the Kaizen session after construction.
     All mutating paths are lock-guarded: the turn loop thread persists boundaries while ``kill()``
     or interrupt-driven closes may settle the same turn from another thread.
     """
@@ -97,16 +96,16 @@ class LocalModelIOBinder:
             raise LocalProviderIOPersistenceError(
                 KaizenDenied(
                     "DENIED_PROVIDER_TARGET_MISMATCH",
-                    {"required_action": "bind one exact Ollama or llama.cpp target and transport"},
+                    {"required_action": word('runtime.orchestration.adapters.required_action.bind_exact_ollama_llama')},
                     exit_code=1,
                 ),
             )
         self._provider_target_id = provider_target_id
         self._transport_id = transport_id
         self._provider_id = identity[1] if identity is not None else None
-        self._provider_io_store = (
-            provider_io_store if provider_io_store is not None else ProviderIOStore()
-        ) if identity is not None else None
+        # Only an injected test double provides a provider-capture store, so
+        # production capture reports not-ready.
+        self._provider_io_store = provider_io_store if identity is not None else None
         self._lock = threading.RLock()
         # Per-turn state: the query_configuration ack plus every unsettled user_message ack.
         self._turn_config_ack: dict[str, dict[str, Any]] = {}
@@ -179,7 +178,7 @@ class LocalModelIOBinder:
             try:
                 if ack.get("delivery_state") == "accepted":
                     self._transition(ack, "committed")
-            except Exception as error:  # noqa: BLE001 -- settle is best-effort; recovery sweeps the rest
+            except Exception as error:  # noqa: BLE001 (settle is best-effort; recovery sweeps the rest)
                 self._log(f"model-io settle failed: {getattr(error, 'cause_code', type(error).__name__)}")
 
     # --- provider-call boundaries ----------------------------------------------------------------
@@ -209,7 +208,7 @@ class LocalModelIOBinder:
         """Advance the call's outbound row ``accepted`` and commit its inbound ``sdk_message``.
 
         Runs after the provider returned and BEFORE the response is parsed, displayed, or reused
-        (D05 parity): a persistence failure here raises and terminalizes the turn instead of
+        (parity with the Claude journal): a persistence failure here raises and terminalizes the turn instead of
         publishing unrecorded model output.
         """
         session_id = self._require_session()
@@ -250,7 +249,7 @@ class LocalModelIOBinder:
             raise LocalProviderIOPersistenceError(
                 KaizenDenied(
                     "DENIED_PROVIDER_TARGET_MISMATCH",
-                    {"required_action": "bind the exact local provider target before capture"},
+                    {"required_action": word('runtime.orchestration.adapters.required_action.bind_exact_local_provider')},
                     exit_code=1,
                 ),
             )
@@ -269,7 +268,7 @@ class LocalModelIOBinder:
             raise LocalProviderIOPersistenceError(
                 KaizenDenied(
                     "DENIED_PROVIDER_EVENT_INVALID",
-                    {"required_action": "capture one supported exact local wire occurrence"},
+                    {"required_action": word('runtime.orchestration.adapters.required_action.capture_supported_exact_local')},
                     exit_code=1,
                 ),
             )
@@ -299,7 +298,7 @@ class LocalModelIOBinder:
 
     def commit_stream_chunks(self, turn_id: str, call_index: int, flush_index: int,
                              chunks: list[str]) -> None:
-        """Commit one coalesced batch of raw stream fragments as an inbound occurrence (ARC-033).
+        """Commit one coalesced batch of raw stream fragments as an inbound occurrence.
 
         Deterministic per (turn, call, flush) source ids make exact retries idempotent; a failure
         raises so the stream aborts instead of displaying content the record layer refused.
@@ -326,7 +325,7 @@ class LocalModelIOBinder:
         """Terminalize an in-flight outbound occurrence ``uncertain`` after a provider failure."""
         try:
             self._transition(dict(call["ack"]), "uncertain")
-        except Exception as error:  # noqa: BLE001 -- recovery must not mask the provider failure
+        except Exception as error:  # noqa: BLE001 (recovery must not mask the provider failure)
             self._log(f"model-io uncertain transition failed: {type(error).__name__}")
 
     def _accept_call(self, call: Mapping[str, Any]) -> dict[str, Any]:
@@ -361,7 +360,7 @@ class LocalModelIOBinder:
 
 
 class _BoundProvider:
-    """The chat provider wrapped for one turn: every call crosses the D15 boundaries in order."""
+    """The chat provider wrapped for one turn: every call crosses the model-I/O boundaries in order."""
 
     def __init__(self, binder: LocalModelIOBinder, inner: Callable[..., dict[str, Any]],
                  turn_id: str) -> None:
@@ -374,7 +373,7 @@ class _BoundProvider:
             and binder.captures_provider_wire
         )
         # Expose stream_chat only when the inner provider proves it (start_turn feature-detects).
-        inner_stream = getattr(inner, "stream_chat", None)
+        inner_stream: Callable[..., dict[str, Any]] | None = getattr(inner, "stream_chat", None)
         if callable(inner_stream):
             self.stream_chat = self._make_stream_chat(inner_stream)
 
@@ -398,7 +397,7 @@ class _BoundProvider:
         return response
 
     def _make_stream_chat(self, inner_stream: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
-        """Wrap the streaming entrypoint with the same boundary discipline plus ARC-033 chunk flushes."""
+        """Wrap the streaming entrypoint with the same boundary discipline plus chunk flushes."""
 
         def stream_chat(messages: Any, on_delta: Callable[[str], None], **opts: Any) -> dict[str, Any]:
             """Persist outbound, coalesce-commit arriving fragments, commit the complete response."""
@@ -482,7 +481,7 @@ class _StreamPersister:
         try:
             if self._fragments:
                 self._flush()
-        except Exception:  # noqa: BLE001 -- the abort path already carries the primary failure
+        except Exception:  # noqa: BLE001 (the abort path already carries the primary failure)
             pass
 
     def _flush(self) -> None:

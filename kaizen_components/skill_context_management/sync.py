@@ -2,35 +2,42 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word, flag as language_flag
+
 from ..skill_context_support import (
     KaizenDenied,
-    json,
     new_id,
     now,
     utc_text_hash,
     write_tx,
 )
+from ..paths import DATA_ROOT
+from ..skill_management.links import link_parity
 from .planning import (
     _plan,
     _read_current_rows,
     _require_context_tables,
     _verify_current_integrity,
 )
-from ..legacy_test_rows import product_row_flag
 def context_sync(args: Any) -> dict[str, Any]:
-    """SK6: build a read-only plan, or atomically apply that exact recomputed plan."""
-    is_test = product_row_flag(args)
+    """Build a read-only plan, or atomically apply that exact recomputed plan."""
     action = str(getattr(args, "action", None) or "plan").strip().lower()
     if action not in {"plan", "apply"}:
         raise KaizenDenied(
             "DENIED_SKILL_CONTEXT_ACTION_INVALID",
-            {"action": action, "allowed": ["plan", "apply"], "required_action": "pass --action plan|apply"},
+            {"action": action, "allowed": ["plan", "apply"], "required_action": word('runtime.manage.adapters.skills.sync_action',
+                field_action=word('field.action'), value_plan=word('choice.plan_action.plan'),
+                value_apply=word('choice.plan_action.apply'), flag_input_json=language_flag('--input_json'))},
             exit_code=2,
         )
     plan, _root = _plan(args)
     public_plan = {key: value for key, value in plan.items() if key != "records"}
+    parity = link_parity(DATA_ROOT, plan["hosts"])
     if action == "plan":
-        return {"status": "OK", "action": "plan", **public_plan, "writes": 0}
+        return {"status": "OK", "action": "plan", **public_plan, "link_parity": parity, "writes": 0}
 
     confirmed = str(getattr(args, "confirm_plan", None) or "").strip().lower()
     if not confirmed:
@@ -38,7 +45,9 @@ def context_sync(args: Any) -> dict[str, Any]:
             "DENIED_SKILL_CONTEXT_CONFIRM_REQUIRED",
             {
                 "plan_sha256": plan["plan_sha256"],
-                "required_action": "re-run apply with --confirm-plan <plan_sha256>",
+                "required_action": word('runtime.manage.adapters.skills.sync_confirm',
+                    value_apply=word('choice.plan_action.apply'), field_confirm_plan=word('field.confirm_plan'),
+                    flag_input_json=language_flag('--input_json')),
             },
             exit_code=2,
         )
@@ -48,7 +57,7 @@ def context_sync(args: Any) -> dict[str, Any]:
             {
                 "confirmed_plan_sha256": confirmed,
                 "observed_plan_sha256": plan["plan_sha256"],
-                "required_action": "inspect the recomputed plan and confirm its current hash",
+                "required_action": word('runtime.manage.adapters.skills.sync_mismatch'),
             },
             exit_code=2,
         )
@@ -80,7 +89,7 @@ def context_sync(args: Any) -> dict[str, Any]:
                 "changes": {"added": 0, "updated": 0, "retired": 0},
             }
         old_rows = {row[1]: row[-1] for row in current_contexts}
-        conn.execute("UPDATE skill_context_syncs SET is_current = 0 WHERE is_current = 1 AND is_test = 0")
+        conn.execute("UPDATE skill_context_syncs SET is_current = 0 WHERE is_current = 1")
         sync_hash = utc_text_hash(
             {
                 "status": "complete",
@@ -89,13 +98,12 @@ def context_sync(args: Any) -> dict[str, Any]:
                 "skill_count": plan["skill_count"],
                 "surface_count": plan["surface_count"],
                 "hosts": plan["hosts"],
-                "is_test": bool(is_test),
             }
         )
         conn.execute(
             "INSERT INTO skill_context_syncs "
             "(id, created_at, completed_at, status, plan_hash, inventory_hash, skill_count, surface_count, "
-            "hosts_json, is_current, summary, content_hash, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "hosts_json, is_current, summary, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 sync_id,
                 created,
@@ -105,11 +113,10 @@ def context_sync(args: Any) -> dict[str, Any]:
                 plan["inventory_hash"],
                 plan["skill_count"],
                 plan["surface_count"],
-                json.dumps(plan["hosts"], separators=(",", ":")),
+                json_text(plan["hosts"], separators=(",", ":")),
                 1,
                 "Validated skill context snapshot applied.",
                 sync_hash,
-                is_test,
             ),
         )
         current_hashes: dict[str, str] = {}
@@ -118,20 +125,19 @@ def context_sync(args: Any) -> dict[str, Any]:
             current_hashes[record["name"]] = record["content_hash"]
             conn.execute(
                 "INSERT INTO skill_contexts "
-                "(id, sync_id, skill_name, description, covers_json, skill_md_relpath, skill_sha256, "
+                "(id, sync_id, skill_name, description, skill_md_relpath, skill_sha256, "
                 "package_sha256, validation_status, validation_errors_json, publication_status, "
-                "publication_reason, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "publication_reason, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     context_id,
                     sync_id,
                     record["name"],
                     record["description"],
-                    json.dumps(record["covers"], ensure_ascii=False, separators=(",", ":")),
                     record["skill_md_relpath"],
                     record["skill_sha256"],
                     record["package_sha256"],
                     record["validation_status"],
-                    json.dumps(record["validation_errors"], ensure_ascii=False, separators=(",", ":")),
+                    json_text(record["validation_errors"], separators=(",", ":")),
                     record["publication_status"],
                     record["publication_reason"],
                     record["content_hash"],
@@ -140,8 +146,8 @@ def context_sync(args: Any) -> dict[str, Any]:
             for surface in record["surfaces"]:
                 conn.execute(
                     "INSERT INTO skill_context_surfaces "
-                    "(id, context_id, host, surface_relpath, path_kind, validation_status, policy_state, "
-                    "content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "(id, context_id, host, surface_relpath, path_kind, validation_status, "
+                    "content_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         new_id("sksf"),
                         context_id,
@@ -149,7 +155,6 @@ def context_sync(args: Any) -> dict[str, Any]:
                         surface["surface_relpath"],
                         surface["path_kind"],
                         surface["validation_status"],
-                        surface["policy_state"],
                         surface["content_hash"],
                     ),
                 )
@@ -165,7 +170,7 @@ def context_sync(args: Any) -> dict[str, Any]:
         events = [(kind, name, {}) for kind, names in changes.items() for name in names]
         events.append(("snapshot_applied", None, {key: len(value) for key, value in changes.items()}))
         for event_type, skill_name, payload in events:
-            payload_text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+            payload_text = json_text(payload, sort_keys=True, separators=(",", ":"))
             summary = f"Skill context {event_type.replace('_', ' ')}."
             conn.execute(
                 "INSERT INTO skill_context_events "
@@ -199,6 +204,7 @@ def context_sync(args: Any) -> dict[str, Any]:
         "inventory_hash": plan["inventory_hash"],
         "skill_count": plan["skill_count"],
         "surface_count": plan["surface_count"],
+        "link_parity": parity,
         "no_op": outcome["no_op"],
         "changes": outcome["changes"],
     }

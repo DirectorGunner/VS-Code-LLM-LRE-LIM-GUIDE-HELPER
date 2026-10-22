@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "kind": "reprose-author-contract",
+  "output": {
+    "exact_top_level_keys": [
+      "patches"
+    ],
+    "exact_patch_keys": [
+      "span_id",
+      "replacement_text"
+    ],
+    "one_patch_per_span": true,
+    "ordered_as_assigned": true,
+    "single_line_ascii": true,
+    "leading_or_trailing_whitespace": false
+  },
+  "preserve": [
+    "meaning, force, negation, modality, conditions, defaults, direction, ownership, lifetime, and threading",
+    "every identifier, number, flag, path, quoted literal, API name, and protected token, in the same count and relative order",
+    "the publication marker of a published document, exactly once and unaltered",
+    "for a table cell span, the leading label word, the enclosing punctuation, and the cell boundary"
+  ],
+  "forbid": [
+    "altering links, link targets, Markdown structure, tables, headings, signatures, inline code, fenced code, declarations, or functional syntax",
+    "rewriting a span whose text is functional code rather than narrative",
+    "adding a fact, characterization, or qualifier the span's source does not state",
+    "stating a fact about anything other than what this span's source states",
+    "restating an immutable token inside either half of a split span",
+    "introducing a pipe character or a newline into a table cell replacement"
+  ],
+  "require": [
+    "keep every source-verbatim run over the spans you write in one sentence or cell below verbatim_run_words",
+    "read the complete rendered join when immutable syntax separates adjacent prose spans, and author both halves as one sentence before dividing them at the token",
+    "repair every deterministic rejection and every prelint warning before requesting acceptance",
+    "run the prelint check against the current packet and the attempt in the same authoring turn, and rerun it until it exits successfully"
+  ],
+  "thresholds": {
+    "verbatim_run_words": 13,
+    "repeat_word_run": 3,
+    "low_diversity_window": 16,
+    "low_diversity_max_unique_ratio": 0.3,
+    "low_diversity_min_dominant_ratio": 0.35
+  },
+  "critical_token_kinds": [
+    "inline_code",
+    "html_code",
+    "link_label",
+    "link_target",
+    "reference_id",
+    "user_defined_literal",
+    "quoted_literal",
+    "html_entity",
+    "command_switch",
+    "path",
+    "numeric_literal",
+    "version",
+    "numeric_composite",
+    "ordinal_numeric",
+    "alphanumeric_technical",
+    "numeric_unit",
+    "default_literal",
+    "operator_signature",
+    "identifier",
+    "call_identifier",
+    "documentation_control",
+    "documentation_command",
+    "documentation_tag",
+    "operator_symbol"
+  ]
+}

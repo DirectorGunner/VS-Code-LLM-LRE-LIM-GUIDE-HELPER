@@ -1,0 +1,378 @@
+schema_version = 1
+
+[[rules]]
+id = "common.rust.use_declaration"
+revision = 1
+description = "Preserve a whole line that is a use, extern crate or module declaration."
+rationale = "A use path, an extern crate or a module declaration names items and modules, whatever the crate."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:pub(?:[ \t]*\([^()\r\n]*\))?[ \t]+)?
+(?:
+  use[ \t]+(?:::)?(?:[A-Za-z_][\w]*|\{[^;\r\n]*\})(?:::(?:[A-Za-z_][\w]*|\*|\{[^;\r\n]*\}))*+
+  (?:[ \t]+as[ \t]+[A-Za-z_][\w]*)?
+| extern[ \t]+crate[ \t]+[A-Za-z_][\w]*(?:[ \t]+as[ \t]+[A-Za-z_][\w]*)?
+| mod[ \t]+[A-Za-z_][\w]*
+)
+[ \t]*;[ \t]*(?://[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "rust.use"
+reason = "Paths, imported names and aliases must remain exact."
+[[rules.fixtures]]
+name = "grouped"
+input = "use crate::shapes::{Circle, Square};"
+protected = ["use crate::shapes::{Circle, Square};"]
+[[rules.fixtures]]
+name = "glob"
+input = "pub use self::render::*;"
+protected = ["pub use self::render::*;"]
+[[rules.fixtures]]
+name = "alias"
+input = "    use super::config::Settings as Config; // shared settings"
+protected = ["    use super::config::Settings as Config; // shared settings"]
+[[rules.fixtures]]
+name = "extern_crate"
+input = "extern crate geometry;"
+protected = ["extern crate geometry;"]
+[[rules.fixtures]]
+name = "module"
+input = "pub(crate) mod parser;"
+protected = ["pub(crate) mod parser;"]
+[[rules.fixtures]]
+name = "mixed"
+input = "use crate::shapes; then call the constructor"
+protected = []
+rewrite = ["use crate::shapes; then call the constructor"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Use the shapes module before drawing."
+protected = []
+rewrite = ["Use the shapes module before drawing."]
+
+[[rules]]
+id = "common.rust.function_header"
+revision = 1
+description = "Preserve a whole line that is a function signature."
+rationale = "The fn keyword, its qualifiers, name, generics, parameters and return type define code structure."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:pub(?:[ \t]*\([^()\r\n]*\))?[ \t]+)?(?:(?:const|async|unsafe|default)[ \t]+)*+
+(?:extern[ \t]+(?:"[^"\r\n]*"[ \t]+)?)?
+fn[ \t]+[A-Za-z_][\w]*[ \t]*(?:<(?:->|[^<>\r\n]|<(?:->|[^<>\r\n]|<(?:->|[^<>\r\n])*+>)*+>)*+>)?+[ \t]*
+\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+(?:[ \t]*(?:->|where[ \t])[^{;\r\n]*+)?+[ \t]*(?:\{[^\r\n]*|;)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "rust.definition"
+reason = "A signature must keep its name, parameters and return type exact."
+[[rules.fixtures]]
+name = "generic"
+input = "pub fn parse<T: FromStr>(input: &str) -> Result<T, Error> {"
+protected = ["pub fn parse<T: FromStr>(input: &str) -> Result<T, Error> {"]
+[[rules.fixtures]]
+name = "async_method"
+input = "    async fn fetch(&self, id: u64) -> Option<Record>;"
+protected = ["    async fn fetch(&self, id: u64) -> Option<Record>;"]
+[[rules.fixtures]]
+name = "plain"
+input = "fn main() {"
+protected = ["fn main() {"]
+[[rules.fixtures]]
+name = "mixed"
+input = "fn main() runs before every other function"
+protected = []
+rewrite = ["fn main() runs before every other function"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Define the main function before the others."
+protected = []
+rewrite = ["Define the main function before the others."]
+
+[[rules]]
+id = "common.rust.item_header"
+revision = 1
+description = "Preserve a whole line that declares a struct, enum, union, trait, impl, type alias, constant or macro."
+rationale = "An item keyword with its name, generics, bounds and opening brace or terminator defines code structure."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:pub(?:[ \t]*\([^()\r\n]*\))?[ \t]+)?(?:unsafe[ \t]+)?
+(?:
+  (?:struct|enum|union|trait)[ \t]+[A-Za-z_][\w]*
+  (?:<(?:->|[^<>\r\n]|<(?:->|[^<>\r\n]|<(?:->|[^<>\r\n])*+>)*+>)*+>)?+
+  (?:[ \t]*(?::|where[ \t])[^{;()\r\n]*+)?+
+  [ \t]*(?:\{[^\r\n]*|;|\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)[ \t]*;)
+| impl(?:[ \t]*<(?:->|[^<>\r\n]|<(?:->|[^<>\r\n]|<(?:->|[^<>\r\n])*+>)*+>)*+>)?+[ \t]+[^{;\r\n]++\{[^\r\n]*
+| type[ \t]+[A-Za-z_][\w]*(?:<(?:->|[^<>\r\n]|<(?:->|[^<>\r\n])*+>)*+>)?+[ \t]*=[^;\r\n]++;
+| (?:const|static(?:[ \t]+mut)?)[ \t]+[A-Za-z_][\w]*[ \t]*:[^=;\r\n]++=[^;\r\n]++;
+| macro_rules![ \t]*[A-Za-z_][\w]*[ \t]*\{[^\r\n]*
+)
+[ \t]*(?://[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "rust.definition"
+reason = "An item header must keep its name, generics and delimiters exact."
+[[rules.fixtures]]
+name = "struct"
+input = "pub struct Point<T> {"
+protected = ["pub struct Point<T> {"]
+[[rules.fixtures]]
+name = "tuple_struct"
+input = "struct Meters(f64);"
+protected = ["struct Meters(f64);"]
+[[rules.fixtures]]
+name = "trait"
+input = "pub trait Shape: Display {"
+protected = ["pub trait Shape: Display {"]
+[[rules.fixtures]]
+name = "impl"
+input = "impl<T: Clone> Shape for Circle<T> {"
+protected = ["impl<T: Clone> Shape for Circle<T> {"]
+[[rules.fixtures]]
+name = "constant"
+input = "const MAX_ITEMS: usize = 64;"
+protected = ["const MAX_ITEMS: usize = 64;"]
+[[rules.fixtures]]
+name = "mixed"
+input = "struct Point holds two coordinates"
+protected = []
+rewrite = ["struct Point holds two coordinates"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Implement the shape trait for every circle."
+protected = []
+rewrite = ["Implement the shape trait for every circle."]
+
+[[rules]]
+id = "common.rust.let_statement"
+revision = 1
+description = "Preserve a whole line that is a let statement."
+rationale = "A let keyword, pattern, optional type and value and a semicolon form a statement, whatever the names."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*let[ \t]+(?:mut[ \t]+)?
+(?:[A-Za-z_][\w]*|\([^()\r\n]*\)|\[[^\[\]\r\n]*\]
+  |[A-Z][\w]*(?:::[A-Za-z_][\w]*)*+[ \t]*(?:\([^()\r\n]*\)|\{[^{}\r\n]*\}))
+(?:[ \t]*:[^=;\r\n]*+)?+
+(?:[ \t]*=(?!=)(?:[^;{\r\n]|\{[^{}\r\n]*+\})*+)?+
+[ \t]*;[ \t]*(?://[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "rust.statement"
+reason = "A let statement must keep its pattern, type and value exact."
+[[rules.fixtures]]
+name = "typed"
+input = "let mut items: Vec<Item> = Vec::new();"
+protected = ["let mut items: Vec<Item> = Vec::new();"]
+[[rules.fixtures]]
+name = "tuple"
+input = "    let (width, height) = frame.size();"
+protected = ["    let (width, height) = frame.size();"]
+[[rules.fixtures]]
+name = "let_else"
+input = "let Some(value) = input else { return; };"
+protected = ["let Some(value) = input else { return; };"]
+[[rules.fixtures]]
+name = "mixed"
+input = "let total = 0 before the loop starts"
+protected = []
+rewrite = ["let total = 0 before the loop starts"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Let the total start at zero."
+protected = []
+rewrite = ["Let the total start at zero."]
+
+[[rules]]
+id = "common.rust.block_line"
+revision = 1
+description = "Preserve a whole line that opens an if, while, for, match, loop or unsafe block."
+rationale = "A control keyword with its condition or pattern before an opening brace is code, whatever it tests."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:\}[ \t]*)?
+(?:
+  (?:if|while)[ \t]+[^{;\r\n]+?
+| else(?:[ \t]+if[ \t]+[^{;\r\n]+?)?
+| for[ \t]+(?=[^{;\r\n]*[ \t]in[ \t])[^{;\r\n]+?
+| match[ \t]+[^{;\r\n]+?
+| loop | unsafe
+)
+[ \t]*\{[ \t]*(?://[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "rust.block"
+reason = "A block line must keep its keyword, condition and brace exact."
+[[rules.fixtures]]
+name = "if_let"
+input = "if let Some(item) = items.first() {"
+protected = ["if let Some(item) = items.first() {"]
+[[rules.fixtures]]
+name = "for_loop"
+input = "    for (index, item) in items.iter().enumerate() {"
+protected = ["    for (index, item) in items.iter().enumerate() {"]
+[[rules.fixtures]]
+name = "match"
+input = "match command {"
+protected = ["match command {"]
+[[rules.fixtures]]
+name = "else"
+input = "} else {"
+protected = ["} else {"]
+[[rules.fixtures]]
+name = "mixed"
+input = "match command { then handle each case"
+protected = []
+rewrite = ["match command { then handle each case"]
+[[rules.fixtures]]
+name = "narrative"
+input = "for each item in the list, check the value."
+protected = []
+rewrite = ["for each item in the list, check the value."]
+
+[[rules]]
+id = "common.rust.attribute"
+revision = 1
+description = "Preserve a whole line that is an outer or inner attribute."
+rationale = "A hash and a bracketed path with optional arguments annotate the item below it, whatever the attribute."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*\#!?\[[A-Za-z_][\w]*(?:::[A-Za-z_][\w]*)*
+(?:\((?:[^()\r\n]|\([^()\r\n]*+\))*+\)|[ \t]*=[ \t]*[^\]\r\n]+)?\][ \t]*
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "rust.attribute"
+reason = "An attribute must keep its path and arguments exact."
+[[rules.fixtures]]
+name = "derive"
+input = "#[derive(Debug, Clone, PartialEq)]"
+protected = ["#[derive(Debug, Clone, PartialEq)]"]
+[[rules.fixtures]]
+name = "inner"
+input = "#![allow(dead_code)]"
+protected = ["#![allow(dead_code)]"]
+[[rules.fixtures]]
+name = "nested"
+input = '#[cfg(all(test, feature = "fast"))]'
+protected = ['#[cfg(all(test, feature = "fast"))]']
+[[rules.fixtures]]
+name = "mixed"
+input = "#[test] marks the function as a test"
+protected = []
+rewrite = ["#[test] marks the function as a test"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Mark each test with the test attribute."
+protected = []
+rewrite = ["Mark each test with the test attribute."]
+
+[[rules]]
+id = "common.rust.macro_call"
+revision = 1
+description = "Preserve a macro invocation inside prose."
+rationale = "A snake case name, an exclamation mark and a delimited token tree invoke a macro, whatever the macro."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![\w!])[a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)*!
+(?:\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+ |\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]*+\])*+\](?!\()
+ |\{[^{}\r\n]*+\})
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "rust.macro"
+reason = "The macro name and its token tree must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = 'Print with println!("{} items", count) before returning.'
+protected = ['println!("{} items", count)']
+rewrite = ["before returning."]
+[[rules.fixtures]]
+name = "vector"
+input = "Build the list with vec![1, 2, 3] first."
+protected = ["vec![1, 2, 3]"]
+rewrite = ["Build the list with", "first."]
+[[rules.fixtures]]
+name = "image_link"
+input = "See it![diagram](flow.png) below."
+protected = []
+rewrite = ["See it![diagram](flow.png) below."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Wow! (That was quick.)"
+protected = []
+rewrite = ["Wow! (That was quick.)"]
+
+[[rules]]
+id = "common.rust.path_call"
+revision = 1
+description = "Preserve a call through a path with double colons inside prose."
+rationale = "A path of double colons, an optional turbofish and an argument list is call syntax, whatever the type."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![\w:])[A-Za-z_][\w]*(?:::[A-Za-z_][\w]*)++(?:::<[^<>\r\n]*>)?
+\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "rust.call"
+reason = "The path, generic arguments and call arguments must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = "Create it with Vec::with_capacity(16) when the size is known."
+protected = ["Vec::with_capacity(16)"]
+rewrite = ["when the size is known."]
+[[rules.fixtures]]
+name = "turbofish"
+input = "Parse it with str::parse::<u32>(text) first."
+protected = ["str::parse::<u32>(text)"]
+rewrite = ["first."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Use the scope operator :: (two colons) between names."
+protected = []
+rewrite = ["Use the scope operator :: (two colons) between names."]

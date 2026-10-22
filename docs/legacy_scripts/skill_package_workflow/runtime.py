@@ -42,6 +42,7 @@ from skill_package_prompt_base import (
     subprocess,
     sys,
     wintypes,
+    OrderedDict,
 )
 def pip_install(package: str) -> bool:
     """Install one package into the active interpreter with pip."""

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from ....paths import shown_error
 from ..codex_support import (
     APPROVAL_METHOD,
     AUTH_REFRESH_METHOD,
@@ -24,8 +27,13 @@ from ..codex_support import (
     policy,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters.codex_shared import CodexAdapterShared
+else:
+    CodexAdapterShared = object
 
-class CodexAdapterProtocolPart:
+
+class CodexAdapterProtocolPart(CodexAdapterShared):
 
     def _handle_disconnect(self) -> None:
         """(confirmed) marks the RPC channel disconnected (unless intentionally closing) and wakes any turn waiter so run_turn returns CODEX_CHILD_EXITED."""
@@ -39,14 +47,14 @@ class CodexAdapterProtocolPart:
             self._turn_condition.notify_all()
 
     def _handle_notification(self, method: str, params: dict[str, Any]) -> None:
-        # Deltas + non-span notifications go to on_event only (T1 wiring later). Span-shaped
+        # Deltas + non-span notifications go to on_event only. Span-shaped
         # notifications drive the recorder.
         """(confirmed) dispatches vendor notifications (turn/item started/completed) to span open/close + final-text rendezvous; on_event sink receives all raw notifications first."""
         if self._event_cb is not None:
             try:
                 self._event_cb({"method": method, "params": params})
-            except Exception as error:  # noqa: BLE001 -- an event-sink bug must not affect the reader
-                self._log(f"on_event sink error: {error}")
+            except Exception as error:  # noqa: BLE001 (an event-sink bug must not affect the reader)
+                self._log(f"on_event sink error: {shown_error(error)}")
 
         if method == "turn/started":
             turn = params.get("turn") or {}
@@ -88,7 +96,7 @@ class CodexAdapterProtocolPart:
                 if was_open:
                     status = item.get("status")
                     marker = "close_fail" if status in ("declined", "failed", "aborted") else "close_ok"
-                    # received_decision/command_run echo the vendor's view of the approval reply --
+                    # received_decision/command_run echo the vendor's view of the approval reply:
                     # the wire-vocabulary regression guard (tests assert accept/decline arrived).
                     self._emit("subagent", marker, correlation_id=item_id,
                                summary="codex command item completed",
@@ -194,9 +202,9 @@ class CodexAdapterProtocolPart:
         if method == LEGACY_PATCH_APPROVAL_METHOD:
             return self._answer_file_change(params, legacy=True)
         if method == AUTH_REFRESH_METHOD:
-            self._emit("auth", "point", summary="codex auth-refresh server request (M14)",
+            self._emit("auth", "point", summary="codex auth-refresh server request",
                        payload={"method": method})
-            return {"error": {"code": -32000, "message": "auth refresh not serviced by adapter (M14)"}}
+            return {"error": {"code": -32000, "message": "auth refresh not serviced by adapter"}}
         self._log("codex: unknown server request denied safely")
         self._emit("transport", "point", summary="unknown codex server request denied safely",
                    payload={"method": method})

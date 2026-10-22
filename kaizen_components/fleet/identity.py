@@ -1,6 +1,6 @@
-"""Per-node identity + deterministic project id + node-tagged coord ids (v8 M9, plan §B.1).
+"""Per-node identity + deterministic project id + node-tagged coord ids.
 
-Machine-local, sync-excluded identity: ``node_identity.json`` lives in gitignored ``AI/db`` and is
+Machine-local, sync-excluded identity: ``node_identity.json`` lives in gitignored ``db`` and is
 sync-excluded BY CONSTRUCTION (only ``fleet.db`` ever syncs). ``project_id`` is a deterministic
 sha256-hex-16 derivation with a strict source precedence so every mirror of one project resolves the
 SAME id. ``coord_id`` folds the node id into the PK so LWW sync only ever merges DISTINCT rows.
@@ -18,9 +18,11 @@ import tempfile
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from typing import Any, TypeGuard
 
+from kaizen_components.json_text import json_text
 from .. import TOOL_VERSION
-from ..paths import NODE_IDENTITY_PATH, REPO_ROOT
+from ..paths import NODE_IDENTITY_PATH, TOOL_ROOT
 from . import net
 
 
@@ -54,7 +56,7 @@ def _atomic_write_identity(identity: dict) -> None:
     fd, temp_name = tempfile.mkstemp(prefix=NODE_IDENTITY_PATH.name + ".", suffix=".tmp", dir=NODE_IDENTITY_PATH.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(identity, indent=2) + "\n")
+            handle.write(json_text(identity, indent=2) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_name, NODE_IDENTITY_PATH)
@@ -72,7 +74,7 @@ def _identity_lock():
     lock_path = NODE_IDENTITY_PATH.with_name(NODE_IDENTITY_PATH.name + ".lock")
     with lock_path.open("a+b") as handle:
         if os.name == "nt":
-            import msvcrt  # noqa: PLC0415 -- platform-specific stdlib
+            import msvcrt  # noqa: PLC0415 (platform-specific stdlib)
 
             if handle.seek(0, os.SEEK_END) == 0:
                 handle.write(b"\0")
@@ -85,7 +87,7 @@ def _identity_lock():
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
         else:
-            import fcntl  # type: ignore[import-not-found]  # noqa: PLC0415 -- platform-specific stdlib
+            import fcntl  # type: ignore[import-not-found]  # noqa: PLC0415 (platform-specific stdlib)
 
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
             try:
@@ -127,7 +129,7 @@ def node_id() -> str:
     return load_or_mint_node_identity()["node_id"]
 
 
-def valid_project(value: object) -> bool:
+def valid_project(value: object) -> TypeGuard[dict[str, Any]]:
     """Return whether an identity carries a bounded persisted project projection."""
     if not isinstance(value, dict):
         return False
@@ -143,7 +145,7 @@ def valid_project(value: object) -> bool:
 
 
 def _git(*args: str) -> str | None:
-    """Run ``git <args>`` in REPO_ROOT; return stripped stdout, or None on any failure.
+    """Run ``git <args>`` in TOOL_ROOT; return stripped stdout, or None on any failure.
 
     git is optional: an absent binary, a non-repo cwd, or a non-zero exit all fall through so the
     next project_id source is tried (deterministic per clone even with no git)."""
@@ -153,7 +155,7 @@ def _git(*args: str) -> str | None:
     try:
         proc = subprocess.run(
             [exe, *args],
-            cwd=str(REPO_ROOT),
+            cwd=str(TOOL_ROOT),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -178,14 +180,14 @@ def _normalize_remote(url: str) -> str:
 def project_id() -> dict:
     """Deterministic ``{project_id, source}`` (sha256-hex-16). First hit wins:
 
-    1. committed ``AI/project.id`` file content (stripped) -- the explicit project marker;
+    1. committed ``project.id`` file content (stripped): the explicit project marker;
     2. normalized ``git remote.origin.url`` (lowercase, strip trailing ``.git`` / ``/``);
     3. root commit sha (``git rev-list --max-parents=0 HEAD`` first line);
-    4. fallback: resolved REPO_ROOT path string (still deterministic PER CLONE; source ``repo-path``).
+    4. fallback: resolved TOOL_ROOT path string (still deterministic PER CLONE; source ``repo-path``).
 
     Sources 2-3 use git via subprocess and fall through silently when git is unavailable, so a gitless
     scratch tree resolves via source 4 (never raises)."""
-    marker = REPO_ROOT / "AI" / "project.id"
+    marker = TOOL_ROOT / "project.id"
     if marker.is_file():
         try:
             content = marker.read_text(encoding="utf-8").strip()
@@ -204,7 +206,7 @@ def project_id() -> dict:
         if first:
             return {"project_id": _sha16(first), "source": "root-commit"}
 
-    return {"project_id": _sha16(str(REPO_ROOT.resolve())), "source": "repo-path"}
+    return {"project_id": _sha16(str(TOOL_ROOT.resolve())), "source": "repo-path"}
 
 
 def coord_id(prefix: str, node_id_value: str) -> str:

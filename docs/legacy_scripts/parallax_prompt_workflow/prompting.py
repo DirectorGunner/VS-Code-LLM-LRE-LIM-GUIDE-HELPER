@@ -13,6 +13,7 @@ from .log import (
 from parallax_prompt_support import (
     SKY_FORBIDDEN_DETAIL_WORDS,
     re,
+    HistoryEntry,
 )
 def truncate(value: str, width: int) -> str:
     """Shorten display text to a fixed width with an ellipsis."""

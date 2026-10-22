@@ -39,7 +39,7 @@ for ak_flag_name in AK_PLAN_ONLY AK_NO_PROGRESS AK_NO_NETWORK AK_NO_EXTERNAL AK_
   case "$ak_flag_value" in
     0|1) ;;
     *)
-      printf "ERROR: %s must be 0 or 1, got '%s'.\n" "$ak_flag_name" "$ak_flag_value" >&2
+      printf "$(ak_word 'common.bash.installer_common.message_001')" "$ak_flag_name" "$ak_flag_value" >&2
       return "$AK_EX_USAGE" 2>/dev/null || exit "$AK_EX_USAGE"
       ;;
   esac
@@ -57,7 +57,7 @@ ak_color_init
 
 ak_die() {
   # Optional second arg = exit code (defaults to 1; use the AK_EX_* codes for scripted callers).
-  printf 'ERROR: %s\n' "$1" >&2
+  printf "$(ak_word 'common.bash.installer_common.message_002')" "$1" >&2
   exit "${2:-1}"
 }
 
@@ -65,7 +65,17 @@ ak_step_skipped() {
   # Mark the current step user-skipped; ak_run_step reports SKIPPED instead of OK.
   AK_STEP_SKIPPED=1
   AK_STEP_SKIP_REASON="${1:-}"
-  [ -z "${1:-}" ] || printf 'Skipped: %s\n' "$1"
+  [ -z "${1:-}" ] || printf "$(ak_word 'common.bash.installer_common.message_003')" "${2:-$1}"
+}
+
+ak_step_skipped_owned() {
+  local key="$1" canonical selected
+  shift
+  ak_language_render reference "$key" "$@" || return $?
+  canonical="$AK_LANGUAGE_RESULT"
+  ak_language_render selected "$key" "$@" || return $?
+  selected="$AK_LANGUAGE_RESULT"
+  ak_step_skipped "$canonical" "$selected"
 }
 
 ak_step_obj() {
@@ -100,10 +110,10 @@ ak_init() {
     id="${entry%%|*}"
     name="${entry#*|}"
     AK_STEP_IDS+=("$id")
-    [ -n "$name" ] || ak_die "invalid empty setup step name for $id"
+    [ -n "$name" ] || ak_die "$(ak_word 'common.bash.installer_common.message_004' "$id")"
   done
-  AK_LOG_ROOT="$AK_DEVROOT/agent-kaizen-setup/logs"
-  AK_STATE_PATH="$AK_DEVROOT/agent-kaizen-setup/setup-state.json"
+  AK_LOG_ROOT="$AK_REPO_ROOT/setup/logs"
+  AK_STATE_PATH="$AK_REPO_ROOT/setup/state/setup-state.json"
   if [ "$AK_PLAN_ONLY" -eq 0 ] && [ "$AK_SELF_TEST" -eq 0 ]; then
     mkdir -p "$AK_LOG_ROOT"
   fi
@@ -135,17 +145,18 @@ ak_json_bool() {
 }
 
 ak_show_plan() {
-  printf '\n%s\n' "$AK_NAME"
-  printf '  RepoRoot: %s\n' "$AK_REPO_ROOT"
+  printf '\n%s\n' "$(ak_language_declared "${AK_LANGUAGE_NAME_KEY:-}" "$AK_NAME")"
+  printf "$(ak_word 'common.bash.installer_common.message_005')" "$AK_REPO_ROOT"
   printf '  DEVROOT : %s\n' "$AK_DEVROOT"
-  printf '  Logs    : %s\n\n' "$AK_LOG_ROOT"
-  printf 'Planned setup steps:\n'
+  printf "$(ak_word 'common.bash.installer_common.message_007')" "$AK_LOG_ROOT"
+  printf "$(ak_word 'common.bash.installer_common.message_008')"
   local total="${#AK_STEPS[@]}"
   [ "$total" -gt 0 ] || total=1
   local i entry name from to
   for ((i=0; i<${#AK_STEPS[@]}; i++)); do
     entry="${AK_STEPS[$i]}"
     name="${entry#*|}"
+    name="$(ak_language_step "${entry%%|*}" "$name")"
     from=$(( i * 100 / total ))
     to=$(( (i + 1) * 100 / total ))
     printf '%2d. %-58s %3d%% -> %3d%%\n' "$((i + 1))" "$name" "$from" "$to"
@@ -183,7 +194,7 @@ ak_write_plan_json() {
     printf '  ]\n'
     printf '}\n'
   } > "$path"
-  printf 'Plan JSON written: %s\n' "$path"
+  printf "$(ak_word 'common.bash.installer_common.message_018')" "$path"
 }
 
 ak_save_state() {
@@ -220,7 +231,7 @@ ak_progress() {
     FAILED) c="$AK_C_ERR" ;;
     working) c="$AK_C_WARN" ;;
   esac
-  printf '[%3d%%] [%d/%d] %s%s%s: %s\n' "$pct" "$step" "$total" "$c" "$status" "$AK_C_RESET" "$name" >&2
+  printf '[%3d%%] [%d/%d] %s%s%s: %s\n' "$pct" "$step" "$total" "$c" "$(ak_language_status "$status")" "$AK_C_RESET" "$(ak_language_step "${AK_LANGUAGE_ACTIVE_STEP_ID:-}" "$name")" >&2
 }
 
 ak_step_index() {
@@ -234,7 +245,7 @@ ak_step_index() {
       return
     fi
   done
-  printf 'ERROR: unregistered setup step id: %s\n' "$needle" >&2
+  printf "$(ak_word 'common.bash.installer_common.message_024')" "$needle" >&2
   return "$AK_EX_SOFTWARE"
 }
 
@@ -245,19 +256,20 @@ ak_run_step() {
   step_no="$(ak_step_index "$id")"
   AK_CURRENT_STEP="$step_no"
   AK_CURRENT_STEP_NAME="$name"
+  AK_LANGUAGE_ACTIVE_STEP_ID="$id"
   before=$(( step_no - 1 ))
   start="$(date +%s)"
   ak_progress "$before" "$step_no" "working" "$name"
-  printf '\n=== [%d/%d] %s ===\n' "$step_no" "${#AK_STEPS[@]}" "$name"
+  printf '\n=== [%d/%d] %s ===\n' "$step_no" "${#AK_STEPS[@]}" "$(ak_language_step "$id" "$name")"
   status="OK"
   reason=""
   AK_STEP_SKIPPED=0
   AK_STEP_SKIP_REASON=""
   if [ "$AK_PLAN_ONLY" -eq 1 ]; then
-    printf 'Plan-only: step not executed.\n'
+    printf "$(ak_word 'common.bash.installer_common.message_025')"
     status="PLAN"
   elif [ "$AK_SELF_TEST" -eq 1 ]; then
-    printf 'Self-test: validating step shape only; no external actions.\n'
+    printf "$(ak_word 'common.bash.installer_common.message_026')"
     status="SELFTEST"
   else
     if ! "$@"; then
@@ -281,13 +293,13 @@ ak_run_step() {
 
 ak_assert_external_allowed() {
   if [ "$AK_PLAN_ONLY" -eq 1 ] || [ "$AK_SELF_TEST" -eq 1 ] || [ "$AK_NO_EXTERNAL" -eq 1 ]; then
-    ak_die "External command blocked by installer safety mode: $*"
+    ak_die "$(ak_word 'common.bash.installer_common.message_027' "$*")"
   fi
 }
 
 ak_assert_network_allowed() {
   if [ "$AK_PLAN_ONLY" -eq 1 ] || [ "$AK_SELF_TEST" -eq 1 ] || [ "$AK_NO_NETWORK" -eq 1 ]; then
-    ak_die "Network request blocked by installer safety mode: $1"
+    ak_die "$(ak_word 'common.bash.installer_common.message_028' "$1")"
   fi
 }
 
@@ -320,7 +332,7 @@ ak_run() {
       *) break ;;
     esac
   done
-  [ $# -gt 0 ] || ak_die "ak_run called without a command"
+  [ $# -gt 0 ] || ak_die "$(ak_word 'common.bash.installer_common.command_required')"
   ak_assert_external_allowed "$@"
   local log start pid rc spinner frames elapsed
   log="$(ak_command_log_path "$1")"
@@ -333,7 +345,7 @@ ak_run() {
   if [ -n "$cwd" ]; then
     if [ ! -d "$cwd" ]; then
       printf 'ERROR: working directory does not exist: %s\nEXIT CODE: 111\n' "$cwd" >> "$log"
-      printf 'Command not started: working directory does not exist: %s. Log: %s\n' "$cwd" "$log" >&2
+      printf "$(ak_word 'common.bash.installer_common.message_034')" "$cwd" "$log" >&2
       return 111
     fi
     (cd "$cwd" && "$@" >> "$log" 2>&1) &
@@ -347,7 +359,7 @@ ak_run() {
     if [ "$AK_NO_PROGRESS" -eq 0 ]; then
       elapsed=$(( $(date +%s) - start ))
       spinner="${frames:$((elapsed % 4)):1}"
-      printf '\r[%s] step %d/%d elapsed %02d:%02d:%02d %s' "$spinner" "$AK_CURRENT_STEP" "${#AK_STEPS[@]}" "$((elapsed/3600))" "$(((elapsed/60)%60))" "$((elapsed%60))" "$AK_CURRENT_STEP_NAME" >&2
+      printf "$(ak_word 'common.bash.installer_common.message_035')" "$spinner" "$AK_CURRENT_STEP" "${#AK_STEPS[@]}" "$((elapsed/3600))" "$(((elapsed/60)%60))" "$((elapsed%60))" "$(ak_language_step "${AK_LANGUAGE_ACTIVE_STEP_ID:-}" "$AK_CURRENT_STEP_NAME")" >&2
     fi
     sleep 1
   done
@@ -356,11 +368,11 @@ ak_run() {
   printf '\nFINISHED: %s\nEXIT CODE: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$rc" >> "$log"
   [ "$AK_NO_PROGRESS" -eq 1 ] || printf '\n' >&2
   if [ "$rc" -ne 0 ]; then
-    printf 'Command failed with exit code %s. Log: %s\n' "$rc" "$log" >&2
+    printf "$(ak_word 'common.bash.installer_common.message_037')" "$rc" "$log" >&2
     ak_tail_log "$log" 12 >&2
     return "$rc"
   fi
-  printf '    command completed successfully. Log: %s\n' "$log"
+  printf "$(ak_word 'common.bash.installer_common.message_038')" "$log"
 }
 
 ak_sha256_file() {
@@ -385,181 +397,6 @@ ak_sha256_file() {
   printf '%s\n' "$digest"
 }
 
-ak_verify_shape() {
-  # Confirm an artifact's leading package magic and size floor (mirror of Test-AkDownloadedFile).
-  # An HTML error or redirect page served in place of the artifact fails here before it is trusted.
-  local path="$1" kind="${2:-}" min="${3:-1}" size magic
-  [ -f "$path" ] || return 1
-  size="$(wc -c < "$path" 2>/dev/null)" || size=0
-  size="${size//[[:space:]]/}"
-  case "$size" in ''|*[!0-9]*) size=0 ;; esac
-  [ "$size" -ge "$min" ] || return 1
-  [ -n "$kind" ] || return 0
-  magic="$(dd if="$path" bs=1 count=2 2>/dev/null)"
-  case "$kind" in
-    zip)   [ "$magic" = 'PK' ] || return 1 ;;   # wheels and archives
-    shell) [ "$magic" = '#!' ] || return 1 ;;   # scripts the installer executes
-    *) return 1 ;;
-  esac
-}
-
-ak_reject_download() {
-  # Move an artifact that failed verification out of the path any installer step reads, and emit
-  # where it went (mirror of Move-AkRejectedDownload). Retained content is the diagnosis evidence.
-  # The quarantine is named after the canonical destination, not the partial, so "no partial file
-  # survives" stays a checkable invariant and the retained file reads as a rejection.
-  local path="$1" base="$2" reason="$3" rejected
-  rejected="$base.rejected-$(date '+%Y%m%d-%H%M%S')-$$"
-  if mv -f "$path" "$rejected" 2>/dev/null; then
-    printf 'REJECTED DOWNLOAD: %s\n  reason: %s\n' "$rejected" "$reason" >&2
-    printf '%s' "$rejected"
-  else
-    rm -f "$path"
-    printf 'REJECTED DOWNLOAD: removed %s\n  reason: %s\n' "$path" "$reason" >&2
-    printf '(removed)'
-  fi
-}
-
-ak_download_record() { printf '%s.sha256' "$1"; }
-
-ak_record_download() {
-  # Declare the digest of the bytes this installer just promoted, beside the artifact it promoted.
-  # ARC-057 holds a transferred file to a SHA-256 that is *declared alongside it* and refuses
-  # anything whose declared hash does not recompute. An upstream rolling redirect declares nothing,
-  # so the first fetch cannot meet that standard -- but the installer becomes the declaring party the
-  # instant it promotes bytes into its own cache, and from then on the cache path meets it in full.
-  local out="$1" uri="$2" digest="$3" record
-  record="$(ak_download_record "$out")"
-  ( umask 077; printf 'sha256=%s\nuri=%s\n' "$digest" "$uri" > "$record" ) 2>/dev/null \
-    || printf 'WARNING: could not record the digest of %s; the next run re-fetches it.\n' "$out" >&2
-}
-
-ak_recorded_digest() {
-  # Emit the digest previously recorded for this cache path, or nothing when no usable record backs
-  # it. A record naming a different URI does not vouch for these bytes, and a malformed record
-  # vouches for nothing -- both are "no declaration", which makes the cache entry unusable rather
-  # than trusted.
-  local out="$1" uri="$2" record line digest='' recorded_uri=''
-  record="$(ak_download_record "$out")"
-  [ -f "$record" ] || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      sha256=*) digest="${line#sha256=}" ;;
-      uri=*) recorded_uri="${line#uri=}" ;;
-    esac
-  done < "$record"
-  [ "$recorded_uri" = "$uri" ] || return 1
-  digest="$(printf '%s' "$digest" | tr 'A-F' 'a-f')"
-  [ "${#digest}" -eq 64 ] || return 1
-  case "$digest" in *[!0-9a-f]*) return 1 ;; esac
-  printf '%s' "$digest"
-}
-
-ak_download() {
-  # Verified download (POSIX mirror of the Windows Invoke-AkDownload contract). Every artifact
-  # carries a verification basis: a pinned SHA-256, an expected package shape, or both -- an
-  # unverified artifact is never fetched. The transfer lands on a unique same-directory partial and
-  # is verified there, so only bytes that passed are atomically promoted to the cache path. Size
-  # and mere existence never accept an artifact, and neither does shape: a cached artifact is
-  # accepted only against a digest -- the caller's pin, or the one recorded at its own promotion.
-  # Usage: ak_download [--sha256 <64-hex>] [--shape zip|shell] [--min-bytes <n>] <uri> <out>
-  local sha256='' shape='' min=1
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --sha256) sha256="${2:-}"; shift 2 ;;
-      --shape) shape="${2:-}"; shift 2 ;;
-      --min-bytes) min="${2:-}"; shift 2 ;;
-      --) shift; break ;;
-      -*) ak_die "ak_download: unknown option: $1" "$AK_EX_USAGE" ;;
-      *) break ;;
-    esac
-  done
-  local uri="${1:-}" out="${2:-}"
-  [ -n "$uri" ] && [ -n "$out" ] || ak_die "ak_download requires a URI and an output path." "$AK_EX_USAGE"
-  case "$min" in ''|*[!0-9]*) ak_die "ak_download --min-bytes must be a whole number of bytes: $min" "$AK_EX_USAGE" ;; esac
-  if [ -n "$sha256" ]; then
-    sha256="$(printf '%s' "$sha256" | tr 'A-F' 'a-f')"
-    [ "${#sha256}" -eq 64 ] || ak_die "ak_download --sha256 must be 64 hexadecimal characters: $uri" "$AK_EX_USAGE"
-    case "$sha256" in
-      *[!0-9a-f]*) ak_die "ak_download --sha256 must be 64 hexadecimal characters: $uri" "$AK_EX_USAGE" ;;
-    esac
-  fi
-  case "$shape" in
-    ''|zip|shell) ;;
-    *) ak_die "ak_download --shape must be zip or shell: $shape" "$AK_EX_USAGE" ;;
-  esac
-  [ -n "$sha256" ] || [ -n "$shape" ] \
-    || ak_die "ak_download needs --sha256 <64-hex> or --shape <zip|shell> for $uri; an unverified artifact is never installed." "$AK_EX_USAGE"
-
-  local rejected='' cached='' expected='' observed='' partial='' rc=0
-  # Verify pillar: reuse a cached artifact only when it still passes the checks a fresh download
-  # must pass, and only against a declared digest. A digest that does not recompute is a rejected
-  # artifact, not a cache miss -- refetching it from the same URI would hide a substitution, so
-  # quarantine it and stop. A cache entry with no declaration behind it is not reused at all: it did
-  # not come from a verified promotion, so shape and size are all that could vouch for it, and those
-  # are exactly what "accepted because it exists and is big enough" already means.
-  if [ -f "$out" ]; then
-    if ak_verify_shape "$out" "$shape" "$min"; then
-      expected="$sha256"
-      [ -n "$expected" ] || expected="$(ak_recorded_digest "$out" "$uri" || true)"
-      if [ -n "$expected" ]; then
-        cached="$(ak_sha256_file "$out")" \
-          || ak_die "No SHA-256 tool (sha256sum, shasum, or openssl) is available to verify $out." "$AK_EX_UNAVAILABLE"
-        if [ "$cached" != "$expected" ]; then
-          rejected="$(ak_reject_download "$out" "$out" "cached SHA-256 mismatch (expected $expected, observed $cached)")"
-          ak_die "Cached download SHA-256 mismatch for $out: expected $expected, observed $cached. The cached artifact was quarantined at $rejected and nothing was installed from it. Re-run to fetch $uri again, or correct the expected hash." "$AK_EX_SOFTWARE"
-        fi
-        printf '%s already downloaded: %s\n' "$(basename "$out")" "$out"
-        return 0
-      fi
-      printf '%s carries no recorded digest, so its shape alone does not qualify it for reuse; re-fetching %s.\n' "$(basename "$out")" "$uri" >&2
-    fi
-  fi
-
-  ak_assert_network_allowed "$uri"
-  mkdir -p "$(dirname "$out")"
-  partial="$out.partial-$$-${RANDOM}${RANDOM}"
-  rm -f "$partial"
-  if command -v curl >/dev/null 2>&1; then
-    ak_run --note "Downloading with curl; percent and remaining bytes are shown when the server exposes a total." -- curl -L --fail --progress-bar -o "$partial" "$uri" || rc=$?
-  elif command -v wget >/dev/null 2>&1; then
-    ak_run --note "Downloading with wget; percent and remaining bytes are shown when the server exposes a total." -- wget -O "$partial" "$uri" || rc=$?
-  else
-    ak_die "Neither curl nor wget is available for download: $uri" "$AK_EX_UNAVAILABLE"
-  fi
-  if [ "$rc" -ne 0 ]; then
-    # An interrupted transfer leaves only the partial, which is discarded rather than promoted.
-    rm -f "$partial"
-    printf 'Download failed (exit %s); no partial artifact was promoted to %s.\n' "$rc" "$out" >&2
-    return "$rc"
-  fi
-
-  if ! ak_verify_shape "$partial" "$shape" "$min"; then
-    rejected="$(ak_reject_download "$partial" "$out" "downloaded artifact failed its ${shape:-size} check")"
-    ak_die "Downloaded artifact from $uri is not a valid ${shape:-artifact} of at least $min bytes; the server most likely returned an error or redirect page. Nothing was promoted to $out and the rejected download was retained at $rejected." "$AK_EX_SOFTWARE"
-  fi
-  if [ -n "$sha256" ]; then
-    observed="$(ak_sha256_file "$partial")" \
-      || ak_die "No SHA-256 tool (sha256sum, shasum, or openssl) is available to verify $partial." "$AK_EX_UNAVAILABLE"
-    if [ "$observed" != "$sha256" ]; then
-      rejected="$(ak_reject_download "$partial" "$out" "SHA-256 mismatch (expected $sha256, observed $observed)")"
-      ak_die "Download SHA-256 mismatch for $uri: expected $sha256, observed $observed. Nothing was promoted to $out and the rejected download was retained at $rejected. Confirm the URL and the expected hash, then re-run." "$AK_EX_SOFTWARE"
-    fi
-  fi
-  # Same-directory rename: the cache path only ever holds verified bytes.
-  mv -f "$partial" "$out" || ak_die "Could not promote the verified download to $out." "$AK_EX_SOFTWARE"
-  [ -n "$observed" ] || observed="$(ak_sha256_file "$out" || true)"
-  if [ -n "$observed" ]; then
-    # Reporting the digest is what makes an unpinnable artifact pinnable: an operator who wants a
-    # reproducible install pins the value this run observed rather than hunting for one upstream.
-    ak_record_download "$out" "$uri" "$observed"
-    printf '%s verified and cached: %s\n  sha256: %s\n' "$(basename "$out")" "$out" "$observed"
-  else
-    rm -f "$(ak_download_record "$out")"
-    printf '%s verified and cached: %s\n' "$(basename "$out")" "$out"
-    printf 'WARNING: no SHA-256 tool is available, so %s carries no recorded digest and the next run re-fetches it.\n' "$out" >&2
-  fi
-}
 
 ak_resolve_python() {
   local supplied="${1:-}"
@@ -579,11 +416,11 @@ ak_resolve_python() {
 # ---------------------------------------------------------------------------
 # User environment persistence (mirror of the Windows Add-AkPathEntry contract)
 # ---------------------------------------------------------------------------
-# A single generated file under DEVROOT holds all exports; each login shell rc
-# sources it via one managed line. Rewriting the file each call keeps entries
-# deduped and idempotent, and a warm re-run is a no-op.
+# A single generated file in the checkout's setup/state folder holds all exports,
+# KAIZEN among them; each login shell rc sources it via one managed line. Rewriting
+# the file each call keeps entries deduped and idempotent, and a warm re-run is a no-op.
 
-ak_env_file() { printf '%s/agent-kaizen-setup/env.sh' "$AK_DEVROOT"; }
+ak_env_file() { printf '%s/setup/state/env.sh' "$AK_REPO_ROOT"; }
 
 ak_shell_quote() {
   # Emit one POSIX-shell single-quoted word, including embedded quotes/newlines.
@@ -599,11 +436,14 @@ ak_write_env_file() {
   mkdir -p "$(dirname "$f")"
   {
     printf '# Generated by Agent Kaizen setup. Safe to delete; regenerated on the next setup run.\n'
+    printf 'export KAIZEN='
+    ak_shell_quote "$AK_REPO_ROOT"
+    printf '\n'
     for v in "${AK_ENV_VARS[@]:-}"; do
       [ -z "$v" ] && continue
       name="${v%%=*}"
       value="${v#*=}"
-      case "$name" in ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) ak_die "invalid persisted environment variable name: $name" "$AK_EX_USAGE" ;; esac
+      case "$name" in ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) ak_die "$(ak_word 'common.bash.installer_common.message_068' "$name")" "$AK_EX_USAGE" ;; esac
       printf 'export %s=' "$name"
       ak_shell_quote "$value"
       printf '\n'
@@ -668,7 +508,7 @@ ak_persist_env() {
   # Set NAME=VALUE now and persist it for future shells (replacing any prior value).
   local name="$1" value="$2" e kept=()
   [ -n "$name" ] || return 0
-  case "$name" in [!A-Za-z_]*|*[!A-Za-z0-9_]*) ak_die "invalid environment variable name: $name" "$AK_EX_USAGE" ;; esac
+  case "$name" in [!A-Za-z_]*|*[!A-Za-z0-9_]*) ak_die "$(ak_word 'common.bash.installer_common.message_073' "$name")" "$AK_EX_USAGE" ;; esac
   export "$name=$value"
   for e in "${AK_ENV_VARS[@]:-}"; do
     [ -z "$e" ] && continue
@@ -680,10 +520,11 @@ ak_persist_env() {
   ak_write_env_file
 }
 
-# ---------------------------------------------------------------------------
-# Rust toolchain (for building pyturso from source when no wheel is available)
-# ---------------------------------------------------------------------------
 AK_COMMON_SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Download helpers: shape checks, rejection records, recorded digests and ak_download.
+# shellcheck source=installer-download.sh
+source "$AK_COMMON_SOURCE_DIR/installer-download.sh"
+# Rust toolchain (for building pyturso from source when no wheel is available)
 # shellcheck source=installer-common-posix/tooling.sh
 source "$AK_COMMON_SOURCE_DIR/installer-common-posix/tooling.sh"
 unset AK_COMMON_SOURCE_DIR

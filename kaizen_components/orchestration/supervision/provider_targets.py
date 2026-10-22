@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
 from ..supervisor_core import (
-    KaizenDenied,
     Mapping,
     Path,
+    _LocalPlatformBinding,
     shutil,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorProviderTargetsPart:
+
+class SupervisorProviderTargetsPart(SupervisorShared):
     def _codex_target_command(
         self,
         transport_id: str,
@@ -141,13 +148,13 @@ class SupervisorProviderTargetsPart:
                 or descriptor.get("transport_id") != transport_id:
             return False
         availability = descriptor.get("availability")
-        models = descriptor.get("models")
+        models = found if isinstance(found := descriptor.get("models"), list) else []
         provenance = descriptor.get("provenance")
         model_ids = [
             model.get("id")
             for model in models
             if isinstance(model, Mapping) and isinstance(model.get("id"), str) and model.get("id")
-        ] if isinstance(models, list) else []
+        ]
         if not isinstance(availability, Mapping) or availability.get("state") != "available" \
                 or not model_ids or len(model_ids) != len(models) or len(set(model_ids)) != len(model_ids) \
                 or not isinstance(provenance, Mapping) or provenance.get("transport_id") != transport_id:
@@ -185,7 +192,7 @@ class SupervisorProviderTargetsPart:
                 command,
                 workspace_root=self.workspace_root,
                 transport_id=transport_id,
-                **({"logger": self.log} if transport_id.startswith("codex-") else {}),
+                **({"logger": self.log, "data_root": self.repo_root} if transport_id.startswith("codex-") else {}),
             )
             provenance = descriptor.get("provenance") if isinstance(descriptor, Mapping) else None
             if isinstance(descriptor, Mapping) \
@@ -203,9 +210,9 @@ class SupervisorProviderTargetsPart:
                     self._local_platform_descriptor(platform_id, discover=True, managed_only=True)
                     if binding is not None else None
                 )
-            except Exception:  # noqa: BLE001 -- one managed runtime cannot poison the target catalog
+            except Exception:  # noqa: BLE001 (one managed runtime cannot poison the target catalog)
                 continue
-            if not isinstance(descriptor, Mapping) \
+            if binding is None or not isinstance(descriptor, Mapping) \
                     or descriptor.get("_endpoint_config_hash") != binding.endpoint_config_hash:
                 continue
             discovered[transport_id] = {
@@ -219,7 +226,8 @@ class SupervisorProviderTargetsPart:
                 },
             }
         try:
-            from ...model_catalog import discover_target_descriptors, merge_runtime_descriptor, retain_previous_models
+            from ...model_catalog import discover_target_descriptors, merge_runtime_descriptor
+            from ...model_catalog_reconcile import retain_previous_models
 
             local_catalogs = discover_target_descriptors()
             for transport_id, catalog in local_catalogs.items():
@@ -230,7 +238,7 @@ class SupervisorProviderTargetsPart:
                     if isinstance(live, Mapping) and transport_id in ("ollama", "llama-cpp")
                     else dict(catalog)
                 )
-        except Exception as error:  # noqa: BLE001 -- filesystem reconciliation cannot poison vendor catalogs
+        except Exception as error:  # noqa: BLE001 (filesystem reconciliation cannot poison vendor catalogs)
             self.log(f"Local model catalog refresh failed: {type(error).__name__}")
         with self._provider_target_capabilities_lock:
             merged = dict(discovered)
@@ -260,44 +268,9 @@ class SupervisorProviderTargetsPart:
             capability_snapshots.upsert_provider_target_snapshot(
                 str(self.workspace_root),
                 snapshot,
-                test=False,
             )
-        except Exception as error:  # noqa: BLE001 -- a record-plane failure keeps the live catalog
+        except Exception as error:  # noqa: BLE001 (a record-plane failure keeps the live catalog)
             self.log(f"Provider target snapshot persist failed: {type(error).__name__}")
-
-    def _claude_hook_capture_available(self) -> bool:
-        """True only when every marker-owned Claude hook points at the current local capture shim."""
-
-        from .. import hooked
-
-        try:
-            settings = self._load_settings(self._claude_settings_path())
-        except KaizenDenied:
-            return False
-        mode = self._marker_owned_mode(settings)
-        if mode is None:
-            return False
-        desired = self._desired_hooks_block(mode)
-        hooks = settings.get("hooks")
-        if not isinstance(hooks, Mapping):
-            return False
-        return all(
-            isinstance(hooks.get(event), list)
-            and [
-                entry for entry in hooks[event]
-                if self._owned_hook_mode(event, entry) is not None
-            ] == desired.get(event)
-            for event in hooked.HOOK_EVENTS
-        )
-
-    def _codex_hook_capture_configured(self) -> bool:
-        """True when exact project hook definitions exist; Codex trust remains unobservable."""
-
-        try:
-            result = self._codex_hooks_verify()
-        except Exception:  # noqa: BLE001 -- capability projection does not mutate malformed config
-            return False
-        return bool(result.get("installed") and result.get("shim_present"))
 
     def _runtime_registration_for(
         self,

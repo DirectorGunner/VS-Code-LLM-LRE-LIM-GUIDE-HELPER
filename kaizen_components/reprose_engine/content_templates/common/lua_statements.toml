@@ -1,0 +1,248 @@
+schema_version = 1
+
+[[rules]]
+id = "common.lua.local_declaration"
+revision = 1
+description = "Preserve a whole line that declares a local variable with a value or a local function."
+rationale = "The local keyword with names and an assigned value, or with a function header, is a statement."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*local[ \t]+
+(?:
+  function[ \t]+[A-Za-z_][\w]*[ \t]*\([^()\r\n]*\)(?:[ \t]+[^\r\n]*?\bend)?
+| [A-Za-z_][\w]*(?:[ \t]*<[a-z]+>)?(?:[ \t]*,[ \t]*[A-Za-z_][\w]*(?:[ \t]*<[a-z]+>)?)*+
+  [ \t]*=(?!=)[^\r\n]+
+)
+[ \t]*;?[ \t]*(?:--[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "lua.statement"
+reason = "A local declaration must keep its names and value exact."
+[[rules.fixtures]]
+name = "table"
+input = "local settings = { width = 640, height = 480 }"
+protected = ["local settings = { width = 640, height = 480 }"]
+[[rules.fixtures]]
+name = "require"
+input = 'local shapes = require("shapes")'
+protected = ['local shapes = require("shapes")']
+[[rules.fixtures]]
+name = "multiple"
+input = "    local x, y = 0, 0"
+protected = ["    local x, y = 0, 0"]
+[[rules.fixtures]]
+name = "function"
+input = "local function clamp(value, low, high)"
+protected = ["local function clamp(value, low, high)"]
+[[rules.fixtures]]
+name = "mixed"
+input = "local settings hold the defaults"
+protected = []
+rewrite = ["local settings hold the defaults"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Local settings override the defaults."
+protected = []
+rewrite = ["Local settings override the defaults."]
+
+[[rules]]
+id = "common.lua.function_header"
+revision = 1
+description = "Preserve a whole line that is a function header or a one-line function."
+rationale = "The function keyword, a dotted or method name and a parameter list define code structure."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*function[ \t]+[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*+(?::[A-Za-z_][\w]*)?[ \t]*\([^()\r\n]*\)
+(?:[ \t]+[^\r\n]*?\bend)?[ \t]*(?:--[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "lua.definition"
+reason = "A function header must keep its name and parameters exact."
+[[rules.fixtures]]
+name = "method"
+input = "function Account:deposit(amount)"
+protected = ["function Account:deposit(amount)"]
+[[rules.fixtures]]
+name = "dotted"
+input = "function shapes.area(width, height)"
+protected = ["function shapes.area(width, height)"]
+[[rules.fixtures]]
+name = "one_line"
+input = "function double(x) return x * 2 end"
+protected = ["function double(x) return x * 2 end"]
+[[rules.fixtures]]
+name = "mixed"
+input = "function draw(canvas) paints the frame"
+protected = []
+rewrite = ["function draw(canvas) paints the frame"]
+[[rules.fixtures]]
+name = "narrative"
+input = "The draw function paints the frame."
+protected = []
+rewrite = ["The draw function paints the frame."]
+
+[[rules]]
+id = "common.lua.block_line"
+revision = 1
+description = "Preserve a whole line that opens, continues or closes a then, do or repeat block."
+rationale = "A condition between if and then, a loop header before do, or a bare block keyword is code."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+(?:
+  (?:if|elseif)[ \t]+(?:not[ \t]+)?[A-Za-z_][\w.:]*(?:\([^()\r\n]*\)|\[[^\]\r\n]*\])*+
+  (?:[ \t]*(?:==|~=|<=|>=|<|>|and|or)[ \t]*[^\r\n]+?)?[ \t]+then
+| while[ \t]+(?:not[ \t]+)?[A-Za-z_][\w.:]*(?:\([^()\r\n]*\)|\[[^\]\r\n]*\])*+
+  (?:[ \t]*(?:==|~=|<=|>=|<|>|and|or)[ \t]*[^\r\n]+?)?[ \t]+do
+| for[ \t]+[A-Za-z_][\w]*
+  (?:[ \t]*=[ \t]*[^\r\n]+?|(?:[ \t]*,[ \t]*[A-Za-z_][\w]*)*+[ \t]+in[ \t]+[^\r\n]+?)[ \t]+do
+| until[ \t]+(?:not[ \t]+)?[A-Za-z_][\w.:]*(?:\([^()\r\n]*\)|\[[^\]\r\n]*\])*+
+  (?:[ \t]*(?:==|~=|<=|>=|<|>|and|or)[ \t]*[^\r\n]+)?
+| else | end[),;]* | repeat | do
+)
+[ \t]*(?:--[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "lua.block"
+reason = "A block line must keep its keywords and condition exact."
+[[rules.fixtures]]
+name = "if"
+input = "if count > 0 then"
+protected = ["if count > 0 then"]
+[[rules.fixtures]]
+name = "elseif"
+input = 'elseif mode == "read" then'
+protected = ['elseif mode == "read" then']
+[[rules.fixtures]]
+name = "numeric_for"
+input = "for i = 1, #items do"
+protected = ["for i = 1, #items do"]
+[[rules.fixtures]]
+name = "generic_for"
+input = "  for key, value in pairs(settings) do"
+protected = ["  for key, value in pairs(settings) do"]
+[[rules.fixtures]]
+name = "closing"
+input = "end)"
+protected = ["end)"]
+[[rules.fixtures]]
+name = "mixed"
+input = "if count > 0 then return the first item"
+protected = []
+rewrite = ["if count > 0 then return the first item"]
+[[rules.fixtures]]
+name = "narrative"
+input = "if the list is empty, stop."
+protected = []
+rewrite = ["if the list is empty, stop."]
+
+[[rules]]
+id = "common.lua.call_line"
+revision = 1
+description = "Preserve a whole line that is a function or method call statement."
+rationale = "A dotted or method callee followed by its argument list and nothing else is a call statement."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*|\[[^\]\r\n]*\])*+(?::[A-Za-z_][\w]*)?
+\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\)
+(?:[.:][A-Za-z_][\w]*\((?:[^()\r\n]|\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))*+\))*+
+[ \t]*;?[ \t]*(?:--[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "lua.statement"
+reason = "A call statement must keep its callee and arguments exact."
+[[rules.fixtures]]
+name = "method"
+input = "player:move(1, 0)"
+protected = ["player:move(1, 0)"]
+[[rules.fixtures]]
+name = "dotted"
+input = 'table.insert(items, { name = "first" })'
+protected = ['table.insert(items, { name = "first" })']
+[[rules.fixtures]]
+name = "plain"
+input = "    print(message) -- show the text"
+protected = ["    print(message) -- show the text"]
+[[rules.fixtures]]
+name = "mixed"
+input = "print(message) shows the text"
+protected = []
+rewrite = ["print(message) shows the text"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Print (or log) the message."
+protected = []
+rewrite = ["Print (or log) the message."]
+
+[[rules]]
+id = "common.lua.table_field"
+revision = 1
+description = "Preserve a whole line that is a table field followed by a comma."
+rationale = "A name or bracketed key, an equals sign, one value and a trailing comma form a table field."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:[A-Za-z_][\w]*|\[[^\]\r\n]+\])[ \t]*=(?!=)[ \t]*
+(?:"[^"\r\n]*"|'[^'\r\n]*'|-?[0-9][0-9_.]*(?:[eE][-+]?[0-9]+)?|0[xX][0-9A-Fa-f]+|true|false|nil
+  |\{(?:[^{}\r\n]|\{(?:[^{}\r\n]|\{[^{}\r\n]*+\})*+\})*+\}|function[ \t]*\([^()\r\n]*\)[^\r\n]*?\bend
+  |[A-Za-z_][\w]*(?:[.:][A-Za-z_][\w]*)*+(?:\((?:[^()\r\n]|\([^()\r\n]*+\))*+\))?)
+[ \t]*,[ \t]*(?:--[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "lua.table"
+reason = "A table field must keep its key and value exact."
+[[rules.fixtures]]
+name = "string"
+input = '  name = "player",'
+protected = ['  name = "player",']
+[[rules.fixtures]]
+name = "table"
+input = "size = { 32, 32 },"
+protected = ["size = { 32, 32 },"]
+[[rules.fixtures]]
+name = "boolean"
+input = "visible = true,"
+protected = ["visible = true,"]
+[[rules.fixtures]]
+name = "bracket_key"
+input = '["max-speed"] = 4.5,'
+protected = ['["max-speed"] = 4.5,']
+[[rules.fixtures]]
+name = "mixed"
+input = "size = 32, which matches the grid"
+protected = []
+rewrite = ["size = 32, which matches the grid"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Size = the width in pixels,"
+protected = []
+rewrite = ["Size = the width in pixels,"]

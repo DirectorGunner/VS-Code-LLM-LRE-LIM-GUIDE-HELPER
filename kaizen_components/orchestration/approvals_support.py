@@ -1,8 +1,10 @@
 """Daemon-owned durable approval broker.
 
-The broker composes the C4 approval projection and its authoritative T6 approval event in one
-``write_tx``. In-memory waiter callbacks are deliberately invoked only after that transaction commits.
-No filesystem snapshot materialization happens here; D3 supplies the optional pre-release validator.
+The broker owns the approval projection; the active preview (body, revision,
+negotiated flag) rides the approval row itself. In-memory waiter callbacks are
+deliberately invoked only after
+the transaction commits. No filesystem snapshot materialization happens here; a caller may
+supply the optional pre-release validator.
 """
 
 from __future__ import annotations
@@ -12,15 +14,14 @@ import json
 import re
 from collections.abc import Callable, Collection, Mapping
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NoReturn
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from .. import db
-from ..agent_runs import _refresh_cache
 from ..denials import KaizenDenied
-from ..hashing import utc_text_hash
 from ..redaction import assert_redacted
-from ..schemas import validate_record
-from ..session_records import insert_approval_conn, transition_approval_conn
+from ..session_record_store.session_lifecycle import insert_approval_conn, transition_approval_conn
 
 
 DEFAULT_TIMEOUT_SECONDS = 300
@@ -56,7 +57,7 @@ class ApprovalValidationError(ValueError):
         self.denial_code = denial_code
 
 
-def _invalid(code: str = DENIED_BODY_INVALID) -> None:
+def _invalid(code: str = DENIED_BODY_INVALID) -> NoReturn:
     raise ApprovalValidationError(code)
 
 
@@ -145,7 +146,7 @@ def canonical_snapshot_set_sha256(body: Mapping[str, Any]) -> str:
         })
     changes.sort(key=lambda item: (item["path"], item["old_path"] or "", item["kind"], item["change_id"]))
     manifest = {"approval_revision": body.get("approval_revision"), "file_changes": changes}
-    encoded = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    encoded = json_text(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -227,7 +228,7 @@ def validate_approval_open_body(body: Any) -> dict[str, Any]:
 
 def _json_body(value: Any) -> str:
     try:
-        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        encoded = json_text(value, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError) as error:
         raise ApprovalValidationError() from error
     assert_redacted({"approval_body": encoded})
@@ -276,21 +277,19 @@ def _load_body(raw: Any) -> dict[str, Any] | None:
 
 
 def _assert_run_link(conn: Any, agent_run_id: str, session_id: str) -> None:
+    """The run identity is in-process only; the durable link a preview
+    binds to is the session row itself."""
+
+    del agent_run_id
     row = conn.execute(
-        "SELECT session_id FROM agent_runs WHERE id = ? AND is_test = 0",
-        (agent_run_id,),
+        "SELECT 1 FROM kaizen_agent_sessions WHERE id = ?",
+        (session_id,),
     ).fetchone()
     if row is None:
         raise KaizenDenied(
-            "DENIED_AGENT_RUN_NOT_FOUND",
-            {"agent_run_id": agent_run_id, "required_action": "open the run with T5 first"},
+            "DENIED_SESSION_NOT_FOUND",
+            {"session_id": session_id, "required_action": word('runtime.orchestration.required_action.open_session_daemon_start')},
             exit_code=1,
-        )
-    if row[0] != session_id:
-        raise KaizenDenied(
-            DENIED_BODY_INVALID,
-            {"required_action": "the approval session and driven run must match"},
-            exit_code=2,
         )
 
 
@@ -306,70 +305,89 @@ def _insert_event_conn(
     code: str | None = None,
     name: str | None = None,
 ) -> dict[str, Any]:
+    """Publish an approval state onto the approval row.
+
+    An ``open`` marker stores the active preview (body, revision, negotiated,
+    owning run key) on approval_requests; identical replay deduplicates. The
+    terminal markers add nothing durable beyond the approval state transition their
+    caller already performs, so they return a plain acknowledgement.
+    """
+
+    del correlation_id, code
+    assert_redacted({"source_event_id": source_event_id, "summary": summary, "body": body})
+    match = _OPEN_SOURCE_RE.fullmatch(source_event_id or "")
+    if marker != "open" or match is None:
+        return {"id": source_event_id, "sequence_no": 0, "deduplicated": False}
+    approval_id = match.group("approval_id")
+    revision = int(match.group("revision"))
+    negotiated = 1 if name == "diff_snapshot" else 0
     existing = conn.execute(
-        "SELECT id, sequence_no FROM agent_events WHERE agent_run_id = ? AND source_event_id = ? "
-        "AND EXISTS (SELECT 1 FROM agent_runs r "
-        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
-        (agent_run_id, source_event_id),
+        "SELECT active_body, active_revision, active_negotiated FROM approval_requests "
+        "WHERE id = ?",
+        (approval_id,),
     ).fetchone()
-    if existing is not None:
-        return {"id": existing[0], "sequence_no": existing[1], "deduplicated": True}
-    clean = {
-        k: v
-        for k, v in {
-            "agent_run_id": agent_run_id, "source_event_id": source_event_id,
-            "correlation_id": correlation_id, "event_kind": "approval", "marker": marker,
-            "code": code, "name": name, "summary": summary, "body": body,
-        }.items()
-        if v not in (None, "")
-    }
-    validate_record("agent_event", clean)
-    assert_redacted({
-        "source_event_id": source_event_id, "correlation_id": correlation_id,
-        "summary": summary, "body": body, "code": code or "", "name": name or "",
-    })
-    event_id = db.new_id("ae")
-    created = db.now()
-    sequence_no = db.allocate_agent_event_sequence(conn, agent_run_id)
-    content_hash = utc_text_hash({"id": event_id, "agent_run_id": agent_run_id, **clean})
+    if existing is not None and existing[0] == body \
+            and existing[1] == revision and (existing[2] or 0) == negotiated:
+        return {"id": source_event_id, "sequence_no": revision, "deduplicated": True}
     conn.execute(
-        "INSERT OR IGNORE INTO agent_events "
-        "(id, created_at, agent_run_id, sequence_no, source_event_id, correlation_id, event_kind, "
-        "marker, code, name, status_message, summary, body, content_hash) "
-        "VALUES (?, ?, ?, ?, ?, ?, 'approval', ?, ?, ?, NULL, ?, ?, ?)",
-        (event_id, created, agent_run_id, sequence_no, source_event_id, correlation_id, marker,
-         code, name, summary, body, content_hash),
+        "UPDATE approval_requests SET active_agent_run_id = ?, active_body = ?, "
+        "active_revision = ?, active_negotiated = ?, updated_at = ? WHERE id = ?",
+        (agent_run_id, body, revision, negotiated, db.now(), approval_id),
     )
-    landed = conn.execute(
-        "SELECT id, sequence_no FROM agent_events WHERE agent_run_id = ? AND source_event_id = ? "
-        "AND EXISTS (SELECT 1 FROM agent_runs r "
-        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0)",
-        (agent_run_id, source_event_id),
-    ).fetchone()
-    _refresh_cache(conn, agent_run_id)
-    return {"id": landed[0], "sequence_no": landed[1], "deduplicated": landed[0] != event_id}
+    return {"id": source_event_id, "sequence_no": revision, "deduplicated": False}
 
 
 def _active_open_conn(conn: Any, approval_id: str, agent_run_id: str) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT source_event_id, body, name, sequence_no FROM agent_events "
-        "WHERE agent_run_id = ? AND source_event_id LIKE ? "
-        "AND EXISTS (SELECT 1 FROM agent_runs r "
-        "WHERE r.id = agent_events.agent_run_id AND r.is_test = 0) "
-        "ORDER BY sequence_no DESC LIMIT 1",
-        (agent_run_id, f"approval:{approval_id}:open:%"),
+        "SELECT active_agent_run_id, active_body, active_revision, active_negotiated "
+        "FROM approval_requests WHERE id = ?",
+        (approval_id,),
     ).fetchone()
-    if row is None:
+    if row is None or row[1] is None:
         return None
-    match = _OPEN_SOURCE_RE.fullmatch(row[0] or "")
-    if match is None or match.group("approval_id") != approval_id:
+    if row[0] != agent_run_id:
         return None
-    body = _load_body(row[1])
+    revision = int(row[2] or 1)
     return {
-        "source_event_id": row[0], "body": body, "negotiated": row[2] == "diff_snapshot",
-        "revision": int(match.group("revision")), "sequence_no": row[3],
+        "source_event_id": f"approval:{approval_id}:open:{revision}",
+        "body": _load_body(row[1]),
+        "negotiated": bool(row[3]),
+        "revision": revision,
+        "sequence_no": revision,
     }
 
 
 
-__all__ = tuple(name for name in globals() if not name.startswith("__"))
+__all__ = [
+    "ApprovalValidationError",
+    "DEFAULT_TIMEOUT_SECONDS",
+    "DENIED_APPROVAL_CONFLICT",
+    "DENIED_BODY_INVALID",
+    "DENIED_SNAPSHOT_INVALID",
+    "DENIED_STALE",
+    "DENIED_TIMEOUT",
+    "KaizenDenied",
+    "MAX_FILE_CHANGES",
+    "MAX_SNAPSHOT_SET_BYTES",
+    "MAX_TEXT_SIDE_BYTES",
+    "Mapping",
+    "PreReleaseValidator",
+    "WaiterRelease",
+    "_OPEN_SOURCE_RE",
+    "_active_open_conn",
+    "_assert_run_link",
+    "_denial_response",
+    "_insert_event_conn",
+    "_json_body",
+    "_load_body",
+    "_terminal_fixture",
+    "_utc_z",
+    "canonical_snapshot_set_sha256",
+    "datetime",
+    "db",
+    "insert_approval_conn",
+    "timedelta",
+    "timezone",
+    "transition_approval_conn",
+    "validate_approval_open_body",
+]

@@ -1,16 +1,308 @@
 schema_version = 1
 
+[cli]
+# The language pack every word on the command line is served from: families, areas, verbs, flags,
+# payload field names, and help. Packs live under kaizen_components/<component>/languages/<language>/.
+# english is the reference holding every key; another language supplies what it translates while
+# English fills the rest.
+language_pack = "english"
+# Rows a search reads before applying a --query or --status filter the store has no clause for. The
+# filter runs over at most this many rows, and the answer reports how many it saw.
+search_scan_ceiling = 1000
+# Findings one `verify audit` answer may carry before the whole answer is written to a file
+# under the work tree instead, leaving the counts and the path to it in the response. Zero
+# sends every run with a finding to a report file, the owner's choice of 2026-10-08, so the
+# answer always carries the counts and the path; a clean run stays inline.
+audit_report_finding_threshold = 0
+
 [code_vectors]
-# Available runtimes: PyTorch
-# Model paths are relative to DEVROOT.
-embedding_runtime = "PyTorch"
-embedding_model = "models/hub/models--Qwen--Qwen3-Embedding-8B"
-reranker_runtime = "PyTorch"
-reranker_model = "models/hub/models--Qwen--Qwen3-Reranker-8B"
+# Available runtimes: llama_cpp, ollama, transformers, vllm. The embedding and reranker lanes
+# generate in process, so each selects transformers, and a lane that selects one of the served
+# runtimes refuses when it runs.
+#
+# Each model directory is named relative to a model root and holds a Hugging Face repository
+# cache, so the runtime loads `<model>/snapshots/<revision>`. The model roots are the DEVMODELS1,
+# DEVMODELS2, and further ascending environment declarations, searched in that order, so a model
+# moves between drives by moving its directory and declaring the root that now holds it, with no
+# change here. The directory name also states the model identity:
+# `models--<publisher>--<name>` reads as `<publisher>/<name>`, which is what generated profiles
+# record and what a search checks its stored profile against. Nothing else names the model, so a
+# change here is the whole change.
+#
+# Each revision is the exact immutable 40- or 64-hex snapshot of its model. It belongs to that
+# model, so a model change changes this with it.
+embedding_runtime = "transformers"
+embedding_model = "hub/models--Qwen--Qwen3-Embedding-8B"
+embedding_revision = "1d8ad4ca9b3dd8059ad90a75d4983776a23d44af"
+reranker_runtime = "transformers"
+reranker_model = "hub/models--Qwen--Qwen3-Reranker-8B"
+reranker_revision = "77d193c791ed757ca307ee72715aa132723da912"
+# The vector width embedding_model emits. It belongs to the selected model, so a model change
+# changes this with it. Stored profiles carry the width they were generated at, and a search
+# against a profile of a different width refuses rather than comparing across widths.
+vector_dimensions = 4096
+# Whether a reconcile prunes the embedding and status rows of every retired, rollback, and failed
+# profile on its own. false keeps every profile's rows until `manage vector prune` names one. A
+# profile row itself is never removed, and no file on disk is touched either way.
+prune_retired_profiles = false
+
+[annotations]
+# Build and search vectors over annotation text.
+#
+# Vectors are absent until this is on AND a build has been invoked, so turning it on alone changes
+# nothing except what search discloses about its own coverage. It reports lexical-only results
+# either way until vectors exist.
+vectorize = false
+
+[delegation]
+# Maximum characters in the final stored delegation request or result body.
+body_character_limit = 81920
+
+[record_text]
+# Bounds on the text fields every durable record carries. No defining document states these: no
+# rule prints them and nothing can violate them, a write either fits or is refused.
+
+# Characters in a record summary, for every record type. A character is one Unicode code point. A
+# summary is the scannable line a record list shows, not a body.
+summary_character_limit = 1024
+# Characters in the title, the body, and the error excerpt of a LEARNING record. An error excerpt
+# past its limit is refused with the instruction to register the full log as an artifact.
+learning_title_character_limit = 256
+learning_body_character_limit = 8192
+learning_error_excerpt_character_limit = 4096
+
+# Characters in the title of a task, a plan or research record, a program, a goal, a blocker, a lab
+# case, an improvement proposal, a LEARNED record and a GOTCHA. A title names its record in a list.
+# Detail belongs in the summary and the body.
+task_title_character_limit = 256
+plan_title_character_limit = 256
+program_title_character_limit = 256
+goal_title_character_limit = 256
+blocker_title_character_limit = 256
+lab_case_title_character_limit = 256
+improvement_proposal_title_character_limit = 256
+learned_title_character_limit = 256
+gotcha_title_character_limit = 256
+# Characters in a task's target and in a move task's destination: a path, checked before it is
+# resolved and again in the form stored, or a query task's query text.
+task_target_character_limit = 1024
+task_destination_character_limit = 1024
+# A file a record cites as evidence, named by its repository path: the characters of one path,
+# checked before it is resolved, and the number of paths one citation list may hold.
+evidence_path_character_limit = 1024
+evidence_path_count_limit = 64
+
+# Characters in a record text field that declares no limit of its own. More than 130 percent past
+# it a body field is offered child splitting. Any other value past it is refused outright.
+field_character_limit = 10240
+# Characters in the body of a plan or research record.
+plan_body_character_limit = 40960
+# Per-field bounds for record writers and their schema checks.
+program_body_character_limit = 40960
+task_body_character_limit = 10240
+blocker_body_character_limit = 10240
+artifact_body_character_limit = 10240
+source_lock_body_character_limit = 10240
+learned_body_character_limit = 10240
+gotcha_body_character_limit = 10240
+verification_body_character_limit = 10240
+lab_case_body_character_limit = 10240
+improvement_proposal_body_character_limit = 10240
+learned_root_cause_character_limit = 10240
+learned_rejected_alternative_character_limit = 10240
+question_text_character_limit = 10240
+answer_text_character_limit = 10240
+blocker_evaluation_question_character_limit = 10240
+blocker_evaluation_method_character_limit = 10240
+blocker_evaluation_observations_character_limit = 10240
+blocker_evaluation_findings_character_limit = 10240
+blocker_evaluation_limitations_character_limit = 10240
+delegation_title_character_limit = 10240
+user_instruction_character_limit = 10240
+# Characters in a policy trigger. A trigger names when a policy applies. It is a condition, not prose.
+trigger_character_limit = 1024
+
+[record_search]
+# Hard bound of --limit on a record search: goals, programs, plans, research, tasks, blockers,
+# delegations, and blocker evaluations. A larger value is refused with this bound named.
+rows_limit = 4000
+# Hard bound of --limit on improve lab case search.
+lab_case_rows_limit = 1000
+# Hard bound of --limit on manage evidence search.
+evidence_rows_limit = 1000
+
+[adapt]
+# Who moves an implemented record to completed. false lets a model complete it. true requires the
+# owner's recorded approval: the latest completion question on the record answered with decision
+# approved against the record's current content hash.
+owner_completes_plan = false
+# true requires the owner's recorded approval to complete an implemented program.
+owner_completes_program = false
+# true requires the owner's recorded approval to complete an implemented research record.
+owner_completes_research = false
+# true requires the owner's recorded approval to complete an implemented goal.
+owner_completes_goal = false
+
+[ingest]
+# Ingest image resize target (max both dimensions in pixels).
+# An image larger than this on either dimension is resized down to fit within it;
+# a smaller image is never upscaled.
+image_resize_target_pixels = 1920
 
 [code_audit.filename_review]
-runtime = "llama.cpp"
+# The runtime serving the filename reviewer's chat model: llama_cpp, ollama or vllm. The reviewer
+# talks to a server, so transformers, which runs a model in process, is refused here. llama_cpp is
+# reached through the active profile under the DEVROOT llama.cpp directory. ollama and vllm are
+# reached at base_url, a loopback HTTP address that defaults to http://127.0.0.1:11434 for ollama
+# and http://127.0.0.1:8000 for vllm. model is the exact id the selected server advertises, and
+# an absent model leaves the review unconfigured.
+runtime = "llama_cpp"
 model = "q11-qwen3-coder-30b-a3b-q4-k-m"
-filename_gen_prompt = """The following code needs a 2 to 3 word purpose label no longer than {arc_060_should} characters. Use terse signal dense technical nouns or noun modifiers that name the code's broad role. Omit implementation details runtime names filenames numbered identifiers stop words and punctuation. Respond with ONLY the label. The code is:
+filename_gen_prompt = """The following code needs a 2 to 3 word purpose label no longer than {code_path_name_target_code_points} characters. Use terse signal dense technical nouns or noun modifiers that name the code's broad role. Omit implementation details runtime names filenames numbered identifiers stop words and punctuation. Respond with ONLY the label. The code is:
 <source>
-The code above needs a 2 to 3 word purpose label no longer than {arc_060_should} characters. Name its broad role not its implementation. Omit runtime names filenames numbered identifiers stop words and punctuation. Respond with ONLY 2 or 3 words."""
+The code above needs a 2 to 3 word purpose label no longer than {code_path_name_target_code_points} characters. Name its broad role not its implementation. Omit runtime names filenames numbered identifiers stop words and punctuation. Respond with ONLY 2 or 3 words."""
+
+# ---------------------------------------------------------------------------
+# Doctrine limits, operator-adjustable
+#
+# Each value below is one a defining document has a rule about. The rule states
+# what is bounded and why; this file states the number. Deleting a key does not
+# relax the bound, it removes the number the check needs, and the check refuses.
+#
+# A "hard_" bound is a violation when exceeded. A "target_" bound is reported
+# without failing the check.
+#
+# Why these defaults exist: local models have to read these files. A file that
+# exceeds the limits does not fit a small model's usable context alongside the
+# task, so it gets truncated silently and the model reasons about a fragment
+# while believing it saw the whole. Raising a limit past what your hardware can
+# actually hold reintroduces exactly that failure.
+# ---------------------------------------------------------------------------
+
+[ingestable_document]
+# Token budget one document may occupy in a local model's context.
+# Set this to your smallest routinely used model's usable context, not its
+# advertised maximum, the prompt and the answer share that window.
+default_context_token_limit = 32768
+# Nonblank lines per ingestable document.
+hard_nonblank_line_count = 800
+target_nonblank_line_count = 500
+# Unicode code points on any single line. Long lines defeat chunking because a
+# single line cannot be split across chunks without corrupting it.
+hard_line_code_points = 800
+target_line_code_points = 500
+
+[code_file]
+# Token budget for one code file under fixed-tokenizer audit.
+fixed_audit_token_limit = 32768
+# Executable lines per file, excluding comments and docstrings.
+hard_code_line_count = 800
+target_code_line_count = 500
+# Comment and docstring lines per file, counted separately so that documenting
+# code well is never penalized as if it were more code.
+hard_comment_docstring_line_count = 1600
+target_comment_docstring_line_count = 1000
+# Unicode code points on any single line of code.
+hard_line_code_points = 800
+target_line_code_points = 500
+
+[code_path.depth]
+# Directory levels below the repository root. Deep trees make a path unreadable
+# in a tool result and push the meaningful segment off the end of a listing.
+hard_levels = 6
+target_levels = 4
+
+[code_path.name]
+# Unicode code points in a single file or directory name.
+hard_code_points = 64
+target_code_points = 48
+
+[code_path.relative]
+# Unicode code points in a full repository-relative path. Windows imposes its own
+# ceiling well below what this permits; this limit is about legibility, not the
+# filesystem.
+hard_code_points = 160
+target_code_points = 100
+
+[skill_document]
+# SKILL.md and every document under a skill's references subdirectory. Same
+# rationale and same values as ingestable_document: a skill document is loaded
+# whole into a model's context, so it must fit beside the task.
+# Nonblank lines per skill document.
+hard_nonblank_line_count = 800
+target_nonblank_line_count = 500
+# Unicode code points on any single line of a skill document.
+hard_line_code_points = 800
+target_line_code_points = 500
+
+[tests]
+# The owner, 2026-10-08: "So two test categories, fast and verbose. How to define is, an updatable variable that
+# keeps track of execution time when a text fixture runs (each time). When that variiable (for each fixture test)
+# grows to over a configuration.toml set threshold (90 seconds) then test tooling automatically adjusts." "Tests
+# that require long run times, I want to defer to after all plans and programs are completed." A test module whose
+# last recorded run took more seconds than this is verbose: a lane run leaves it out and the target verbose runs it.
+# A module with no recorded run is fast, and one that runs faster after a refactor is fast again on its next run.
+verbose_threshold_seconds = 90
+
+# Reprose execution settings: runners, concurrency, timeouts, retries, and monitoring.
+[reprose_engine]
+# Live controllers in the campaign database hold at most this many workers together.
+max_total_workers = 120
+call_timeout_seconds = 900
+task_timeout_seconds = 3000
+max_repairs = 2
+provider_failure_limit = 5
+automatic_relaunch_limit = 1
+refresh_ms = 1000
+history_limit = 20
+heartbeat_seconds = 60
+stale_seconds = 1800
+
+[reprose_engine.codex]
+enabled = true
+runner_model = "gpt-5.6-terra"
+runner_effort = "high"
+# AI supervisor: established before runners; standby between supervision calls.
+controller_model = "gpt-6-astra"
+controller_effort = "high"
+max_workers_per_controller = 6
+
+[reprose_engine.claude]
+enabled = true
+runner_model = "claude-opus-5-5"
+runner_effort = "low"
+# AI supervisor: established before runners; standby between supervision calls.
+controller_model = "claude-opus-5-5"
+controller_effort = "max"
+max_workers_per_controller = 6
+
+[knowledge_graph]
+# Commits retained beside the working-tree snapshot: a rebuild indexes the newest this many commits of the current
+# branch, and a reconcile keeps every commit revision the store already holds while adding the commits of this window
+# it lacks, so raising the value indexes more history and lowering it never drops a stored revision. The build reports
+# the retained range and whether the repository holds older commits it did not index.
+history_commits = 3
+# Neighbourhood walk depth of `manage graph search` in edges from the seed nodes, and the hard bound a request may not
+# exceed. A walk cut at its depth reports the cut.
+walk_depth = 2
+walk_depth_limit = 4
+# A node with more edges than this counts as a hub. With skip_hubs on, a neighbourhood walk does not continue through
+# hubs and names each one it stopped at; impact mode never skips, because a path through a hub is still a path.
+hub_degree = 64
+skip_hubs = false
+# Rows a search answers by default and the hard bound of --limit. A result cut at its row count reports the cut.
+rows = 40
+rows_limit = 400
+
+[knowledge_graph.source_policy]
+# Apply local .gitignore rules to every current file, including tracked files, without invoking Git.
+respect_gitignore = true
+# One literal directory/file name per line, excluded at any depth. Empty strings select no explicit entries.
+excluded_names = '''
+.git
+node_modules
+__pycache__
+'''
+# One root-relative path per line, using / separators. These exclude each path and everything beneath it.
+excluded_paths = '''
+'''

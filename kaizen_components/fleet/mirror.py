@@ -1,25 +1,25 @@
-"""Git mirroring + strict conflict handling (v8 M12, plan §B.4).
+"""Git mirroring + strict conflict handling.
 
 Git = the DATA plane; the coord ledger = the CONTROL plane. This module composes with (never
 duplicates) :class:`fleet.coordination.HandoffEngine` (the shadow push-before-release sequence) and the
-lease reducers: it adds the ENFORCEMENT leg the plan calls the "new holder acquires" step -- divergence
+lease reducers: it adds the ENFORCEMENT leg the plan calls the "new holder acquires" step, divergence
 computation over an injected git runner, the single FF-only auto-move, surface-and-confirm fork
 handling, the merge-conflict blocking span, parallel-apply fan-in, and the peer-fetch fallback.
 
-Invariants held here (plan §B.4 / §C.1):
+Invariants held here:
 
-- **FF is the ONLY auto-move.** A clean fast-forward to a confirmed watermark is the sole tree mutation
-  this module performs automatically; a true fork NEVER auto-merges -- it records a
+- **FF is the ONLY auto-move.** A clean fast-forward to a confirmed commit is the sole tree mutation
+  this module performs automatically; a true fork NEVER auto-merges, it records a
   ``Decision | Options | Recommendation | Confirmation`` prompt and (when enforcing) refuses.
 - **Hub push stays inside the git-push code invariant.** This module NEVER pushes; push lives in
   :class:`HandoffEngine` behind its explicit ``allow_push`` gate (labs use scratch bare remotes; the
   owner pushes real remotes). Mirror only READS (fetch/rev-list/diff) and does holder-side merges.
-- **Transport gate (§C.1).** Plain HTTP git is legitimate ONLY over the tailnet (host ends in the
+- **Transport gate.** Plain HTTP git is legitimate ONLY over the tailnet (host ends in the
   tailnet suffix AND ``on_tailnet()``); local paths and ssh forms are always fine; everything else on
   http(s) refuses ``DENIED_MIRROR_TRANSPORT``.
-- **Record-then-refuse (the M10b house pattern).** Every refusal FIRST appends the audit coord_event
-  (``divergence/detected`` or ``conflict/detected``) -- append-only commits immediately, so the event
-  survives the raise -- THEN raises.
+- **Record-then-refuse (the house pattern).** Every refusal FIRST appends the audit coord_event
+  (``divergence/detected`` or ``conflict/detected``), append-only commits immediately, so the event
+  survives the raise, THEN raises.
 - **Redaction caution.** Only shas / scope keys / short reasons / peer INDEXES (never absolute local
   paths or remote URLs) ever enter a synced coord_event payload; absolute scratch/home paths trip the
   redaction pass-path (``user_home_path``). The HandoffEngine basename-only precedent is followed.
@@ -31,6 +31,8 @@ module never defaults to acting on the real repo.
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+
 import os
 import re
 from typing import Any
@@ -40,13 +42,13 @@ from ..denials import KaizenDenied
 from . import net
 from .coordination import GitRunner, _default_git_runner, current_leases
 
-# --- env + naming (plan §C.1 knobs) --------------------------------------------------------------
+# --- env + naming --------------------------------------------------------------
 
 HUB_REMOTE_ENV = "KAIZEN_GIT_HUB_REMOTE"
 TAILNET_SUFFIX_ENV = "KAIZEN_TAILNET_SUFFIX"
 DEFAULT_TAILNET_SUFFIX = ".ts.net"
 
-# The §B.4 fork-decision option menu (the recorded Decision|Options|Recommendation|Confirmation).
+# The fork-decision option menu (the recorded Decision|Options|Recommendation|Confirmation).
 FORK_OPTIONS = ["rebase", "merge-on-holder", "parallel-apply-fan-in", "discard-one"]
 FORK_RECOMMENDATION = "merge-on-holder"
 _SCP_SSH_REMOTE = re.compile(r"^[A-Za-z0-9._-]+@(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\]):\S+$")
@@ -61,11 +63,11 @@ def _tailnet_suffix(suffix_env: Any = None) -> str:
 
 
 def node_branch(task: str, node_id: str, worktree: int | None = None) -> str:
-    """The per-node branch name ``kz/<task>/<node>[/w<n>]`` (plan §B.4 branch-per-node).
+    """The per-node branch name ``kz/<task>/<node>[/w<n>]``.
 
     ``task`` is sanitized: an empty/whitespace task, a task containing whitespace, or one carrying a
     path-traversal / separator segment (``..``, ``/``, ``\\``) refuses ``DENIED_MIRROR_BRANCH_INVALID``
-    -- a branch name is a ref path, so an unsanitized task could escape the ``kz/`` namespace."""
+    (a branch name is a ref path, so an unsanitized task could escape the ``kz/`` namespace)."""
     raw = task if isinstance(task, str) else ""
     stripped = raw.strip()
     bad = (
@@ -81,7 +83,7 @@ def node_branch(task: str, node_id: str, worktree: int | None = None) -> str:
             "DENIED_MIRROR_BRANCH_INVALID",
             {
                 "task": raw,
-                "required_action": "task must be a single non-empty token with no spaces, slashes, or '..'",
+                "required_action": word('runtime.fleet.required_action.task_single_non_empty'),
             },
             exit_code=2,
         )
@@ -89,7 +91,7 @@ def node_branch(task: str, node_id: str, worktree: int | None = None) -> str:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", node) or ".." in node or node.endswith((".", ".lock")):
         raise KaizenDenied(
             "DENIED_MIRROR_BRANCH_INVALID",
-            {"node_id": node_id, "required_action": "node_id must be a single non-empty ref-safe token"},
+            {"node_id": node_id, "required_action": word('runtime.fleet.required_action.node_id_single_non')},
             exit_code=2,
         )
     branch = f"kz/{stripped}/{node}"
@@ -99,12 +101,12 @@ def node_branch(task: str, node_id: str, worktree: int | None = None) -> str:
 
 
 def branch_scope_key(project_id: str, branch: str) -> str:
-    """The default lease scope for a branch: ``<project_id>/<branch>`` (plan §B.4 -- default lease scope
+    """The default lease scope for a branch: ``<project_id>/<branch>`` (default lease scope
     is the branch)."""
     return f"{project_id}/{branch}"
 
 
-# --- transport safety (plan §C.1: plain HTTP git only over the tailnet) ---------------------------
+# --- transport safety (plain HTTP git only over the tailnet) --------------------------------------
 
 def _looks_local_path(remote: str) -> bool:
     """True when ``remote`` is a filesystem path (labs / bare repos on disk), not a network URL.
@@ -132,7 +134,7 @@ def _looks_local_path(remote: str) -> bool:
     slash = text.find("/")
     if "@" in text and colon != -1 and (slash == -1 or colon < slash):
         return False
-    # Otherwise a bare relative path (no scheme, no scp shape) -- treat as local (labs).
+    # Otherwise a bare relative path (no scheme, no scp shape), treat as local (labs).
     return True
 
 
@@ -142,18 +144,18 @@ def assert_remote_transport_safe(
     tailnet_probe: Any = net.on_tailnet,
     suffix_env: Any = None,
 ) -> None:
-    """Refuse ``DENIED_MIRROR_TRANSPORT`` for a remote that is not transport-safe (plan §C.1).
+    """Refuse ``DENIED_MIRROR_TRANSPORT`` for a remote that is not transport-safe.
 
     Allowed unconditionally: local filesystem paths / ``file://`` (labs, bare repos on disk) and ssh
     forms (validated ``user@host:path`` or ``ssh://...``, WireGuard-independent, already encrypted). ``http(s)://``
-    is allowed ONLY when the host ends in the configured tailnet suffix AND ``tailnet_probe()`` is True
-    -- plain HTTP git is legitimate solely over the tailnet's WireGuard E2E encryption; a public
+    is allowed ONLY when the host ends in the configured tailnet suffix AND ``tailnet_probe()`` is True..
+    Plain HTTP git is legitimate solely over the tailnet's WireGuard E2E encryption; a public
     http(s) remote, or a tailnet-named host while OFF the tailnet, refuses."""
     text = (remote or "").strip()
     if not text:
         raise KaizenDenied(
             "DENIED_MIRROR_TRANSPORT",
-            {"remote": remote, "required_action": "provide a local path, ssh remote, or a tailnet http(s) remote"},
+            {"remote": remote, "required_action": word('runtime.manage.fleet_messages.transport.empty')},
             exit_code=2,
         )
     if _looks_local_path(text):
@@ -175,8 +177,7 @@ def assert_remote_transport_safe(
                 "tailnet_suffix": suffix,
                 "on_tailnet": on_tailnet,
                 "required_action": (
-                    "plain http(s) git is allowed ONLY over the tailnet (host ends in the tailnet "
-                    "suffix AND on_tailnet()); use ssh or a local path otherwise"
+                    word('runtime.manage.fleet_messages.transport.tailnet')
                 ),
             },
             exit_code=2,
@@ -184,7 +185,7 @@ def assert_remote_transport_safe(
     # Any other scheme (git://, ftp://, ...) is not an approved transport.
     raise KaizenDenied(
         "DENIED_MIRROR_TRANSPORT",
-        {"remote": remote, "required_action": "use a local path, ssh remote, or a tailnet http(s) remote"},
+        {"remote": remote, "required_action": word('runtime.manage.fleet_messages.transport.scheme')},
         exit_code=2,
     )
 
@@ -210,7 +211,7 @@ def _runner_for(git_runner: GitRunner | None, repo_root: str | None) -> GitRunne
     if repo_root is None:
         raise KaizenDenied(
             "DENIED_MIRROR_TRANSPORT",
-            {"required_action": "pass a git_runner or a repo_root"},
+            {"required_action": word('runtime.fleet.required_action.pass_git_runner_repo')},
             exit_code=2,
         )
     return _default_git_runner(str(repo_root))
@@ -238,40 +239,40 @@ def _ahead_behind(git: GitRunner, left_ref: str, right_ref: str) -> tuple[int, i
         return (0, 0, False)
 
 
-def ahead_behind(git: GitRunner, watermark_sha: str, right_ref: str = "HEAD") -> tuple[int, int]:
-    """``(ahead, behind)`` of ``right_ref`` relative to ``watermark_sha`` via rev-list.
+def ahead_behind(git: GitRunner, confirmed_sha: str, right_ref: str = "HEAD") -> tuple[int, int]:
+    """``(ahead, behind)`` of ``right_ref`` relative to ``confirmed_sha`` via rev-list.
 
-    The left count is watermark-only commits (commits HEAD is BEHIND), the right count is HEAD-only
-    commits (AHEAD) -- verified empirically. A non-zero rev-list (unknown sha, gitless) yields ``(0, 0)``
+    The left count is confirmed-only commits (commits HEAD is BEHIND), the right count is HEAD-only
+    commits (AHEAD), verified empirically. A non-zero rev-list (unknown sha, gitless) yields ``(0, 0)``
     (nothing computable)."""
-    ahead, behind, _computed = _ahead_behind(git, watermark_sha, right_ref)
+    ahead, behind, _computed = _ahead_behind(git, confirmed_sha, right_ref)
     return (ahead, behind)
 
 
 def classify(dirty: bool | None, ahead: int, behind: int, was_holder: bool) -> list[str]:
-    """The §B.4 divergence taxonomy for a snapshot: a list of reason strings (empty == clean).
+    """The divergence taxonomy for a snapshot: a list of reason strings (empty == clean).
 
-    - ``DIRTY_NON_HOLDER`` -- uncommitted work in a tree this node does not hold.
-    - ``BEHIND_WATERMARK`` -- HEAD is strictly behind and NOT ahead (a clean FF is possible).
-    - ``DIVERGED_FORK`` -- ahead AND behind (a true fork; HEAD != watermark, no FF).
+    - ``DIRTY_NON_HOLDER``: uncommitted work in a tree this node does not hold.
+    - ``BEHIND_CONFIRMED``: HEAD is strictly behind and NOT ahead (a clean FF is possible).
+    - ``DIVERGED_FORK``: ahead AND behind (a true fork; HEAD != confirmed_sha, no FF).
 
     (``STALE_REPLICA_EPOCH`` is ledger-level, added by :func:`acquire_scope`;
-    ``HEAD_NOT_WATERMARK`` is covered by the ahead/behind pair.)"""
+    ``HEAD_NOT_CONFIRMED`` is covered by the ahead/behind pair.)"""
     reasons: list[str] = []
     if dirty and not was_holder:
         reasons.append("DIRTY_NON_HOLDER")
     if behind > 0 and ahead > 0:
         reasons.append("DIVERGED_FORK")
     elif behind > 0:
-        reasons.append("BEHIND_WATERMARK")
+        reasons.append("BEHIND_CONFIRMED")
     return reasons
 
 
 # --- audit appends (record-then-refuse) ----------------------------------------------------------
 
 def _record_divergence(store: Any, scope_key: str, reasons: list[str], *, enforced: bool, detail: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Append ``divergence/detected`` carrying the refusal shape (the M10b record-then-refuse audit).
-    Only shas/scope/reasons enter the payload (never absolute paths -- the redaction pass-path)."""
+    """Append ``divergence/detected`` carrying the refusal shape (the record-then-refuse audit).
+    Only shas/scope/reasons enter the payload (never absolute paths, the redaction pass-path)."""
     key = "blocked" if enforced else "would_block"
     payload: dict[str, Any] = {key: "DENIED_COORD_DIVERGED", "reasons": list(reasons), "enforced": bool(enforced)}
     if detail:
@@ -286,11 +287,11 @@ def _record_divergence(store: Any, scope_key: str, reasons: list[str], *, enforc
 
 
 def record_fork_decision(store: Any, scope_key: str, detail: dict[str, Any]) -> dict[str, Any]:
-    """Append the §B.4 surface-and-confirm ``conflict/detected`` -- the recorded
+    """Append the surface-and-confirm ``conflict/detected``, the recorded
     ``Decision | Options | Recommendation | Confirmation`` prompt.
 
     Payload: ``{decision, options (the fork menu), recommendation "merge-on-holder", confirmation
-    "pending", ...detail}``. ``detail`` carries ONLY shas/counts (ahead/behind/head_sha/watermark_sha),
+    "pending", ...detail}``. ``detail`` carries ONLY shas/counts (ahead/behind/head_sha/confirmed_sha),
     never absolute paths."""
     payload: dict[str, Any] = {
         "decision": f"fork on {scope_key}",
@@ -330,52 +331,52 @@ def resolve_conflict(store: Any, conflict_event_id: str, scope_key: str, resolut
     return {"status": "OK", "scope_key": scope_key, "chosen": chosen, "resolved_id": resolved["id"], "recorded_id": recorded["id"]}
 
 
-# --- acquire_scope: the §B.4 "new holder acquires" leg (post-grant verify) ------------------------
+# --- acquire_scope: the "new holder acquires" leg (post-grant verify) -----------------------------
 
 def acquire_scope(
     store: Any,
     git_runner: GitRunner | None,
     scope_key: str,
     *,
-    watermark_sha: str | None,
+    confirmed_sha: str | None,
     enforce: bool = True,
     was_prior_holder: bool = False,
     repo_root: str | None = None,
     tailnet_probe: Any = net.on_tailnet,
 ) -> dict[str, Any]:
-    """The §B.4 "new holder acquires" step: after the grant, VERIFY the working tree against the
-    handed-off watermark and either clean-resume, FF-only auto-move, or surface-and-refuse a divergence.
+    """The "new holder acquires" step: after the grant, VERIFY the working tree against the
+    handed-off confirmed commit and either clean-resume, FF-only auto-move, or surface-and-refuse a divergence.
 
-    Order (each refusal FIRST records ``divergence/detected`` -- record-then-refuse):
+    Order (each refusal FIRST records ``divergence/detected``, record-then-refuse):
 
-    1. **stale-replica-epoch** -- the reduced max epoch over the coord ledger is BELOW this node's
-       un-synced watermark (``store.watermark()``): the replica has not pulled, so its git watermark is
+    1. **stale-replica-epoch**: the reduced max epoch over the coord ledger is BELOW this node's
+       un-synced ``max_seen_epoch`` (``store.max_seen_epoch()``): the replica has not pulled, so its confirmed commit is
        untrustworthy ⇒ divergence ``STALE_REPLICA_EPOCH`` (pull first).
     2. snapshot dirty + HEAD via git; dirty AND NOT ``was_prior_holder`` ⇒ ``DIRTY_NON_HOLDER``.
-    3. ``watermark_sha is None`` ⇒ a fresh scope, nothing to verify ⇒ ``{status OK, action "fresh"}``.
-    4. ``HEAD == watermark`` ⇒ clean resume ⇒ ``{status OK, action "resume"}``.
-    5. ``behind>0, ahead==0`` ⇒ the ONLY auto-move: ``git merge --ff-only <watermark_sha>`` (the sha
-       must be present locally -- the caller fetches first; a failed FF is treated as a fork) ⇒
+    3. ``confirmed_sha is None`` ⇒ a fresh scope, nothing to verify ⇒ ``{status OK, action "fresh"}``.
+    4. ``HEAD == confirmed_sha`` ⇒ clean resume ⇒ ``{status OK, action "resume"}``.
+    5. ``behind>0, ahead==0`` ⇒ the ONLY auto-move: ``git merge --ff-only <confirmed_sha>`` (the sha
+       must be present locally, the caller fetches first; a failed FF is treated as a fork) ⇒
        ``{action "ff-moved"}``.
     6. ``ahead>0 and behind>0`` (a true fork, or a failed FF) ⇒ :func:`record_fork_decision` then, when
-       ``enforce`` -- raise ``DENIED_COORD_DIVERGED`` carrying the decision event id; when shadow
-       (``enforce=False``) -- return the recorded decision non-blocking.
+       ``enforce``, raise ``DENIED_COORD_DIVERGED`` carrying the decision event id; when shadow
+       (``enforce=False``), return the recorded decision non-blocking.
 
-    ``enforce`` defaults True (F3 is live); callers pass ``enforce=False`` for F2-shadow parity."""
+    ``enforce`` defaults True (enforcement is live); callers pass ``enforce=False`` for shadow parity."""
     git = _runner_for(git_runner, repo_root)
 
-    # (1) stale-replica-epoch: the ledger is behind this node's un-synced watermark => the replica has
-    # not pulled; its git watermark cannot be trusted. Record-then-refuse before touching git.
+    # (1) stale-replica-epoch: the ledger is behind this node's un-synced max_seen_epoch => the replica has
+    # not pulled; its confirmed commit cannot be trusted. Record-then-refuse before touching git.
     stale = _stale_replica_epoch(store)
     if stale is not None:
         reasons = ["STALE_REPLICA_EPOCH"]
-        detail = {"ledger_epoch": stale[0], "watermark": stale[1]}
+        detail = {"ledger_epoch": stale[0], "max_seen_epoch": stale[1]}
         event = _record_divergence(store, scope_key, reasons, enforced=enforce, detail=detail)
         if enforce:
             raise KaizenDenied(
                 "DENIED_COORD_DIVERGED",
                 {"scope_key": scope_key, "reasons": reasons, "divergence_event_id": event["id"], **detail,
-                 "required_action": "pull the coord ledger (D9 --action reconcile) before acquiring this scope"},
+                 "required_action": word('runtime.fleet.required_action.pull_coord_ledger_manage')},
                 exit_code=2,
             )
         return {"status": "RECORDED", "scope_key": scope_key, "action": "diverged", "reasons": reasons, "divergence_event_id": event["id"]}
@@ -395,35 +396,35 @@ def acquire_scope(
             raise KaizenDenied(
                 "DENIED_COORD_DIVERGED",
                 {"scope_key": scope_key, "reasons": reasons, "divergence_event_id": event["id"], **detail,
-                 "required_action": "commit/stash the dirty tree or acquire as the prior holder"},
+                 "required_action": word('runtime.fleet.required_action.commit_stash_dirty_tree')},
                 exit_code=2,
             )
         return {"status": "RECORDED", "scope_key": scope_key, "action": "diverged", "reasons": reasons, "divergence_event_id": event["id"]}
 
-    # (3) fresh scope: no watermark to verify.
-    if not watermark_sha:
+    # (3) fresh scope: no confirmed commit to verify.
+    if not confirmed_sha:
         return {"status": "OK", "scope_key": scope_key, "action": "fresh", "head_sha": head_sha}
 
     # (4) clean resume.
-    if head_sha is not None and head_sha == watermark_sha:
+    if head_sha is not None and head_sha == confirmed_sha:
         return {"status": "OK", "scope_key": scope_key, "action": "resume", "head_sha": head_sha}
 
-    ahead, behind = ahead_behind(git, watermark_sha)
+    ahead, behind = ahead_behind(git, confirmed_sha)
 
     # (5) FF-only auto-move (behind-only). THE ONLY AUTO-MOVE.
     if behind > 0 and ahead == 0:
-        ff_rc, _ = _git_out(git, "merge", "--ff-only", watermark_sha)
+        ff_rc, _ = _git_out(git, "merge", "--ff-only", confirmed_sha)
         if ff_rc == 0:
             new_rc, new_head = _git_out(git, "rev-parse", "HEAD")
             return {
                 "status": "OK", "scope_key": scope_key, "action": "ff-moved",
-                "head_sha": new_head if new_rc == 0 else watermark_sha, "watermark_sha": watermark_sha,
+                "head_sha": new_head if new_rc == 0 else confirmed_sha, "confirmed_sha": confirmed_sha,
                 "head_read_failed": new_rc != 0,
             }
         # A failed FF collapses to the fork path below (the sha may be absent locally, or refs moved).
 
     # (6) true fork (ahead AND behind, or a failed FF) => surface-and-confirm.
-    detail = {"ahead": ahead, "behind": behind, "head_sha": head_sha, "watermark_sha": watermark_sha}
+    detail = {"ahead": ahead, "behind": behind, "head_sha": head_sha, "confirmed_sha": confirmed_sha}
     decision = record_fork_decision(store, scope_key, detail)
     _record_divergence(store, scope_key, ["DIVERGED_FORK"], enforced=enforce, detail={"conflict_event_id": decision["id"], **detail})
     if enforce:
@@ -434,7 +435,7 @@ def acquire_scope(
                 "reasons": ["DIVERGED_FORK"],
                 "conflict_event_id": decision["id"],
                 **detail,
-                "required_action": f"resolve the fork: {'/'.join(FORK_OPTIONS)} (recommend {FORK_RECOMMENDATION})",
+                "required_action": word('runtime.fleet.required_action.resolve_fork_recommend', options='/'.join(FORK_OPTIONS), recommendation=FORK_RECOMMENDATION),
             },
             exit_code=2,
         )
@@ -445,22 +446,23 @@ def acquire_scope(
 
 
 def _stale_replica_epoch(store: Any) -> tuple[int, int] | None:
-    """``(ledger_epoch, watermark)`` when the reduced max epoch is BELOW the stored watermark (the
-    replica has not pulled -- kaizen.db watermark ahead of the synced ledger), else None.
+    """``(ledger_epoch, max_seen_epoch)`` when the reduced max epoch is BELOW the stored max_seen_epoch
+    (the replica has not pulled, kaizen.db max_seen_epoch ahead of the synced ledger), else None.
 
-    A negative/absent watermark (fresh node) never trips this. Mirrors the §B.3 max-epoch-wins reading:
-    the un-synced watermark is the high-water mark, so a ledger below it is behind."""
+    A negative/absent max_seen_epoch (fresh node) never trips this. Mirrors the max-epoch-wins
+    reading: the un-synced max_seen_epoch is the highest epoch this node has seen, so a ledger below
+    it is behind."""
     from . import reducers
 
     try:
-        watermark = int(store.watermark())
+        max_seen_epoch = int(store.max_seen_epoch())
     except (AttributeError, TypeError, ValueError):
         return None
-    if watermark <= -1:
+    if max_seen_epoch <= -1:
         return None
     ledger_epoch = reducers.max_epoch(store.coord_events())
-    if ledger_epoch < watermark:
-        return (ledger_epoch, watermark)
+    if ledger_epoch < max_seen_epoch:
+        return (ledger_epoch, max_seen_epoch)
     return None
 
 
@@ -482,7 +484,7 @@ def attempt_holder_merge(
     holder_check: bool = True,
     repo_root: str | None = None,
 ) -> dict[str, Any]:
-    """Holder-side ``git merge --no-ff --no-edit <other_branch>`` (the §B.4 merge-on-holder path).
+    """Holder-side ``git merge --no-ff --no-edit <other_branch>`` (the merge-on-holder path).
 
     ``holder_check`` (default True): refuse ``DENIED_MIRROR_NOT_HOLDER`` unless this node is the reduced
     active holder of ``scope_key``. On a merge CONFLICT (non-zero exit AND conflict markers in
@@ -497,14 +499,14 @@ def attempt_holder_merge(
             {
                 "scope_key": scope_key,
                 "node_id": store.node_id,
-                "required_action": "only the active lease holder may merge on the integration branch",
+                "required_action": word('runtime.fleet.required_action.active_lease_holder_may'),
             },
             exit_code=2,
         )
     merge_rc, _ = _git_out(git, "merge", "--no-ff", "--no-edit", other_branch)
     if merge_rc != 0:
         # Distinguish a real conflict (unmerged paths) from any other merge failure; both abort and
-        # refuse, but ONLY a real conflict opens the first-class blocking span -- a plain failure
+        # refuse, but ONLY a real conflict opens the first-class blocking span, a plain failure
         # (unknown branch, unrelated histories) must not pollute the digest with a false conflict.
         _status_rc, status_out = _git_out(git, "status", "--porcelain")
         conflicted = _has_conflict_markers(status_out)
@@ -514,9 +516,9 @@ def attempt_holder_merge(
             "scope_key": scope_key,
             "other_branch": other_branch,
             "conflicted": conflicted,
-            "required_action": "resolve the conflict off-band then resolve_conflict(); the tree was restored clean"
+            "required_action": word('runtime.fleet.required_action.resolve_conflict_off_band')
             if conflicted
-            else "merge failed without conflict markers (unknown branch / unrelated history); fix the ref and retry",
+            else word('runtime.fleet.required_action.merge_failed_without_conflict'),
         }
         if conflicted:
             event = store.append_coord_event(
@@ -541,7 +543,7 @@ def attempt_holder_merge(
 
 def _has_conflict_markers(status_porcelain: str) -> bool:
     """True when a porcelain status shows an unmerged path (``UU``/``AA``/``DD``/``AU``/``UA``/``DU``/
-    ``UD``) -- the conflict XY codes."""
+    ``UD``), the conflict XY codes."""
     unmerged = {"UU", "AA", "DD", "AU", "UA", "DU", "UD"}
     for line in status_porcelain.splitlines():
         code = line[:2]
@@ -550,10 +552,10 @@ def _has_conflict_markers(status_porcelain: str) -> bool:
     return False
 
 
-# --- parallel-apply fan-in (§B.4) ----------------------------------------------------------------
+# --- parallel-apply fan-in -----------------------------------------------------------------------
 
 def fan_in_compare(git_runner: GitRunner | None, base_branch: str, node_branches: list[str], *, repo_root: str | None = None) -> dict[str, Any]:
-    """READ-ONLY compare of each node branch against ``base_branch`` (plan §B.4 parallel-apply). NO
+    """READ-ONLY compare of each node branch against ``base_branch``. NO
     lease needed, NO mutation: per branch, ``(ahead, behind)`` vs base (rev-list counts) plus the
     ``git diff --stat`` text. ``computed`` is false when rev-list fails, distinguishing an invalid ref
     from a branch with zero divergence."""
@@ -580,7 +582,7 @@ def fan_in_integrate(
     *,
     repo_root: str | None = None,
 ) -> dict[str, Any]:
-    """Merge the human/delegate-selected ``chosen_branch`` into ``base_branch`` -- but ONLY when this
+    """Merge the human/delegate-selected ``chosen_branch`` into ``base_branch``, but ONLY when this
     node holds the base-branch integration lease (``branch_scope_key(project_id, base_branch)``). The
     merge goes through :func:`attempt_holder_merge` (holder-checked; conflict = blocking span). A
     non-holder refuses ``DENIED_MIRROR_NOT_HOLDER``."""
@@ -592,15 +594,15 @@ def fan_in_integrate(
     return result
 
 
-# --- peer fetch fallback (§B.4) ------------------------------------------------------------------
+# --- peer fetch fallback -------------------------------------------------------------------------
 
 def fetch_with_fallback(git_runner: GitRunner | None, hub_remote: str, peer_remotes: list[str], *, repo_root: str | None = None, tailnet_probe: Any = net.on_tailnet, suffix_env: Any = None) -> dict[str, Any]:
-    """Fetch the hub, falling back to peers in order (plan §B.4 peer git-over-tailnet fetch fallback).
+    """Fetch the hub, falling back to peers in order.
 
-    Transport-checks EVERY remote first (hub + all peers) -- an unsafe remote refuses
+    Transport-checks EVERY remote first (hub + all peers), an unsafe remote refuses
     ``DENIED_MIRROR_TRANSPORT`` before any fetch. Then ``git fetch <hub>``; on non-zero, try each peer
     in order; the first success returns ``{source, remote, fetched: true}`` where ``remote`` is the
-    peer INDEX (``"peer[<n>]"``) or ``"hub"`` -- NEVER an absolute path/URL (the redaction pass-path).
+    peer INDEX (``"peer[<n>]"``) or ``"hub"``, NEVER an absolute path/URL (the redaction pass-path).
     All remotes failing refuses ``DENIED_MIRROR_FETCH_FAILED``."""
     git = _runner_for(git_runner, repo_root)
     peers = list(peer_remotes or [])
@@ -620,20 +622,20 @@ def fetch_with_fallback(git_runner: GitRunner | None, hub_remote: str, peer_remo
         "DENIED_MIRROR_FETCH_FAILED",
         {
             "peers_tried": len(peers),
-            "required_action": "verify the hub is reachable over the tailnet, or add a live peer remote",
+            "required_action": word('runtime.manage.fleet_messages.transport.fetch'),
         },
         exit_code=2,
     )
 
 
-# --- enforcement transition record (F2->F3) ------------------------------------------------------
+# --- enforcement transition record (shadow->enforced) --------------------------------------------
 
 def record_enforcement_transition(store: Any, scope_key_or_project: str, frm: str, to: str) -> dict[str, Any]:
-    """Append the F2->F3 shadow->enforced transition record the M12 exit criterion names.
+    """Append the shadow->enforced transition record.
 
-    One consistent event: ``resolution/recorded`` carrying ``{transition: "<frm>-><to>", from, to}``
-    -- a durable, digest-visible marker that this scope/project moved between shadow parity and live
-    enforcement (F2->F3 is the canonical direction; the payload states the ACTUAL direction passed).
+    One consistent event: ``resolution/recorded`` carrying ``{transition: "<frm>-><to>", from, to}``,,
+    a durable, digest-visible marker that this scope/project moved between shadow parity and live
+    enforcement (shadow->enforced is the canonical direction; the payload states the ACTUAL direction passed).
     Consumers distinguish this transition from conflict resolutions by the ``transition`` payload key."""
     transition = f"{frm}->{to}"
     event = store.append_coord_event(

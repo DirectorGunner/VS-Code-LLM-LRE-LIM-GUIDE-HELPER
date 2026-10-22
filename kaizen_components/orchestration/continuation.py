@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from kaizen_components.json_text import json_text
 from .session_artifacts import RuntimeContext, compose_governed_prompt, neutralize_at_refs
 
 
@@ -36,9 +36,7 @@ class ContinuationPrompt:
 def _encode_message(message: Mapping[str, Any]) -> str:
     """Encode one already-validated complete message without artifact content bytes."""
 
-    return neutralize_at_refs(json.dumps(
-        dict(message), ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-    ))
+    return neutralize_at_refs(json_text(dict(message), sort_keys=True, separators=(",", ":")))
 
 
 def build_continuation_prompt(

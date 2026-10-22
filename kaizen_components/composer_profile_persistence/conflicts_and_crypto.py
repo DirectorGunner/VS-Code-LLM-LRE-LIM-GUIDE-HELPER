@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from kaizen_components.language_text import word
 from ..composer_profile_support import (
     CONFLICT_CHOICES,
     KaizenDenied,
@@ -58,14 +61,14 @@ def _conflict_decisions(
             if previous != imported_id:
                 raise KaizenDenied(
                     "DENIED_PROFILE_BUNDLE_CONFLICT_COMPLEX",
-                    {"required_action": "resolve duplicate workspace Profile identities before importing this bundle"},
+                    {"required_action": word('runtime.core.required_action.resolve_duplicate_workspace_profile')},
                     exit_code=2,
                 )
     return decisions
 def _conflict_resolution_denial(conflicts: list[dict[str, Any]]) -> KaizenDenied:
     return KaizenDenied(
         "DENIED_PROFILE_BUNDLE_CONFLICT_RESOLUTION",
-        {"conflicts": conflicts, "required_action": "choose exactly one imported or workspace record for every conflict"},
+        {"conflicts": conflicts, "required_action": word('runtime.core.required_action.choose_exactly_imported_workspace')},
         exit_code=2,
     )
 def _profile_conflicts(existing: list[dict[str, Any]], imported: list[dict[str, Any]]) -> list[dict[str, Any]]:

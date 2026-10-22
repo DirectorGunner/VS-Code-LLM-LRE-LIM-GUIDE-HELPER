@@ -1,6 +1,6 @@
-r"""Loopback control channel for the supervisor daemon (v8 M1, plan §D / ledger #19).
+r"""Loopback control channel for the supervisor daemon.
 
-Per-OS, owner-only local IPC so the extension/CLI (M8/M14) can drive the daemon:
+Per-OS, owner-only local IPC so the extension/CLI can drive the daemon:
 
 - Windows: a named pipe ``\\.\pipe\kaizen-<workspace-hash>`` created with an
   owner-only security descriptor via stdlib ctypes (NO pywin32). If pipe creation
@@ -12,11 +12,11 @@ Per-OS, owner-only local IPC so the extension/CLI (M8/M14) can drive the daemon:
 Wire protocol = JSON-Lines: the client writes one ``{op, args, token, epoch}`` JSON
 object terminated by ``\n``; the server replies with one JSON object + ``\n``. Every
 request must carry the shared ``token`` (minted at daemon start, stored owner-only under
-the runtime dir) or it is rejected with ``DENIED_LOOPBACK_AUTH`` -- this is the auth teeth
+the runtime dir) or it is rejected with ``DENIED_LOOPBACK_AUTH``, this is the auth teeth
 the exit criteria (6) assert.
 
 The token file MUST NOT follow ambient TEMP/TMP/TMPDIR, so every endpoint is anchored under the
-repo's process-owned ``AI/runtime/orchestration/runtime/`` plane, never ``tempfile``.
+project data root's process-owned ``runtime/orchestration/`` plane, never ``tempfile``.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ from .loopback_transport.client_transport import (
     workspace_hash,
 )
 
-if IS_WINDOWS:
+if os.name == "nt":
     from .loopback_support import _kernel32, ctypes
 
 __all__ = [

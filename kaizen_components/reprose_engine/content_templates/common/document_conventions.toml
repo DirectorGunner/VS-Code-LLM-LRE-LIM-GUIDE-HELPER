@@ -1,0 +1,283 @@
+schema_version = 1
+
+[[rules]]
+id = "common.document.attribution"
+revision = 1
+description = "common document attribution"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["line"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern_ref = "common.markdown.standard_attribution_re"
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "positive"
+input = "> Core reference. Original prose; identifiers preserved verbatim."
+protected = ["> Core reference. Original prose; identifiers preserved verbatim."]
+[[rules.fixtures]]
+name = "verbatim"
+input = "> Core reference. Verbatim docs; identifiers preserved verbatim."
+protected = ["> Core reference. Verbatim docs; identifiers preserved verbatim."]
+[[rules.fixtures]]
+name = "negative"
+input = "This reference explains identifiers."
+protected = []
+rewrite = ["This reference explains identifiers."]
+
+[[rules]]
+id = "common.document.copyright"
+revision = 1
+description = "common document copyright"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["line"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern_ref = "common.markdown.copyright_notice_re"
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "positive"
+input = "Copyright Example Authors. All Rights Reserved."
+protected = ["Copyright Example Authors. All Rights Reserved."]
+[[rules.fixtures]]
+name = "negative"
+input = "The copyright notice identifies the publisher."
+protected = []
+rewrite = ["The copyright notice identifies the publisher."]
+
+[[rules]]
+id = "common.document.assertion_macro"
+revision = 1
+description = "common document assertion_macro"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["line"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern_ref = "common.markdown.lowercase_macro_re"
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "positive"
+input = "check(value);"
+protected = ["check(value);"]
+[[rules.fixtures]]
+name = "negative"
+input = "Please check the value before reading it."
+protected = []
+rewrite = ["Please check the value before reading it."]
+
+[[rules]]
+id = "common.document.primitive_label"
+revision = 1
+description = "common document primitive_label"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["line"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern_ref = "common.markdown.primitive_type_token_re"
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "positive"
+input = "uint32"
+protected = ["uint32"]
+[[rules.fixtures]]
+name = "negative"
+input = "This integer stores a count."
+protected = []
+rewrite = ["This integer stores a count."]
+
+[[rules]]
+id = "common.document.metadata_literal"
+revision = 1
+description = "common document metadata_literal"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["line"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern_ref = "common.markdown.quoted_metadata_re"
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "positive"
+input = "Name=\"Token\""
+protected = ["Name=\"Token\""]
+[[rules.fixtures]]
+name = "negative"
+input = "The name identifies the token."
+protected = []
+rewrite = ["The name identifies the token."]
+
+[[rules]]
+id = "common.document.coverage_label"
+revision = 1
+description = "common document coverage_label"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["line"]
+[rules.match]
+kind = "regex"
+pattern = "Covers:\\s+\\S.*"
+mode = "fullmatch"
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "positive"
+input = "Covers: Headers and symbols"
+protected = ["Covers: Headers and symbols"]
+[[rules.fixtures]]
+name = "negative"
+input = "This paragraph covers headers and symbols."
+protected = []
+rewrite = ["This paragraph covers headers and symbols."]
+
+[[rules]]
+id = "common.document.anchor_label"
+revision = 1
+description = "Preserve a heading's anchor label as a documentation site exports it."
+rationale = "An exported anchor label repeats its heading; kept exact, conformance recognizes and removes it."
+[rules.scope]
+containers = ["line"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:Section|Heading|Anchor|Permalink|(?:Direct[ ])?[Ll]ink)
+(?:[ ](?:titled|named|called|for|to))?(?:[ ]the)?(?:[ ]section)?:?[ ]
+(?:“[^”\r\n]{1,200}”|"[^"\r\n]{1,200}")(?:[ ](?:section|heading))?[ \t]*
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The anchor label must reach conformance as exported, which removes it."
+[[rules.fixtures]]
+name = "positive"
+input = "Section titled “Permissions”"
+protected = ["Section titled “Permissions”"]
+[[rules.fixtures]]
+name = "quoted"
+input = "Anchor for the \"Scopes\" section"
+protected = ["Anchor for the \"Scopes\" section"]
+[[rules.fixtures]]
+name = "negative"
+input = "The section titled Permissions lists each grant."
+protected = []
+rewrite = ["The section titled Permissions lists each grant."]
+[[rules.fixtures]]
+name = "sentence"
+input = "Section titled “Permissions” lists each grant."
+protected = []
+rewrite = ["Section titled “Permissions” lists each grant."]
+
+[[rules]]
+id = "common.document.staging_part"
+revision = 1
+description = "Preserve the line a staging step wrote at the top of each part of a page it split."
+rationale = "The line names the file a part came from; kept exact, conformance recognizes and removes it."
+[rules.scope]
+containers = ["line"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+pattern_ref = "common.staging_lines.part"
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The staging line must reach conformance as written, which removes it."
+[[rules.fixtures]]
+name = "positive"
+input = "> Split part 2 of 3 from `queue-guide.md`. Verbatim docs; identifiers preserved verbatim."
+protected = ["> Split part 2 of 3 from `queue-guide.md`. Verbatim docs; identifiers preserved verbatim."]
+[[rules.fixtures]]
+name = "negative"
+input = "This page is part 2 of the queue guide."
+protected = []
+rewrite = ["This page is part 2 of the queue guide."]
+
+[[rules]]
+id = "common.document.page_macro"
+revision = 1
+description = "Preserve an unexpanded documentation macro: a page path and a field name between percent signs."
+rationale = "The macro names a page by its path, which is data; no rewording of it is right."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''(?<![\w%])%[A-Za-z][\w./-]*:[A-Za-z]+%(?![\w%])'''
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The macro must remain exact."
+[[rules.fixtures]]
+name = "topic"
+input = "%guides/sessions/creating-a-session:topic%"
+protected = ["%guides/sessions/creating-a-session:topic%"]
+[[rules.fixtures]]
+name = "title"
+input = "Read [%guides/sessions/overview:title%](https://example.com/sessions) first."
+protected = ["%guides/sessions/overview:title%"]
+rewrite = ["first."]
+[[rules.fixtures]]
+name = "percent"
+input = "The load rises 20% at noon and 30% at night."
+protected = []
+rewrite = ["The load rises 20% at noon and 30% at night."]
+
+[[rules]]
+id = "common.document.code_copy"
+revision = 1
+description = "Preserve the copy of a code block that an export wrote right after it, flattened onto one line."
+rationale = "The line repeats the block above it; kept exact, conformance recognizes and removes it."
+[rules.scope]
+containers = ["block"]
+[rules.match]
+kind = "fence_copy"
+[rules.effect]
+action = "preserve"
+content_kind = "common.document"
+reason = "The copy must reach conformance as exported, which removes it."
+[[rules.fixtures]]
+name = "positive"
+input = """
+Run the check:
+
+```
+queue-tool --check
+    --quiet
+```
+
+queue-tool --check --quiet
+
+The check lists each queue.
+"""
+protected = ["queue-tool --check --quiet"]
+rewrite = ["The check lists each queue."]
+[[rules.fixtures]]
+name = "negative"
+input = "```\nqueue-tool --check\n```\n\nThe check lists each queue.\n"
+protected = []
+rewrite = ["The check lists each queue."]

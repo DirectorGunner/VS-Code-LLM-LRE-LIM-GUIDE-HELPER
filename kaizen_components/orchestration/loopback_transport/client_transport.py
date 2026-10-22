@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+from pathlib import Path
+
+from kaizen_components.json_text import json_text
 from ..loopback_support import (
     IS_WINDOWS,
     _MAX_DRAIN_BYTES,
@@ -21,15 +25,15 @@ def _payload_too_large() -> dict[str, Any]:
 def _encode_response(response: dict[str, Any]) -> bytes:
     """Serialize one bounded JSON-Lines response; never emit a frame the peer cannot replay."""
     try:
-        payload = (json.dumps(response) + "\n").encode("utf-8")
+        payload = (json_text(response) + "\n").encode("utf-8")
     except (TypeError, ValueError):
-        payload = (json.dumps({"status": "ERROR", "code": "ERROR_LOOPBACK_RESPONSE"}) + "\n").encode("utf-8")
+        payload = (json_text({"status": "ERROR", "code": "ERROR_LOOPBACK_RESPONSE"}) + "\n").encode("utf-8")
     if len(payload) > _MAX_LINE_BYTES:
-        return (json.dumps(_payload_too_large()) + "\n").encode("utf-8")
+        return (json_text(_payload_too_large()) + "\n").encode("utf-8")
     return payload
 def workspace_hash(repo_root: Path) -> str:
-    """Stable per-workspace id for the pipe name / socket, derived from the resolved
-    repo root so two clones never collide on one machine."""
+    """Stable per-workspace id for the pipe name / socket, derived from the resolved root the server is built
+    for (a supervisor's project data root, a vector funnel's shard), so two projects, clones or corpora never collide."""
     import hashlib
 
     text = str(repo_root.resolve()).lower() if IS_WINDOWS else str(repo_root.resolve())
@@ -53,7 +57,7 @@ def send_request(
     """Loopback client used by ``daemon status`` and tests. Resolves the live transport
     (pipe -> uds -> tcp) and returns the parsed response. Raises ``ConnectionError`` when
     no daemon is listening (clean 'not running' path for exit criterion status)."""
-    payload = (json.dumps(request) + "\n").encode("utf-8")
+    payload = (json_text(request) + "\n").encode("utf-8")
     if len(payload) > _MAX_LINE_BYTES:
         return _payload_too_large()
     if IS_WINDOWS:
@@ -84,7 +88,7 @@ def _read_control_address(path: Path) -> tuple[str, int]:
         raise ConnectionError("invalid loopback address file")
     return host, port_number
 def _client_uds(path: Path, payload: bytes, timeout: float) -> dict[str, Any]:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    with socket.socket(getattr(socket, "AF_UNIX"), socket.SOCK_STREAM) as sock:  # POSIX-only family
         sock.settimeout(timeout)
         sock.connect(str(path))
         sock.sendall(payload)
@@ -147,7 +151,7 @@ def _client_pipe(name: str, payload: bytes, timeout: float) -> dict[str, Any]:
             fh.close()
     raise ConnectionError(f"named pipe not reachable: {last_err}")
 def _read_line_socket(conn: socket.socket) -> bytes | object | None:
-    """Reads one bounded newline frame; returns bytes/_OVERSIZE_FRAME/None; ~2MiB absorb ceiling (F5)."""
+    """Reads one bounded newline frame; returns bytes/_OVERSIZE_FRAME/None; ~2MiB absorb ceiling."""
     conn.settimeout(5.0)
     buf = b""
     while b"\n" not in buf:
@@ -171,7 +175,7 @@ def _read_line_socket(conn: socket.socket) -> bytes | object | None:
             return _OVERSIZE_FRAME
     return buf.split(b"\n", 1)[0]
 def _recv_json_socket(sock: socket.socket) -> dict[str, Any]:
-    """Client bounded read+parse of one response line; can raise on truncation (F3)."""
+    """Client bounded read+parse of one response line; can raise on truncation."""
     buf = b""
     while b"\n" not in buf:
         chunk = sock.recv(4096)
@@ -190,15 +194,15 @@ def _peer_is_owner(conn: socket.socket) -> bool:
     """UDS peer-cred uid check (Linux SO_PEERCRED). Non-Linux POSIX without the option
     falls back to the 0600 mode already set on the socket path."""
     try:
-        creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        creds = conn.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_PEERCRED"), struct.calcsize("3i"))
         _pid, uid, _gid = struct.unpack("3i", creds)
-        return uid == os.getuid()
+        return uid == getattr(os, "getuid")()
     except (OSError, AttributeError):
         return True
 def _harden_file(path: Path) -> None:
-    """POSIX chmod 0600; Windows no-op (token secrecy + gitignored AI/runtime are the gate)."""
+    """POSIX chmod 0600; Windows no-op (token secrecy + the untracked runtime/ folder are the gate)."""
     if IS_WINDOWS:
         # Best-effort ACL lockdown; the token's secrecy is the real gate. icacls is
-        # avoided (subprocess in a control path); the file sits under gitignored AI/runtime.
+        # avoided (subprocess in a control path); the file sits under the untracked runtime/ folder.
         return
     os.chmod(path, 0o600)

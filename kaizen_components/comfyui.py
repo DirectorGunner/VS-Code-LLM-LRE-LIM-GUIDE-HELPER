@@ -1,15 +1,16 @@
-"""ComfyUI workflow backend (generative runs, Layer: assets/proof).
+"""ComfyUI workflow backend for generative runs, in the assets and proof layer.
 
-Drives a local ComfyUI server over its stdlib-HTTP API to produce reproducible,
-recorded assets. The agent authors the workflow JSON; durable runs go through
-``run_workflow`` (Y1), which captures a replayable record (graph hash + stored
-workflow artifact + seed + checkpoints + output hashes) in ``generative_runs``,
-registers each output in ``artifacts``, and writes a gateway + trace event.
+Drives a local ComfyUI server over its stdlib-HTTP API to produce reproducible, recorded assets.
+The agent authors the workflow JSON. Durable runs go through ``run_workflow``, which captures a
+replayable record in ``generative_runs``, holding the graph hash, the stored workflow artifact, the
+seed, the checkpoints, and the output hashes, and registers each output in ``artifacts``.
 
-ComfyUI is an OPTIONAL, capability-activated backend: the external server is the
-dependency (this client is stdlib ``urllib`` only), so an unreachable server fails
-gracefully with ``DENIED_BACKEND_UNAVAILABLE``. ``--dry-run`` records a ``queued``
-run from the workflow alone, with no network call (testing without a GPU/server).
+ComfyUI is an OPTIONAL, capability-activated backend. The external server is the dependency and this
+client is stdlib ``urllib`` only, so an unreachable server fails gracefully with
+``DENIED_BACKEND_UNAVAILABLE``. A payload carrying ``dry_run`` records a ``queued`` run from the
+workflow alone with no network call, which is how the recording path is tested without a GPU.
+
+Every entry point here takes one payload mapping, never an argparse namespace.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from .comfyui_support import (
     GENERATED_ROOT,
     KaizenDenied,
     Path,
-    REPO_ROOT,
+    TOOL_ROOT,
     _ASSET_INPUT_KEYS,
     _DEFAULT_URL,
     _FETCH_TIMEOUT,
@@ -27,7 +28,6 @@ from .comfyui_support import (
     _PROBE_TIMEOUT,
     _PROMPT_TOKEN,
     _SUBMIT_TIMEOUT,
-    _text_arg,
     annotations,
     assert_redacted,
     fetch_all,
@@ -40,7 +40,6 @@ from .comfyui_support import (
     new_id,
     now,
     os,
-    repo_relative,
     resolve_user_path,
     time,
     urllib,
@@ -89,7 +88,7 @@ __all__ = [
     "GENERATED_ROOT",
     "KaizenDenied",
     "Path",
-    "REPO_ROOT",
+    "TOOL_ROOT",
     "annotations",
     "assert_redacted",
     "comfy_ab_run",
@@ -111,7 +110,6 @@ __all__ = [
     "now",
     "os",
     "probe",
-    "repo_relative",
     "resolve_user_path",
     "run_workflow",
     "submit",

@@ -1,4 +1,4 @@
-# Bounded Windows installer functions: processes.
+﻿# Bounded Windows installer functions: processes.
 
 function Invoke-Native {
     # Run a native process with redirected temp streams and live tail, log final status, return the log path, and throw on nonzero; 9999 means no trustworthy child exit code was captured.
@@ -75,7 +75,7 @@ function Invoke-Native {
                 $elapsed = (Get-Date) - $start
                 $frame = $frames[[int]($elapsed.TotalSeconds) % $frames.Count]
                 $tail = Get-ShortNativeLine $lastLine
-                Write-Host -NoNewline ("`r[{0}] step {1}/{2} elapsed {3:hh\:mm\:ss} {4,-78}" -f $frame, $script:CurrentStep, $script:Steps.Count, $elapsed, $tail)
+                Write-Host -NoNewline ((Get-AkWord -Key 'windows.processes.progress') -f $frame, $script:CurrentStep, $script:Steps.Count, $elapsed, $tail)
             }
         }
         Wait-Job -Job $job | Out-Null
@@ -112,13 +112,13 @@ function Invoke-Native {
         $finalWritten = $true
 
         if ($exitCode -ne 0) {
-            Write-Host "Command failed with exit code $exitCode. Log: $log" -ForegroundColor Red
+            Write-Host (Get-AkWord -Key 'windows.processes.message_001' -Values @("$exitCode"; "$log")) -ForegroundColor Red
             try {
                 Get-Content -LiteralPath $log -Tail 12 | ForEach-Object { Write-Host "      $_" -ForegroundColor DarkGray }
             } catch {}
-            throw ('Command failed with exit code {0}: {1}' -f $exitCode, $commandLine)
+            throw (New-AkLanguageError -Key 'windows.processes.message_002' -Values @($exitCode; $commandLine))
         }
-        Write-Ok "Command completed. Log: $log"
+        Write-Ok (Get-AkWord -Key 'windows.processes.extra_006' -Values @("$log"))
         return $log
     } catch {
         $elapsedFinal = (Get-Date) - $start
@@ -198,7 +198,7 @@ function Invoke-AkInstaller {
             ErrorAction = 'Stop'
         }
         if (-not [string]::IsNullOrWhiteSpace($startArguments)) { $startParameters.ArgumentList = $startArguments }
-        Write-Info ("Waiting for installer process tree: {0}" -f ([IO.Path]::GetFileName($FilePath)))
+        Write-Info ((Get-AkWord -Key 'windows.processes.message_003') -f ([IO.Path]::GetFileName($FilePath)))
         $process = Start-Process @startParameters
         $exitCode = [int]$process.ExitCode
     } catch {
@@ -227,8 +227,8 @@ function Invoke-AkInstaller {
         try { Remove-Item -LiteralPath $stdout,$stderr -Force -ErrorAction SilentlyContinue } catch {}
     }
     if ($null -ne $failure) { throw $failure }
-    if ($exitCode -eq 0) { Write-Ok "Installer process tree completed. Log: $log" }
-    else { Write-Warn "Installer exit code $exitCode (may still have succeeded; validating on disk). Log: $log" }
+    if ($exitCode -eq 0) { Write-Ok (Get-AkWord -Key 'windows.processes.extra_015' -Values @("$log")) }
+    else { Write-Warn (Get-AkWord -Key 'windows.processes.message_004' -Values @("$exitCode"; "$log")) }
     return $exitCode
 }
 
@@ -250,7 +250,7 @@ function Get-AkFileSha256 {
     $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     try {
         $hasher = [Security.Cryptography.SHA256]::Create()
-        if ($null -eq $hasher) { throw 'The platform could not create a SHA-256 implementation.' }
+        if ($null -eq $hasher) { throw (New-AkLanguageError -Key 'windows.processes.message_005') }
         try {
             return ([BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
         } finally {
@@ -265,15 +265,17 @@ function Assert-AkFileSha256 {
     param(
         [Parameter(Mandatory)][string] $Path,
         [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string] $ExpectedSha256,
-        [string] $Label = 'download'
+        [object] $Label = 'download'
     )
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "$Label was not downloaded: $Path" }
+    $labelText = $Label
+    $Label = Get-AkCanonicalText $Label
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-AkLanguageError -Key 'windows.processes.message_006' -Values @($labelText; "$Path")) }
     $actual = Get-AkFileSha256 -Path $Path
     $expected = $ExpectedSha256.ToLowerInvariant()
     if ($actual -ne $expected) {
-        $reason = "SHA-256 mismatch for $Label (expected $expected, actual $actual)"
+        $reasonText = (New-AkLanguageText -Key 'windows.processes.extra_018' -Values @($labelText; "$expected"; "$actual")); $reason = $reasonText.Canonical
         $rejected = Move-AkRejectedDownload -Path $Path -Reason $reason
-        throw "$reason. Rejected file retained at: $rejected"
+        throw (New-AkLanguageError -Key 'windows.processes.message_007' -Values @($reasonText; "$rejected"))
     }
     Add-AkSupportLine ("Verified SHA-256 for {0}: {1}" -f $Label, $actual)
     return $actual
@@ -286,9 +288,9 @@ function Get-AkDownloadRecordPath {
 
 function Write-AkDownloadRecord {
     # Declare the digest of the bytes this installer just promoted, beside the artifact it promoted.
-    # ARC-057 holds a transferred file to a SHA-256 that is declared alongside it and refuses anything
+    # FLT-200 holds a transferred file to a SHA-256 that is declared alongside it and refuses anything
     # whose declared hash does not recompute. A rolling-redirect upstream (rustup-init) declares
-    # nothing, so the first fetch cannot meet that standard -- but the installer becomes the declaring
+    # nothing, so the first fetch cannot meet that standard, but the installer becomes the declaring
     # party the instant it promotes bytes into its own cache, and the cache path then meets it in full.
     param(
         [Parameter(Mandatory)][string] $OutFile,
@@ -299,14 +301,14 @@ function Write-AkDownloadRecord {
     try {
         Write-Utf8NoBom -Path $record -Content ("sha256={0}`r`nuri={1}`r`n" -f $Sha256.ToLowerInvariant(), $Uri)
     } catch {
-        Write-Warn ("Could not record the digest of {0}; the next run re-fetches it." -f $OutFile)
+        Write-Warn ((Get-AkWord -Key 'windows.processes.message_008') -f $OutFile)
     }
 }
 
 function Read-AkDownloadRecordDigest {
     # Return the digest previously recorded for this cache path, or $null when no usable record backs
     # it. A record naming a different URI does not vouch for these bytes and a malformed record vouches
-    # for nothing -- both mean "no declaration", which makes the cache entry unusable rather than trusted.
+    # for nothing, both mean "no declaration", which makes the cache entry unusable rather than trusted.
     param(
         [Parameter(Mandatory)][string] $OutFile,
         [Parameter(Mandatory)][string] $Uri
@@ -334,7 +336,7 @@ function Test-AkDownloadedFile {
         [int64] $MinimumBytes = 1MB
     )
     if (-not (Test-Path -LiteralPath $Path)) {
-        throw "Download did not produce a file: $Path (from $Uri)"
+        throw (New-AkLanguageError -Key 'windows.processes.message_009' -Values @("$Path"; "$Uri"))
     }
     $item = Get-Item -LiteralPath $Path
     $magic = New-Object byte[] 2
@@ -345,9 +347,10 @@ function Test-AkDownloadedFile {
     $expected = if ($Kind -eq 'zip') { @(0x50, 0x4B) } else { @(0x4D, 0x5A) }
     $valid = ($read -eq 2 -and $magic[0] -eq $expected[0] -and $magic[1] -eq $expected[1] -and $item.Length -ge $MinimumBytes)
     if (-not $valid) {
-        $reason = ("Downloaded file is not a valid {0} ({1:n1} MB, expected at least {2:n1} MB)" -f $Kind, ($item.Length / 1MB), ($MinimumBytes / 1MB))
+        $reasonText = New-AkLanguageText -Key 'windows.processes.extra_020' -Values @($Kind; ('{0:n1}' -f ($item.Length / 1MB)); ('{0:n1}' -f ($MinimumBytes / 1MB)))
+        $reason = $reasonText.Canonical
         $rejected = Move-AkRejectedDownload -Path $Path -Reason $reason
-        throw ("{0}: {1}`r`nSource URL: {2}`r`nThe server likely returned an HTML or redirect page instead of the package. Rejected file retained at: {3}" -f $reason, $Path, $Uri, $rejected)
+        throw (New-AkLanguageError -Key 'windows.processes.message_010' -Values @($reasonText; $Path; $Uri; $rejected))
     }
 }
 
@@ -357,12 +360,15 @@ function Invoke-AkDownload {
     param(
         [Parameter(Mandatory)][string] $Uri,
         [Parameter(Mandatory)][string] $OutFile,
-        [string] $Label = 'download',
+        [object] $Label = 'download',
         [ValidateSet('zip', 'exe')][string] $Verify,
         [int64] $MinimumBytes = 1MB,
         [ValidatePattern('^[0-9a-fA-F]{64}$')][string] $ExpectedSha256,
         [switch] $Force
     )
+    $labelText = $Label
+    $Label = Get-AkCanonicalText $Label
+    $displayLabel = Get-AkDisplayText $labelText
     $safeUri = try { ([Uri]$Uri).GetLeftPart([UriPartial]::Path) } catch { $Uri }
     $downloadLog = New-CommandLogPath -FilePath ("download-{0}" -f ($Label -replace '[^A-Za-z0-9_.-]', '_'))
     $script:LastCommandLogPath = $downloadLog
@@ -378,7 +384,7 @@ function Invoke-AkDownload {
             try { Test-AkDownloadedFile -Path $OutFile -Kind $Verify -Uri $Uri -MinimumBytes $MinimumBytes } catch { $cachedOk = $false }
         }
         # A cache entry is accepted only against a declared digest: the caller's pin, or the one this
-        # installer recorded when it promoted those bytes. Shape and size alone never accept one --
+        # installer recorded when it promoted those bytes. Shape and size alone never accept one:
         # that is exactly the "it exists and it is big enough" acceptance this boundary refuses, and
         # rustup-init.exe, which is executed straight from this cache, has no pin to fall back on.
         $expectedSha = $ExpectedSha256
@@ -386,18 +392,18 @@ function Invoke-AkDownload {
             $expectedSha = Read-AkDownloadRecordDigest -OutFile $OutFile -Uri $Uri
         }
         if ($cachedOk -and [string]::IsNullOrWhiteSpace($expectedSha)) {
-            Write-Warn ("{0} carries no recorded digest, so its shape alone does not qualify it for reuse; re-fetching." -f $Label)
+            Write-Warn ((Get-AkWord -Key 'windows.processes.message_011') -f $displayLabel)
             $cachedOk = $false
         }
         if ($cachedOk) {
-            try { $cachedSha = Assert-AkFileSha256 -Path $OutFile -ExpectedSha256 $expectedSha -Label $Label } catch { $cachedOk = $false }
+            try { $cachedSha = Assert-AkFileSha256 -Path $OutFile -ExpectedSha256 $expectedSha -Label $labelText } catch { $cachedOk = $false }
         }
         if ($cachedOk) {
             $cachedItem = Get-Item -LiteralPath $OutFile -ErrorAction Stop
             Add-Content -LiteralPath $downloadLog -Value 'CACHE HIT: validated existing file' -Encoding UTF8
             Add-Content -LiteralPath $downloadLog -Value ("RECEIVED BYTES: {0}" -f $cachedItem.Length) -Encoding UTF8
             if ($cachedSha) { Add-Content -LiteralPath $downloadLog -Value ("VERIFIED SHA256: {0}" -f $cachedSha) -Encoding UTF8 }
-            Write-Info ("{0} already downloaded: {1}" -f $Label, $OutFile)
+            Write-Info ((Get-AkWord -Key 'windows.processes.message_012') -f $displayLabel, $OutFile)
             return
         }
     }
@@ -423,7 +429,7 @@ function Invoke-AkDownload {
     try {
         $response = $request.GetResponse()
         if (([Uri]$Uri).Scheme -eq 'https' -and $response.ResponseUri.Scheme -ne 'https') {
-            throw "HTTPS download redirected to an insecure URI: $($response.ResponseUri.GetLeftPart([UriPartial]::Path))"
+            throw (New-AkLanguageError -Key 'windows.processes.message_013' -Values @("$($response.ResponseUri.GetLeftPart([UriPartial]::Path))"))
         }
         $finalSafeUri = try { $response.ResponseUri.GetLeftPart([UriPartial]::Path) } catch { $safeUri }
         Add-Content -LiteralPath $downloadLog -Value ("FINAL URI: {0}" -f $finalSafeUri) -Encoding UTF8
@@ -444,15 +450,15 @@ function Invoke-AkDownload {
                     $pct = [Math]::Min(100, [Math]::Floor(($downloaded * 100) / $total))
                     $remaining = [Math]::Max(0, $total - $downloaded)
                     $eta = if ($rate -gt 0) { [TimeSpan]::FromSeconds($remaining / $rate) } else { [TimeSpan]::Zero }
-                    $line = ("{0}: {1:n1}/{2:n1} MB ({3}%) {4:n1} MB/s ETA {5:hh\:mm\:ss}" -f $Label, ($downloaded / 1MB), ($total / 1MB), $pct, ($rate / 1MB), $eta)
-                    if ($script:BannerEnabled) { Update-AkBannerActivity -Text ("down: " + $line) -Percent $pct }
+                    $line = ((Get-AkWord -Key 'common.download.progress') -f $displayLabel, ($downloaded / 1MB), ($total / 1MB), $pct, ($rate / 1MB), $eta)
+                    if ($script:BannerEnabled) { Update-AkBannerActivity -Text ((Get-AkWord -Key 'common.download_prefix') + $line) -Percent $pct }
                     elseif ($pct -ne $lastConsolePercent) {
                         Write-Host -NoNewline ("`r[{0}] {1}   " -f $script:CurrentStep, $line)
                         $lastConsolePercent = [int]$pct
                     }
                 } else {
-                    $line = ("{0}: {1:n1} MB downloaded, total unknown, {2:n1} MB/s" -f $Label, ($downloaded / 1MB), ($rate / 1MB))
-                    if ($script:BannerEnabled) { Update-AkBannerActivity -Text ("down: " + $line) }
+                    $line = ((Get-AkWord -Key 'windows.processes.extra_026') -f $displayLabel, ($downloaded / 1MB), ($rate / 1MB))
+                    if ($script:BannerEnabled) { Update-AkBannerActivity -Text ((Get-AkWord -Key 'common.download_prefix') + $line) }
                     else {
                         $nowTicks = (Get-Date).Ticks
                         if ((($nowTicks - $lastConsolePaintTicks) / 10000) -ge 500) {
@@ -465,7 +471,7 @@ function Invoke-AkDownload {
         }
         if (-not $NoProgressHeader -and -not $script:BannerEnabled) { Write-Host '' }
         if ($total -gt 0 -and $downloaded -ne $total) {
-            throw ("Incomplete {0}: received {1} of {2} bytes from {3}." -f $Label, $downloaded, $total, $safeUri)
+            throw (New-AkLanguageError -Key 'windows.processes.message_014' -Values @($labelText; $downloaded; $total; $safeUri))
         }
     } catch {
         $downloadFailure = $_
@@ -483,7 +489,7 @@ function Invoke-AkDownload {
     try {
         if ($Verify) { Test-AkDownloadedFile -Path $partial -Kind $Verify -Uri $Uri -MinimumBytes $MinimumBytes }
         if ($ExpectedSha256) {
-            $actualSha = Assert-AkFileSha256 -Path $partial -ExpectedSha256 $ExpectedSha256 -Label $Label
+            $actualSha = Assert-AkFileSha256 -Path $partial -ExpectedSha256 $ExpectedSha256 -Label $labelText
             Add-Content -LiteralPath $downloadLog -Value ("VERIFIED SHA256: {0}" -f $actualSha) -Encoding UTF8
         }
         Move-Item -LiteralPath $partial -Destination $OutFile -Force
@@ -499,5 +505,5 @@ function Invoke-AkDownload {
     $promotedSha = Get-AkFileSha256 -Path $OutFile
     Write-AkDownloadRecord -OutFile $OutFile -Uri $Uri -Sha256 $promotedSha
     Add-Content -LiteralPath $downloadLog -Value ("RECORDED SHA256: {0}" -f $promotedSha) -Encoding UTF8
-    Write-Ok "$Label downloaded and validated: $OutFile (sha256 $promotedSha)"
+    Write-Ok (Get-AkWord -Key 'windows.processes.extra_032' -Values @($labelText; "$OutFile"; "$promotedSha"))
 }

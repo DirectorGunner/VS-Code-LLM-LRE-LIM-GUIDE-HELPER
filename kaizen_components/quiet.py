@@ -1,9 +1,8 @@
 """Keep noisy optional-library output off stderr.
 
-The CLI reserves stderr for the structured ``--json`` envelope, so any line a library leaks there
-corrupts machine-readable output: HuggingFace/transformers download progress bars and load warnings,
-pypdf ("EOF marker not found") and openpyxl ("Data Validation extension is not supported") parser
-warnings, etc. Wrap the library call in ``quiet_stderr(...)`` to contain it.
+The CLI reserves stderr for the structured ``--output_json`` envelope, so any line a library leaks there
+corrupts machine-readable output, such as HuggingFace/transformers download progress bars and load
+warnings. Wrap the library call in ``quiet_stderr(...)`` to contain it.
 """
 
 from __future__ import annotations

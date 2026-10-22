@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..store_support import (
     COORD_EVENT_KIND_MARKERS,
     KaizenDenied,
@@ -19,8 +21,13 @@ from ..store_support import (
     utc_text_hash,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.fleet.store_shared import FleetStoreShared
+else:
+    FleetStoreShared = object
 
-class FleetStoreSyncAndDigest:
+
+class FleetStoreSyncAndDigest(FleetStoreShared):
 
     def heartbeat(self) -> dict[str, Any]:
         """Advance ``nodes.last_heartbeat`` and append a heartbeat/point coord_event (payload {ts})."""
@@ -65,7 +72,7 @@ class FleetStoreSyncAndDigest:
         return self._coord_event_rows()
 
     def ingest_foreign_events(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
-        """Hub exchange (W6/CP-4): insert ANOTHER node's ledger rows VERBATIM — id, node_id,
+        """Hub exchange: insert ANOTHER node's ledger rows VERBATIM; id, node_id,
         created_at, and epoch are the origin's, never re-authored, so reducer attribution (the
         coordinator holder, heartbeat origins) survives replication. The node-tagged primary key
         makes replay idempotent (INSERT OR IGNORE); each row still passes the kind x marker gate and
@@ -88,7 +95,7 @@ class FleetStoreSyncAndDigest:
             except KaizenDenied as denied:
                 refused.append({"id": row_id, "code": denied.code})
                 continue
-            payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True) if payload else None
+            payload_json = json_text(payload, sort_keys=True) if payload else None
             content_hash = utc_text_hash({
                 "node_id": row.get("node_id"),
                 "project_id": row.get("project_id"),
@@ -132,13 +139,13 @@ class FleetStoreSyncAndDigest:
         events = self._coord_event_rows()
         reduced_nodes = reducers.reduce_nodes(events)
         coordinator = reducers.reduce_coordinator(events)
-        # Expiry-aware digest (M10a): pass the store clock so a lease past its ttl reduces to 'expired'.
+        # Expiry-aware digest: pass the store clock so a lease past its ttl reduces to 'expired'.
         leases = reducers.reduce_lease(events, now=_now())
-        # M12 (plan §B.4): fork / merge-conflict blocking spans, surfaced in the digest so an open
-        # conflict blocks completion like an open approval. Additive key -- pre-M12 callers ignore it.
+        # fork / merge-conflict blocking spans, surfaced in the digest so an open
+        # conflict blocks completion like an open approval. Additive key, older callers ignore it.
         conflicts = reducers.reduce_conflicts(events)
-        # M14 (plan §B.5): remote-dispatch projection. Non-terminal dispatches are surfaced (open work
-        # in flight across the fleet). Additive key -- pre-M14 callers ignore it.
+        # remote dispatch projection. Non-terminal dispatches are surfaced (open work
+        # in flight across the fleet). Additive key, older callers ignore it.
         dispatches = reducers.reduce_dispatches(events)
         epoch = reducers.max_epoch(events)
 
@@ -189,11 +196,11 @@ class FleetStoreSyncAndDigest:
         }
 
     def digest(self, limit: int | None = None) -> dict[str, Any]:
-        """Return a fresh projection and maintain the writer-owned epoch watermark."""
+        """Return a fresh projection and maintain the writer-owned max_seen_epoch."""
         if self._readonly:
             raise KaizenDenied(
                 "DENIED_FLEET_READ_ONLY",
-                {"required_action": "call digest_readonly on an existing-only fleet store"},
+                {"required_action": word('runtime.fleet.required_action.call_digest_readonly_existing')},
                 exit_code=2,
             )
         result = self._digest_projection(limit=limit)
@@ -201,16 +208,16 @@ class FleetStoreSyncAndDigest:
         epoch = result["max_epoch"]
         if self.hub_attached:
             self._check_epoch_regression(project_id, epoch)
-        self._record_watermark(project_id, epoch)
+        self._record_max_seen_epoch(project_id, epoch)
         return result
 
     def digest_readonly(self, limit: int | None = None) -> dict[str, Any]:
-        """Return the fleet projection without watermark, identity, schema, or journal mutation."""
+        """Return the fleet projection without max_seen_epoch, identity, schema, or journal mutation."""
         return self._digest_projection(limit=limit)
 
-    # --- watermark (kaizen.db db_settings; un-synced by construction) ---------------------------
+    # --- max_seen_epoch (kaizen.db db_settings; un-synced by construction) ----------------------
 
-    def _record_watermark(self, project_id: str, epoch: int) -> None:
+    def _record_max_seen_epoch(self, project_id: str, epoch: int) -> None:
         """Advance the per-node max-seen project epoch monotonically in kaizen.db, never fleet.db; _check_epoch_regression uses it to refuse restored/regressed fleet state."""
         if epoch < 0:
             return
@@ -223,8 +230,8 @@ class FleetStoreSyncAndDigest:
         if epoch > current:
             db.set_setting(key, str(epoch))
 
-    def watermark(self, project_id: str | None = None) -> int:
-        """Read the stored ``max_seen_epoch`` watermark for a project (-1 when unset)."""
+    def max_seen_epoch(self, project_id: str | None = None) -> int:
+        """Read the stored ``max_seen_epoch`` for a project (-1 when unset)."""
         pid = project_id or identity.project_id()["project_id"]
         raw = db.get_setting(f"fleet_max_seen_epoch_{pid}")
         try:
@@ -233,68 +240,66 @@ class FleetStoreSyncAndDigest:
             return -1
 
     def _check_epoch_regression(self, project_id: str, epoch: int) -> None:
-        """Hub-restore epoch-regression REFUSAL (M10b, plan §B.3 / ledger #20 / #23).
+        """Hub-restore epoch-regression REFUSAL.
 
         A hub file-restore silently rewinds fleet.db to an old snapshot with NO protocol error (P-C
         confirmed). The reducers are max-epoch-wins, and each node persists an un-synced
-        ``max_seen_epoch`` watermark in kaizen.db; so a reduced epoch BELOW a positive stored watermark
-        means the ledger regressed -- refuse ``DENIED_EPOCH_REGRESSION`` (exit 2) and point at the
+        ``max_seen_epoch`` in kaizen.db; so a reduced epoch BELOW a positive stored max_seen_epoch
+        means the ledger regressed, refuse ``DENIED_EPOCH_REGRESSION`` (exit 2) and point at the
         re-bootstrap runbook. Called only on a SYNCED store (an unsynced local/lab store cannot regress
         from a hub it never pulls, so it never refuses).
 
         Escape hatch (one-shot, per-call so it naturally clears next session):
         ``KAIZEN_FLEET_ACCEPT_EPOCH_REGRESSION=1`` ⇒ instead of refusing, LOG + append a
-        ``divergence/detected`` {accepted: true} coord_event AND reset the stored watermark down to the
+        ``divergence/detected`` {accepted: true} coord_event AND reset the stored max_seen_epoch down to the
         reduced epoch (a deliberate operator acknowledgment of the rewind)."""
-        stored = self.watermark(project_id)
+        stored = self.max_seen_epoch(project_id)
         if stored <= -1 or epoch >= stored:
             return
         accept = os.environ.get("KAIZEN_FLEET_ACCEPT_EPOCH_REGRESSION") == "1"
         if accept:
             if self._logger is not None:
                 # The fleet/orchestration logger convention is a plain CALLABLE (the supervisor passes
-                # its log method) -- never assume a logging.Logger.
+                # its log method), never assume a logging.Logger.
                 try:
                     self._logger(
                         f"fleet epoch regression ACCEPTED (operator override): stored={stored} "
                         f"reduced={epoch} project={project_id}"
                     )
-                except Exception:  # noqa: BLE001 -- logging must never break the accept path
+                except Exception:  # noqa: BLE001 (logging must never break the accept path)
                     pass
-            # Record the accepted divergence for the audit trail, then reset the watermark DOWN so the
+            # Record the accepted divergence for the audit trail, then reset max_seen_epoch DOWN so the
             # re-bootstrapped-from-rewound-hub ledger becomes the new baseline (one-shot acknowledgment).
             try:
                 self.append_coord_event(
                     "divergence",
                     "detected",
-                    summary="Epoch regression accepted (operator override); watermark reset to rewound ledger.",
+                    summary="Epoch regression accepted (operator override); max_seen_epoch reset to rewound ledger.",
                     payload={
                         "would_block": "DENIED_EPOCH_REGRESSION",
                         "accepted": True,
-                        "stored_watermark": int(stored),
+                        "stored_max_seen_epoch": int(stored),
                         "reduced_epoch": int(epoch),
                     },
                 )
-            except Exception:  # noqa: BLE001 -- the accept must proceed even if the audit append fails
+            except Exception:  # noqa: BLE001 (the accept must proceed even if the audit append fails)
                 pass
             db.set_setting(f"fleet_max_seen_epoch_{project_id}", str(int(epoch)))
             return
         raise KaizenDenied(
             "DENIED_EPOCH_REGRESSION",
             {
-                "stored_watermark": int(stored),
+                "stored_max_seen_epoch": int(stored),
                 "reduced_epoch": int(epoch),
                 "project_id": project_id,
                 "required_action": (
-                    "hub-restore suspected -- verify the hub, then re-bootstrap per "
-                    "extension/runbooks/hub.md; "
-                    "set KAIZEN_FLEET_ACCEPT_EPOCH_REGRESSION=1 for ONE deliberate acceptance"
+                    word('runtime.fleet.required_action.hub_restore_suspected_verify')
                 ),
             },
             exit_code=2,
         )
 
-    # --- hub exchange surface (CP-4: explicit event transfer replaces turso.sync merge) ---------
+    # --- hub exchange surface (explicit event transfer) -----------------------------------------
 
     def push(self) -> dict[str, Any]:
         """Hub-style push is an explicit control_http event transfer (star on main); with no hub
@@ -302,23 +307,25 @@ class FleetStoreSyncAndDigest:
         return {"sync": "off"}
 
     def checkpoint(self) -> dict[str, Any]:
-        """WAL housekeeping on the local sqlite3 handle (the old sync-sidecar concern is gone)."""
+        """WAL housekeeping on the local sqlite3 handle."""
         with self._lock:
-            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            conn = self._conn
+            assert conn is not None
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         return {"sync": "checkpointed"}
 
     def stats(self) -> dict[str, Any]:
         return {"sync": "on" if self.hub_attached else "off"}
 
     def pull_and_reduce(self, limit: int | None = None) -> dict[str, Any]:
-        """Recompute the digest FRESH (ledger #24) and re-record the watermark. Hub ingestion (the
-        CP-4 star exchange) appends fetched events BEFORE this runs; with no hub attached this is a
+        """Recompute the digest FRESH and re-record max_seen_epoch. Hub ingestion (the
+        star exchange) appends fetched events BEFORE this runs; with no hub attached this is a
         plain fresh digest.
 
-        M10b: BEFORE the digest, run the hub-restore regression check on a hub-attached store -- an
-        ingested ledger below the un-synced watermark is a rewound hub and refuses
+        BEFORE the digest, run the hub-restore regression check on a hub-attached store, an
+        ingested ledger below the un-synced max_seen_epoch is a rewound hub and refuses
         DENIED_EPOCH_REGRESSION here. ``digest()`` repeats the check idempotently (monotonic
-        watermark; the accept path resets it), covering direct digests."""
+        max_seen_epoch; the accept path resets it), covering direct digests."""
         from .. import reducers
 
         with self._lock:

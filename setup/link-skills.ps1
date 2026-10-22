@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Populate the sibling SKILLS store and link its skills into this repo (Windows).
@@ -15,8 +15,6 @@
   DEVROOT override; defaults through the shared installer resolution contract.
 .PARAMETER RepoRoot
   Project receiving .agents and .claude skill junctions.
-.PARAMETER PythonExe
-  Python used only for optional skill-index regeneration.
 .PARAMETER PlanOnly
   Print the resolved plan without external actions or writes.
 .PARAMETER ListSteps
@@ -42,43 +40,58 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$StoreUrl,
-    [string]$DevRoot,
-    [string]$RepoRoot,
-    [string]$PythonExe,
-    [switch]$PlanOnly,
-    [switch]$ListSteps,
-    [string]$EmitPlanJson,
-    [switch]$SelfTest,
-    [switch]$NoProgressHeader,
-    [switch]$NoNetwork,
-    [switch]$NoExternalActions,
-    [switch]$NoUserEnvWrites,
-    [switch]$AssumeYes,
-    [switch]$NoInput,
-    [switch]$NoPause
+    [Alias('UrlBiblioteca')] [string]$StoreUrl,
+    [Alias('RaizDesarrollo')] [string]$DevRoot,
+    [Alias('RaizRepositorio')] [string]$RepoRoot,
+    [Alias('SoloPlan')] [switch]$PlanOnly,
+    [Alias('ListarPasos')] [switch]$ListSteps,
+    [Alias('EmitirPlanJson')] [string]$EmitPlanJson,
+    [Alias('Autoprueba')] [switch]$SelfTest,
+    [Alias('SinCabeceraProgreso')] [switch]$NoProgressHeader,
+    [Alias('SinRed')] [switch]$NoNetwork,
+    [Alias('SinAccionesExternas')] [switch]$NoExternalActions,
+    [Alias('SinEscriturasEntornoUsuario')] [switch]$NoUserEnvWrites,
+    [Alias('AsumirSi')] [switch]$AssumeYes,
+    [Alias('SinEntrada')] [switch]$NoInput,
+    [Alias('SinPausa')] [switch]$NoPause,
+    [Alias('Idioma')] [string]$LanguagePack,
+    [Alias('Ayuda')] [switch]$Help
 )
+$akLanguagePreviousErrorAction = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Stop'
+    $akLanguageLoader = Join-Path $PSScriptRoot 'installer-language.ps1'
+    $akLanguageLoaderItem = Get-Item -LiteralPath $akLanguageLoader -Force -ErrorAction Stop
+    if ($akLanguageLoaderItem.PSIsContainer -or ($akLanguageLoaderItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'AK_LANGUAGE_PATH' }
+    . $akLanguageLoader
+    Initialize-AkLanguage -LanguagePack $LanguagePack
+} catch {
+    $_.ErrorDetails = New-Object System.Management.Automation.ErrorDetails(('Setup language data is unavailable or invalid. Keep the complete setup/languages folder with the installer. / Los datos de idioma de instalación no están disponibles o no son válidos. Conserve la carpeta setup/languages completa junto al instalador.' + "`n" + $_.Exception.Message))
+    throw
+} finally {
+    $ErrorActionPreference = $akLanguagePreviousErrorAction
+}
+if ($Help) { Write-Host (Get-AkWord -Key 'optional.link_skills.help'); return }
+
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'installer-common.ps1')
 
 $missingSkillsMessage = 'No skills found at {0}. Pass -StoreUrl <git-url> or populate the store first.'
 
 function Wait-AkClose {
-    if (-not $NoPause) { Read-Host 'Press Enter to close' | Out-Null }
+    if (-not $NoPause) { Read-Host (Get-AkWord -Key 'optional.link_skills.message_001') | Out-Null }
 }
 
 if (-not $RepoRoot) { $RepoRoot = Split-Path $PSScriptRoot -Parent }
 $RepoRoot = Resolve-AkFullPath $RepoRoot
 $resolvedDevRoot = Resolve-AkDevRoot -DevRoot $DevRoot -RepoRoot $RepoRoot -NoInput:$NoInput
 $store = Join-Path $resolvedDevRoot 'SKILLS'
-$skillsDir = Join-Path $store 'skills'
 $steps = @(
-    [pscustomobject]@{ Id='preflight'; Name='Resolve store paths and validate inputs' },
-    [pscustomobject]@{ Id='store'; Name='Clone or update optional skills store' },
-    [pscustomobject]@{ Id='links'; Name='Create .agents and .claude skill junctions' },
-    [pscustomobject]@{ Id='index'; Name='Preview skill index reconciliation when skill-drafting is available' }
+    [pscustomobject]@{ Id='preflight'; Name='Resolve store paths and validate inputs'; DisplayKey = 'optional.link_skills.extra_003' },
+    [pscustomobject]@{ Id='store'; Name='Clone or update optional skills store'; DisplayKey = 'optional.link_skills.extra_004' },
+    [pscustomobject]@{ Id='links'; Name='Create .agents and .claude skill junctions'; DisplayKey = 'optional.link_skills.extra_005' }
 )
-Initialize-AkInstaller -Name 'Agent Kaizen skill linker' -RepoRoot $RepoRoot -DevRoot $resolvedDevRoot -Steps $steps -PlanOnly:($PlanOnly -or $ListSteps) -NoProgressHeader:$NoProgressHeader -NoNetwork:$NoNetwork -NoExternalActions:$NoExternalActions -NoUserEnvWrites:$NoUserEnvWrites -AssumeYes:$AssumeYes -NoInput:$NoInput -SelfTest:$SelfTest
+Initialize-AkInstaller -Name 'Agent Kaizen skill linker' -NameKey 'optional.link_skills.extra_006' -RepoRoot $RepoRoot -DevRoot $resolvedDevRoot -Steps $steps -PlanOnly:($PlanOnly -or $ListSteps) -NoProgressHeader:$NoProgressHeader -NoNetwork:$NoNetwork -NoExternalActions:$NoExternalActions -NoUserEnvWrites:$NoUserEnvWrites -AssumeYes:$AssumeYes -NoInput:$NoInput -SelfTest:$SelfTest
 
 if ($ListSteps -or $PlanOnly) {
     Show-AkPlan
@@ -91,52 +104,48 @@ if ($SelfTest) { Show-AkPlan }
 try {
     Invoke-AkStep -Id 'preflight' -Name 'Resolve store paths and validate inputs' -ScriptBlock {
         # Echo resolved roots and fail when neither a URL nor an existing store can supply skills.
-        Write-Host ("DEVROOT : {0}" -f $resolvedDevRoot)
-        Write-Host ("RepoRoot: {0}" -f $RepoRoot)
-        Write-Host ("Store   : {0}" -f $store)
-        if ([string]::IsNullOrWhiteSpace($StoreUrl) -and -not (Test-Path -LiteralPath $skillsDir)) {
-            throw ($missingSkillsMessage -f $skillsDir)
+        Write-Host ((Get-AkWord -Key 'optional.link_skills.message_002') -f $resolvedDevRoot)
+        Write-Host ((Get-AkWord -Key 'optional.link_skills.message_003') -f $RepoRoot)
+        Write-Host ((Get-AkWord -Key 'optional.link_skills.message_004') -f $store)
+        if ([string]::IsNullOrWhiteSpace($StoreUrl) -and -not (Test-Path -LiteralPath $store)) {
+            throw (New-AkLanguageError -Key 'optional.link_skills.extra_002' -Values @($store))
         }
     }
 
     Invoke-AkStep -Id 'store' -Name 'Clone or update optional skills store' -ScriptBlock {
         # Pull a git store, clone into an empty location, or refuse populated non-git content.
         if ([string]::IsNullOrWhiteSpace($StoreUrl)) {
-            Write-Host 'No store URL supplied; using the existing local store.' -ForegroundColor DarkGray
+            Write-Host (Get-AkWord -Key 'optional.link_skills.message_005') -ForegroundColor DarkGray
             return
         }
         Assert-AkNetworkAllowed $StoreUrl
         $git = Get-Command git -ErrorAction SilentlyContinue
-        if (-not $git) { throw 'git not found on PATH.' }
+        if (-not $git) { throw (New-AkLanguageError -Key 'optional.link_skills.message_006') }
         if (Test-Path -LiteralPath (Join-Path $store '.git')) {
-            Invoke-AkNative -Exe $git.Source -Arguments @('-C',$store,'pull','--ff-only') -ActivityNote 'Updating the existing skills store with git pull --ff-only.'
+            Invoke-AkNative -Exe $git.Source -Arguments @('-C',$store,'pull','--ff-only') -ActivityNote (Get-AkWord -Key 'optional.link_skills.extra_010')
         } else {
             $hasContent = $false
-            if (Test-Path -LiteralPath $skillsDir) {
-                $real = Get-ChildItem -LiteralPath $skillsDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.gitkeep' } | Select-Object -First 1
+            if (Test-Path -LiteralPath $store) {
+                $real = Get-ChildItem -LiteralPath $store -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.gitkeep' } | Select-Object -First 1
                 if ($null -ne $real) { $hasContent = $true }
             }
-            if (Test-Path -LiteralPath $store) {
-                $rootReal = Get-ChildItem -LiteralPath $store -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('.gitkeep','skills') } | Select-Object -First 1
-                if ($null -ne $rootReal) { $hasContent = $true }
-            }
-            if ($hasContent) { throw "SKILLS already has content at $store; pull or manage it manually instead of cloning over it." }
+            if ($hasContent) { throw (New-AkLanguageError -Key 'optional.link_skills.message_007' -Values @("$store")) }
             New-AkDirectory $store
-            Invoke-AkNative -Exe $git.Source -Arguments @('clone',$StoreUrl,$store) -ActivityNote 'Cloning the selected skills store.'
+            Invoke-AkNative -Exe $git.Source -Arguments @('clone',$StoreUrl,$store) -ActivityNote (Get-AkWord -Key 'optional.link_skills.extra_011')
         }
     }
 
     Invoke-AkStep -Id 'links' -Name 'Create .agents and .claude skill junctions' -ScriptBlock {
-        Assert-AkExternalAllowed 'skill junction creation'
-        if (-not (Test-Path -LiteralPath $skillsDir)) {
-            throw ($missingSkillsMessage -f $skillsDir)
+        Assert-AkExternalAllowed (New-AkLanguageText -Key 'optional.link_skills.extra_013')
+        if (-not (Test-Path -LiteralPath $store)) {
+            throw (New-AkLanguageError -Key 'optional.link_skills.extra_002' -Values @($store))
         }
         $mirrors = @((Join-Path (Join-Path $RepoRoot '.agents') 'skills'), (Join-Path (Join-Path $RepoRoot '.claude') 'skills'))
         foreach ($m in $mirrors) { New-AkDirectory $m }
         $eligible = 0
         $created = 0
         $failed = 0
-        foreach ($skill in (Get-ChildItem -LiteralPath $skillsDir -Directory -ErrorAction Stop)) {
+        foreach ($skill in (Get-ChildItem -LiteralPath $store -Directory -ErrorAction Stop)) {
             if (-not (Test-Path -LiteralPath (Join-Path $skill.FullName 'SKILL.md'))) { continue }
             $eligible += 1
             foreach ($m in $mirrors) {
@@ -150,31 +159,18 @@ try {
                     }
                     New-Item -ItemType Junction -Path $link -Target $skill.FullName -ErrorAction Stop | Out-Null
                     $created += 1
-                    Write-Host ("linked: {0} -> {1}" -f $link, $skill.FullName)
+                    Write-Host ((Get-AkWord -Key 'optional.link_skills.message_008') -f $link, $skill.FullName)
                 } catch {
                     $failed += 1
-                    Write-Warning ("link failed: {0}: {1}" -f $link, $_.Exception.Message)
+                    Write-Warning ((Get-AkWord -Key 'optional.link_skills.message_009') -f $link, (Get-AkErrorText $_.Exception))
                 }
             }
         }
-        Write-Host ("{0} eligible skill(s); {1} junction(s) created; {2} link failure(s)." -f $eligible, $created, $failed) -ForegroundColor Green
-    }
-
-    Invoke-AkStep -Id 'index' -Name 'Preview skill index reconciliation when skill-drafting is available' -ScriptBlock {
-        $builder = Join-Path $skillsDir 'skill-drafting\scripts\skill_builder.py'
-        if (-not (Test-Path -LiteralPath $builder)) {
-            Write-Host 'INDEX.md not regenerated: skill-drafting\scripts\skill_builder.py not found in the store.' -ForegroundColor DarkGray
-            return
-        }
-        $py = Resolve-AkPythonExe -PythonExe $PythonExe -DevRoot $resolvedDevRoot
-        $indexRoot = Join-Path $RepoRoot '.claude\skills'
-        $indexMirror = Join-Path $RepoRoot '.agents\skills'
-        Invoke-AkNative -Exe $py -Arguments @($builder,'index','plan',$indexRoot,'--mirror',$indexMirror) -ActivityNote 'Previewing the skill index reconciliation; this step does not write.'
-        Write-Host ("Apply only after reviewing the plan: {0} {1} index apply {2} --mirror {3} --confirm-plan PLAN_SHA256" -f $py, $builder, $indexRoot, $indexMirror) -ForegroundColor Yellow
+        Write-Host ((Get-AkWord -Key 'optional.link_skills.message_010') -f $eligible, $created, $failed) -ForegroundColor Green
     }
 } catch {
     Write-Host ''
-    Write-Host ("FAILED: {0}" -f $_.Exception.Message) -ForegroundColor Red
+    Write-Host ((Get-AkWord -Key 'optional.link_skills.message_011') -f (Get-AkErrorText $_.Exception)) -ForegroundColor Red
     Wait-AkClose
     exit 1
 }

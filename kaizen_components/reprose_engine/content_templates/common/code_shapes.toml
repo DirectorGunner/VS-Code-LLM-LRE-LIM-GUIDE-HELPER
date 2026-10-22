@@ -1,0 +1,69 @@
+schema_version = 1
+
+# Whether a fence's code reads as code of the language a reader would take by default: the page's labelled language or
+# the language the documentation is about. Conformance reads each line with the language's lexer, comments and strings
+# set aside, before these cues apply.
+
+[patterns."common.code_shapes.announces_output"]
+expression = """\
+    (?:\\b(?:print|prints|printed|output|outputs|produce|produces|emit|emits|give|gives|display|displays|see|\
+    get)(?: (?:the following|something like(?: this| that)?|this|these|lines?|output))?|\\b(?:output|outputs|result|\
+    results)(?: (?:is|are|looks like|will be|should be))?)\\s*:\\s*\\**$"""
+flags = 34
+rationale = "The text before a block ends by saying that what follows is what something prints, produces or outputs."
+
+[patterns."common.code_shapes.output_first_line"]
+expression = """\
+    (?:[Ee]rror|warning|note|help)(?:\\[[A-Z]*\\d+\\])?: |thread '[^']*' panicked|\\s*(?:Compiling|Finished|Running|\
+    Checking|Downloaded|Downloading|Updating|Documenting) \\S|\\(gdb\\) """
+flags = 32
+rationale = "A first line that a compiler, a test run or a debugger prints."
+
+[patterns."common.code_shapes.prose_line"]
+expression = '''#{2,6} [A-Z][a-z]*(?: [\w`'-]+)*\s*$|.*\]\((?:https?:|\.{0,2}/|#)'''
+flags = 32
+rationale = "A Markdown heading or link line is prose that a fence holds."
+
+[patterns."common.code_shapes.grammar_rule"]
+expression = '\s*[\w-]+\s*::?=\s'
+flags = 32
+rationale = "A grammar's rule, name := ... or name ::= ..."
+
+[words."common.code_shapes.declaring_languages"]
+description = "Languages that declare variables with :=, whose lines are no grammar rules."
+values = ["go"]
+
+[patterns."common.code_shapes.diagram_line"]
+expression = '\S[ \t]*-{3,}|-{2,}>|<-{2,}|[─│┌┐└┘├┤]'
+flags = 32
+rationale = "A diagram's arrows and box lines: dashes after other characters, an arrow, or a box-drawing character."
+
+[patterns."common.code_shapes.plain_word"]
+expression = '[a-z]+'
+flags = 32
+rationale = "A plain lower-case word, as a sentence holds."
+
+[numbers."common.code_shapes.sentence_words"]
+description = "This many plain words in a row, on a line that ends no statement, read as a sentence."
+value = 5
+
+[words."common.code_shapes.statement_endings"]
+description = """\
+    A line of C-family code ending in one of these reads as a statement; braces alone do not, since JSON, TOML, build \
+    files, grammars and debugger output hold them too."""
+values = [";"]
+
+[words."common.code_shapes.after_keyword"]
+description = """\
+    Besides a name, a keyword or a string, what may follow a keyword that begins a statement, as in impl<T> and unsafe \
+    {."""
+values = ["<", "{"]
+
+[words."common.code_shapes.code_line_endings"]
+description = "A line ending in one of these ends a statement, a block or an item, so its words read as no sentence."
+values = [";", "{", "}", ","]
+
+[patterns."common.code_shapes.plain_key"]
+expression = '[A-Za-z_][\w.-]*'
+flags = 32
+rationale = "A YAML mapping of such plain keys is a YAML document rather than another language's code."

@@ -1,0 +1,74 @@
+schema_version = 1
+
+[[rules]]
+id = "cpp.expression.quoted_concatenation"
+revision = 1
+description = "Keep quoted operands and their concatenation operators together."
+rationale = "Closing quotes must never be mistaken for new openers around an intervening operator."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![\w"\\])(?:u8|u|U|L)?"(?:\\.|[^"\\\r\n])*"
+(?:[ \t]*\+[ \t]*(?:u8|u|U|L)?"(?:\\.|[^"\\\r\n])*")+
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.literal_expression"
+reason = "The complete expression, including quote boundaries, is functional syntax."
+[[rules.fixtures]]
+name = "path"
+input = 'Add "/assets/" + "*.bin" before lookup.'
+protected = ['"/assets/" + "*.bin"']
+rewrite = ["Add", "before lookup."]
+[[rules.fixtures]]
+name = "words"
+input = 'Combine "red" + "blue" for the key.'
+protected = ['"red" + "blue"']
+[[rules.fixtures]]
+name = "quotation"
+input = 'She described "red" and "blue" in the notes.'
+protected = []
+rewrite = ['She described "red" and "blue" in the notes.']
+
+[[rules]]
+id = "cpp.expression.unfenced_function"
+revision = 1
+description = "Preserve a balanced function definition across exported paragraph breaks."
+rationale = "A declaration followed by a braced body owns nested statements, comments and blank lines as code."
+[rules.scope]
+containers = ["block"]
+[rules.match]
+kind = "regex"
+flags = 72
+max_chars = 2000000
+pattern = '''
+^[ \t]*(?:(?:[A-Za-z_]\w*(?:::\w+)*(?:<[^{};\r\n]+>)?)[ \t*&]+)+
+[A-Za-z_]\w*(?:::\w+)*[ \t]*\([^{};\r\n]*\)[ \t]*(?:const[ \t]*)?(?:\r?\n[ \t]*)?
+(?P<body>\{(?:
+    (?P<raw>(?:u8|u|U|L)?R"(?P<delimiter>[^ ()\\\t\r\n]{0,16})\([\s\S]*?\)(?P=delimiter)")
+    | "(?:\\[\s\S]|[^"\\])*" | '(?:\\[\s\S]|[^'\\])*'
+    | //[^\r\n]* | /\*[\s\S]*?\*/
+    | [^{}"'/]+ | /(?![/*]) | (?&body)
+)*\})[ \t]*;?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.function_body"
+reason = "Keep the complete source function exact even when the export omitted a Markdown fence."
+[[rules.fixtures]]
+name = "nested"
+input = "void Worker::Run()\n{\n\nif (Ready()) {\n Finish();\n}\n}\nFollowing prose."
+protected = ["void Worker::Run()\n{\n\nif (Ready()) {\n Finish();\n}\n}"]
+rewrite = ["Following prose."]
+[[rules.fixtures]]
+name = "quoted_braces"
+input = "void Run() {\n const char* label = \"}\"; // }\n\n Finish();\n}"
+protected = ["void Run() {\n const char* label = \"}\"; // }\n\n Finish();\n}"]
+[[rules.fixtures]]
+name = "prose"
+input = "# Example Code\n\nThe operator checks the result before continuing."
+protected = []
+rewrite = ["The operator checks the result before continuing."]

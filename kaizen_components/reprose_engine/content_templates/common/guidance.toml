@@ -1,0 +1,56 @@
+schema_version = 1
+
+# The guidance addenda the supervisor can switch on for a campaign's author calls. Each answers the finding codes it
+# lists; the runner renders the file after the instructions of every author and repair request while the campaign's
+# active guidance names it. hold_files is the completed files without any of the addendum's codes, as a verdict
+# finding, a review finding or a code the runner's local checks refused, a review must have counted since the
+# addendum was named before a decision may drop it, so one clean batch does not switch it off.
+
+[[guidance]]
+id = "verbatim_overlap"
+file = "common/guidance/verbatim_overlap.md"
+description = "How to rebuild a sentence around its protected tokens when a run of shared words is refused."
+# The page verifier and the runner's local check record VERBATIM_RUN; FID_VERBATIM_OVERLAP is its categorized twin.
+findings = ["FID_VERBATIM_OVERLAP", "VERBATIM_RUN"]
+hold_files = 3
+
+[[guidance]]
+id = "meaning"
+file = "common/guidance/meaning.md"
+description = "Keep every negation, modal and default exactly as the source states it."
+# The content profiles whose campaigns carry the addendum from admission, before any finding: a reference manual's
+# behaviour statements turn on their negations, modals and defaults.
+at_admission_for = ["cpp-api"]
+findings = [
+    "NEGATION_CHANGED", "NEGATION_REVIEW", "MODALITY_ADDED", "MODALITY_DROPPED", "MODALITY_SWAPPED", "MODALITY_REVIEW",
+    "FID_DEFAULT_CONCEPT_CHANGED", "SEM_REVIEW_REQUIRED",
+]
+hold_files = 3
+
+[[guidance]]
+id = "protected_tokens"
+file = "common/guidance/protected_tokens.md"
+description = "Keep every identifier, number, path, literal and link of the part, in count and order, and add none."
+findings = [
+    "CRITICAL_TOKEN_ADDED", "CRITICAL_TOKEN_LOST", "CRITICAL_TOKEN_ORDER", "FID_CRITICAL_TOKEN_ADDED",
+    "FID_CRITICAL_TOKEN_LOST", "FID_IMMUTABLE_SPAN_PATCH", "FID_FUNCTIONAL_CODE_PATCH", "FID_FUNCTIONAL_PATH_PATCH",
+    "FID_FUNCTIONAL_NAVIGATION_PATCH",
+]
+hold_files = 3
+
+[[guidance]]
+id = "patch_form"
+file = "common/guidance/patch_form.md"
+description = "One line, no edge whitespace, no new characters, and a changed part wherever change is required."
+findings = [
+    "RUNNER_PATCH_CHARACTERS", "RUNNER_PATCH_EMPTY", "RUNNER_PATCH_NOOP", "RUNNER_PATCH_WHITESPACE",
+    "FID_REQUIRED_PATCH_EMPTY", "FID_REQUIRED_PATCH_NOOP", "FID_REQUIRED_UNIT_NOOP",
+]
+hold_files = 3
+
+[[guidance]]
+id = "repetition"
+file = "common/guidance/repetition.md"
+description = "No word runs, phrase cycles or filler: each thing said once with the source's content."
+findings = ["FID_REPEATED_WORD_RUN", "FID_REPEATED_PHRASE_CYCLE", "FID_LOW_DIVERSITY_FILLER"]
+hold_files = 3

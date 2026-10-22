@@ -24,10 +24,12 @@ from skill_package_prompt_base import (
     SOURCE_TYPES,
     TRUST_LEVELS,
     datetime,
+    OrderedDict,
 )
 from skill_package_prompt_support import (
     SessionEntry,
     SourceEntry,
+    RunEntry,
 )
 # ---- Source registry sub-menu -----------------------------------------------
 def source_summary_line(index: int, src: SourceEntry) -> str:
@@ -52,11 +54,11 @@ def ask_source_location_for_url(src: SourceEntry):
     """Resolve content handling for a URL source; return True when done, or BACK.
 
     The agent that runs the generated prompt fetches the URL deeply and caches it under
-    AI/work/<slug>-docs. A pre-fetched local copy is optional.
+    work/<slug>-docs. A pre-fetched local copy is optional.
     """
     print(
         "  This is a URL. The agent that runs the prompt will fetch it (and relevant links) "
-        "and cache it under AI/work. You may optionally point to a pre-fetched local copy."
+        "and cache it under work/. You may optionally point to a pre-fetched local copy."
     )
     content = confirm_or_enter(
         "Pre-fetched local copy (optional)",
@@ -72,7 +74,7 @@ def ask_source_location_for_url(src: SourceEntry):
         warn_if_large_source(content)
     else:
         if content:
-            print(f"  No file found at {content}; not recorded — the agent will fetch the URL.")
+            print(f"  No file found at {content}; not recorded, so the agent will fetch the URL.")
         src.content_path = ""
     return True
 

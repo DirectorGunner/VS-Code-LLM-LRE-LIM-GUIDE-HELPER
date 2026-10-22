@@ -1,4 +1,4 @@
-"""Static implementation modules for session_records."""
+"""The session record store: lifecycle, records and timeline, mode profiles, and reads."""
 
 from . import session_lifecycle
 from . import records_and_timeline

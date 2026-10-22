@@ -1,0 +1,15 @@
+<!-- kaizen-language-pack {"kind":"language_pack","language":"spanish","schema_version":1,"role":"documentation"} -->
+# kaizen.py gestionar sesión_del_proveedor
+
+Transcripciones observadas de terceros y sesiones lógicas de campaña. `inscribir` importa una transcripción, `agrupar` traslada transcripciones verificadas a evidencia exclusiva de campañas bajo una campaña, incluidos los reinicios, `separar` previsualiza o aplica la reubicación de pertenencias existentes a campañas, `comprobar` informa totales lógicos, transcript_totals, desviaciones y cronologías, y `conciliar` importa los bytes agregados a las fuentes.
+
+Abra la página de un verbo para consultar su referencia completa de comandos.
+
+| Verbo | Propósito | Abrir |
+| --- | --- | --- |
+| `buscar` | Busca sesiones de proveedores importadas cuyos registros contengan un texto, o enumera las sesiones lógicas más recientes, opcionalmente por estado o proveedor. Úselo al buscar la sesión en la que ocurrió algo. | [CLI_GESTIONAR_sesión_del_proveedor_buscar.md](CLI_GESTIONAR_sesi%C3%B3n_del_proveedor_buscar.md) |
+| `inscribir` | Importa un archivo de transcripción de Claude Code o Codex, la única forma en que una transcripción entra en los registros, opcionalmente en un grupo de campaña existente. Úselo cuando una sesión de un proveedor deba conservarse como evidencia. | [CLI_GESTIONAR_sesión_del_proveedor_inscribir.md](CLI_GESTIONAR_sesi%C3%B3n_del_proveedor_inscribir.md) |
+| `agrupar` | Previsualiza, o con aplicar true escribe en una sola transacción, una sesión lógica de campaña que agrupa transcripciones ya importadas, incluidos los reinicios, bajo una campaña como evidencia exclusiva de campañas. Úselo cuando varias transcripciones pertenezcan a la ejecución de una campaña. | [CLI_GESTIONAR_sesión_del_proveedor_agrupar.md](CLI_GESTIONAR_sesi%C3%B3n_del_proveedor_agrupar.md) |
+| `separar` | Previsualiza o, con aplicar true y el hash de la vista previa, aplica la reubicación de las pertenencias existentes a campañas en evidencia de campaña separada. Úselo cuando transcripciones de campaña registradas como sesiones ordinarias deban pasar a evidencia exclusiva de campañas. | [CLI_GESTIONAR_sesión_del_proveedor_separar.md](CLI_GESTIONAR_sesi%C3%B3n_del_proveedor_separar.md) |
+| `comprobar` | Informa las transcripciones de proveedores importadas y las sesiones lógicas de campaña: una o varias por id, la más reciente, totales, desviaciones entre la base de datos de control y las transcripciones, o la cronología de una sesión. Úselo al revisar lo que registró una sesión de Claude Code o Codex. | [CLI_GESTIONAR_sesión_del_proveedor_comprobar.md](CLI_GESTIONAR_sesi%C3%B3n_del_proveedor_comprobar.md) |
+| `conciliar` | Importa los bytes agregados a una transcripción registrada, o a cada una de las registradas, opcionalmente de un solo proveedor. Úselo después de que una sesión registrada haya continuado, para actualizar su registro. | [CLI_GESTIONAR_sesión_del_proveedor_conciliar.md](CLI_GESTIONAR_sesi%C3%B3n_del_proveedor_conciliar.md) |

@@ -1,30 +1,18 @@
+"""Task records."""
 from __future__ import annotations
 
-import copy
-import json
+from kaizen_components.language_text import flag, word
+
 from typing import Any
-
-from . import TOOL_VERSION
-from .db import fetch_all, fetch_one, new_id, now, write_tx
-from .denials import KaizenDenied
-from .hashing import utc_text_hash, validate_text_fields
-from .legacy_test_rows import product_row_flag
-from .paths import read_text_file
-from .text_search import like_pattern
-from .schemas import has_schema, validate_record
-
-
-LIFECYCLE_TABLES = {
-    "gotcha": ("gotcha", "gotcha_revision", "gotcha_id", "g"),
-    "learning": ("learning", "learning_revision", "learning_id", "l"),
-    "learned": ("learned", "learned_revision", "learned_id", "ld"),
-    "tasks": ("tasks", "task_revision", "task_id", "t"),
-}
-
-# W2 completion vocabulary. task.status is free-form (any string), so this is a closed set of
-# completion-intent statuses matched strip().lower(); reaching one while a linked agent run still has
-# live children/approvals is denied (recorded orchestration truth outranks a premature "done").
-_TERMINAL_TASK_STATUSES = {"done", "completed", "resolved", "closed"}
+from kaizen_components import TOOL_VERSION
+from kaizen_components.artifact_records import cited_files, record_file
+from kaizen_components.db import fetch_all, fetch_one, new_id, now
+from kaizen_components.denials import KaizenDenied
+from kaizen_components.hashing import validate_text_fields
+from kaizen_components.paths import read_text_file
+from kaizen_components.text_search import like_pattern
+from kaizen_components.glld_records import LIFECYCLE_TABLES, bounded_error_excerpt, insert_lifecycle_conn, normalize_category, normalize_priority, optional_text, revision_hash, validate_lifecycle_schema
+from kaizen_components.orchestration.git_state import capture_git_state
 
 
 def _text_arg(args: Any, name: str, default: str = "") -> str:
@@ -38,13 +26,13 @@ def _text_arg(args: Any, name: str, default: str = "") -> str:
     return value
 
 
-def _base_fields(args: Any, *, title_required: bool = True) -> dict[str, str]:
+def _base_fields(args: Any, *, kind: str, title_required: bool = True) -> dict[str, str]:
     """Assembles common lifecycle fields from args (title required unless `title_required=False`); validates summary/body."""
     title = _text_arg(args, "title", "")
     if title_required and not title:
         raise KaizenDenied(
             "DENIED_TITLE_REQUIRED",
-            {"field": "title", "required_action": "resubmit with --title"},
+            {"field": "title", "required_action": word('runtime.savmi.records.task_title', flag_input_json=flag('--input_json'))},
             exit_code=2,
         )
     fields = {
@@ -57,174 +45,99 @@ def _base_fields(args: Any, *, title_required: bool = True) -> dict[str, str]:
         "source_command": getattr(args, "operation", None) or "",
         "writer_role": getattr(args, "writer_role", None) or "agent",
     }
-    validate_text_fields({"summary": fields["summary"], "body": fields["body"]})
+    validate_text_fields({"summary": fields["summary"], "body": fields["body"]},
+                         record_type="task" if kind == "tasks" else kind)
     return fields
 
 
-def add_lifecycle_record(kind: str, args: Any, *, extra: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Insert a lifecycle head + first revision atomically; hash the same mutable fields as updates."""
-    is_test = product_row_flag(args)
-    table, rev_table, rev_fk, prefix = LIFECYCLE_TABLES[kind]
-    fields = _base_fields(args)
-    if has_schema(kind):
-        clean = {
-            "title": fields["title"],
-            "summary": fields["summary"],
-            "body": fields["body"],
-            "scope": fields["scope"],
-            "status": fields["status"],
-            "writer_role": fields["writer_role"],
+def _prepare_lifecycle_record(
+    kind: str,
+    args: Any,
+    *,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate and freeze one lifecycle creation before its write transaction begins."""
+
+    _table, _rev_table, _rev_fk, prefix = LIFECYCLE_TABLES[kind]
+    fields = _base_fields(args, kind=kind)
+    extra = dict(extra or {})
+    files = []
+    if kind == "learning":
+        files = cited_files(getattr(args, "evidence_paths", None), field="evidence_paths", required=False)
+        category = normalize_category(getattr(args, "category", None))
+        priority = normalize_priority(getattr(args, "priority", None))
+        commit_sha, commit_dirty = capture_git_state()
+        extra.update(
+            category=category,
+            priority=priority,
+            surfaced_by_command=optional_text(args, "surfaced_by_command"),
+            exit_code=getattr(args, "exit_code", None),
+            error_excerpt=bounded_error_excerpt(args),
+            commit_sha=commit_sha,
+            commit_dirty=commit_dirty,
+            repro=optional_text(args, "repro"),
+        )
+        evidence = {
+            name: extra[name]
+            for name in ("surfaced_by_command", "exit_code", "error_excerpt", "repro")
+            if extra[name] is not None
         }
-        if fields["source_task_id"]:
-            clean["task_id"] = fields["source_task_id"]
-        validate_record(kind, clean)
+        validate_lifecycle_schema(kind, fields, {"category": category, "priority": priority, **evidence})
+    else:
+        validate_lifecycle_schema(kind, fields)
     record_id = new_id(prefix)
     revision_id = new_id(f"{prefix}r")
     created = now()
-    extra = extra or {}
-    content_hash = utc_text_hash({
-        "id": record_id, "summary": fields["summary"], "body": fields["body"], "status": fields["status"],
-    })
-
-    def op(conn: Any, _attempt: int) -> None:
-        columns = [
-            "id",
-            "created_at",
-            "updated_at",
-            "scope",
-            "status",
-            "title",
-            "summary",
-            "body",
-            "source_command",
-            "writer_role",
-        ]
-        values = [
-            record_id,
-            created,
-            created,
-            fields["scope"],
-            fields["status"],
-            fields["title"],
-            fields["summary"],
-            fields["body"],
-            fields["source_command"],
-            fields["writer_role"],
-        ]
-        if table != "tasks":
-            columns.extend(["source_task_id", "artifact_ids_json"])
-            values.extend([fields["source_task_id"] or None, json.dumps(extra.get("artifact_ids", []))])
-        if table == "learning":
-            columns.append("source_gotcha_id")
-            values.append(extra.get("source_gotcha_id"))
-        if table == "learned":
-            columns.append("source_learning_id")
-            values.append(extra.get("source_learning_id"))
-        columns.extend(["content_hash", "current_revision_id", "is_test"])
-        values.extend([content_hash, revision_id, is_test])
-        conn.execute(
-            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' for _ in values)})",
-            tuple(values),
-        )
-        conn.execute(
-            f"INSERT INTO {rev_table} "
-            f"(id, {rev_fk}, created_at, revision_number, summary, body, status, content_hash, previous_hash, source_command) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                revision_id,
-                record_id,
-                created,
-                1,
-                fields["summary"],
-                fields["body"],
-                fields["status"],
-                content_hash,
-                None,
-                fields["source_command"],
-            ),
-        )
-
-    write_tx(op)
-    return {"status": "OK", "id": record_id, "revision_id": revision_id, "content_hash": content_hash}
-
-
-def update_lifecycle_record(kind: str, args: Any) -> dict[str, Any]:
-    """Appends a revision + updates head; enforces task completion gate (terminal status blocked while a linked agent run has live children/unresolved approvals, recomputed on the write conn); `previous_hash` chains the prior head hash."""
-    product_row_flag(args)
-    table, rev_table, rev_fk, prefix = LIFECYCLE_TABLES[kind]
-    record_id = getattr(args, "id", None)
-    if not record_id:
-        raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one(
-        f"SELECT summary, body, status, content_hash FROM {table} WHERE id = ? AND is_test = 0",
-        (record_id,),
+    content_hash = revision_hash(
+        kind,
+        record_id,
+        summary=fields["summary"],
+        body=fields["body"],
+        status=fields["status"],
+        timestamp=created,
+        revision_number=1,
+        triage=extra if kind == "learning" else None,
     )
-    if row is None:
-        raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": table}, exit_code=1)
-    summary = _text_arg(args, "summary", row[0])
-    body = _text_arg(args, "body", row[1])
-    status = getattr(args, "status", None) or row[2]
-    validate_text_fields({"summary": summary, "body": body})
-    revision_id = new_id(f"{prefix}r")
-    created = now()
-    content_hash = utc_text_hash({"id": record_id, "summary": summary, "body": body, "status": status})
-    gate_terminal = kind == "tasks" and (status or "").strip().lower() in _TERMINAL_TASK_STATUSES
 
-    def op(conn: Any, _attempt: int) -> None:
-        # Completion gate, recomputed from agent_events on THIS write connection (no TOCTOU window):
-        # a task cannot reach a terminal status while a linked, non-terminal agent run still has an
-        # open child or unresolved approval. Fail-open: non-task kinds and non-terminal statuses skip.
-        if gate_terminal:
-            from .agent_runs import task_live_orchestration
+    result = {
+        "status": "OK",
+        "id": record_id,
+        "revision_id": revision_id,
+        "content_hash": content_hash,
+    }
+    if kind == "learning":
+        result.update(category=extra["category"], priority=extra["priority"])
+    return {
+        "kind": kind,
+        "record_id": record_id,
+        "revision_id": revision_id,
+        "created": created,
+        "fields": fields,
+        "content_hash": content_hash,
+        "extra": extra,
+        "files": files,
+        "result": result,
+    }
 
-            block = task_live_orchestration(conn, record_id)
-            if block:
-                raise KaizenDenied(
-                    "DENIED_TASK_HAS_LIVE_CHILDREN",
-                    {
-                        "task_id": record_id,
-                        "status": status,
-                        **block,
-                        "required_action": "finalize the linked agent run(s) with T8 before closing the task",
-                    },
-                    exit_code=2,
-                )
-        current = conn.execute(
-            f"SELECT content_hash FROM {table} WHERE id = ? AND is_test = 0",
-            (record_id,),
-        ).fetchone()
-        if current is None:
-            raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": table}, exit_code=1)
-        revision_count = conn.execute(
-            f"SELECT COUNT(*) FROM {rev_table} WHERE {rev_fk} = ? AND EXISTS ("
-            f"SELECT 1 FROM {table} root WHERE root.id = {rev_table}.{rev_fk} AND root.is_test = 0)",
-            (record_id,),
-        ).fetchone()[0]
-        conn.execute(
-            f"UPDATE {table} SET updated_at = ?, summary = ?, body = ?, status = ?, "
-            "content_hash = ?, current_revision_id = ? WHERE id = ? AND is_test = 0",
-            (created, summary, body, status, content_hash, revision_id, record_id),
-        )
-        conn.execute(
-            f"INSERT INTO {rev_table} "
-            f"(id, {rev_fk}, created_at, revision_number, summary, body, status, content_hash, previous_hash, source_command) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                revision_id,
-                record_id,
-                created,
-                int(revision_count) + 1,
-                summary,
-                body,
-                status,
-                content_hash,
-                current[0],
-                getattr(args, "operation", ""),
-            ),
-        )
 
-    write_tx(op)
-    return {"status": "OK", "id": record_id, "revision_id": revision_id, "content_hash": content_hash}
+def _insert_prepared_lifecycle_conn(conn: Any, prepared: dict[str, Any]) -> dict[str, Any]:
+    """Insert a validated lifecycle creation on the caller's existing transaction, recording a LEARNING's cited files."""
+
+    extra, result = dict(prepared["extra"]), dict(prepared["result"])
+    if prepared["kind"] == "learning":
+        extra["artifact_ids"] = result["artifact_ids"] = [
+            record_file(conn, file, kind="evidence") for file in prepared["files"]]
+    insert_lifecycle_conn(
+        conn,
+        prepared["kind"],
+        record_id=prepared["record_id"],
+        revision_id=prepared["revision_id"],
+        created=prepared["created"],
+        fields=prepared["fields"],
+        content_hash=prepared["content_hash"],
+        extra=extra,
+    )
+    return result
 
 
 def list_records(table: str, args: Any) -> dict[str, Any]:
@@ -232,7 +145,7 @@ def list_records(table: str, args: Any) -> dict[str, Any]:
     limit = int(getattr(args, "limit", None) or 20)
     rows = fetch_all(
         f"SELECT id, status, scope, title, summary, created_at FROM {table} "
-        "WHERE is_test = 0 ORDER BY created_at DESC LIMIT ?",
+        "ORDER BY created_at DESC LIMIT ?",
         (limit,),
     )
     records = [
@@ -246,11 +159,11 @@ def query_records(table: str, args: Any) -> dict[str, Any]:
     """Escaped-LIKE search over title/summary/body; requires `--query`; same trusted-`table` caveat."""
     query = getattr(args, "query", None) or ""
     if not query:
-        raise KaizenDenied("DENIED_QUERY_REQUIRED", {"required_action": "resubmit with --query"}, exit_code=2)
+        raise KaizenDenied("DENIED_QUERY_REQUIRED", {"required_action": word('runtime.savmi.records.task_query', flag_query=flag('--query'))}, exit_code=2)
     pattern = like_pattern(query)
     rows = fetch_all(
         f"SELECT id, status, scope, title, summary, created_at FROM {table} "
-        "WHERE is_test = 0 AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\') "
+        "WHERE (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\') "
         "ORDER BY created_at DESC LIMIT ?",
         (pattern, pattern, pattern, int(getattr(args, "limit", None) or 20)),
     )
@@ -262,159 +175,100 @@ def query_records(table: str, args: Any) -> dict[str, Any]:
 
 
 def inspect_record(table: str, args: Any) -> dict[str, Any]:
-    """Full row for `--id` via `SELECT *` + `PRAGMA table_info` zip; requires `--id`; trusted-`table` caveat."""
+    """Return a full head row plus ordered hash-chain history for lifecycle tables."""
     record_id = getattr(args, "id", None)
     if not record_id:
-        raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one(f"SELECT * FROM {table} WHERE id = ? AND is_test = 0", (record_id,))
+        raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": word('runtime.savmi.records.record_id', flag_id=flag('--id'))}, exit_code=2)
+    row = fetch_one(f"SELECT * FROM {table} WHERE id = ?", (record_id,))
     if row is None:
         raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": record_id, "table": table}, exit_code=1)
     columns = [r[1] for r in fetch_all(f"PRAGMA table_info({table})")]
-    return {"status": "OK", "record": dict(zip(columns, row))}
-
-
-def add_ledger_event(args: Any, *, title: str | None = None, body: str | None = None) -> dict[str, Any]:
-    """Writes one append-only ledger_events row (no revision table); `title`/`body` kwargs override arg-derived text; NOTE reads live `args.summary` (see F2 interaction)."""
-    is_test = product_row_flag(args)
-    ledger_args = copy.copy(args)
-    ledger_args.title = title or _text_arg(args, "title", "ledger event")
-    ledger_args.summary = _text_arg(args, "summary", title or "Ledger event recorded.")
-    ledger_args.body = body or _text_arg(args, "body", "")
-    ledger_args.status = getattr(args, "status", None) or "noted"
-    fields = _base_fields(ledger_args, title_required=False)
-    fields["task_id"] = fields.pop("source_task_id") or None
-    record_id = new_id("led")
-    created = now()
-    content_hash = utc_text_hash({"id": record_id, **fields})
-
-    def op(conn: Any, _attempt: int) -> None:
-        conn.execute(
-            "INSERT INTO ledger_events "
-            "(id, created_at, task_id, scope, status, title, summary, body, source_command, writer_role, content_hash, is_test) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                record_id,
-                created,
-                fields["task_id"],
-                fields["scope"],
-                fields["status"],
-                fields["title"],
-                fields["summary"],
-                fields["body"],
-                fields["source_command"],
-                fields["writer_role"],
-                content_hash,
-                is_test,
-            ),
-        )
-
-    write_tx(op)
-    return {"status": "OK", "id": record_id, "content_hash": content_hash}
-
-
-def _transition_promoted_source(kind: str, source_id: str, operation: str, result: dict[str, Any]) -> None:
-    """Mark a promotion's source record status='promoted' (with a revision row).
-
-    Runs AFTER the new record is committed, so a transition failure must never fail the
-    promotion (that would invite a duplicate retry) -- it surfaces as a warning instead.
-    Without this, promoted GOTCHAs stayed 'active' forever and polluted the R0 digest.
-    """
-    from types import SimpleNamespace
-
-    try:
-        update_lifecycle_record(kind, SimpleNamespace(id=source_id, status="promoted", operation=operation))
-        result[f"source_{kind}_status"] = "promoted"
-    except Exception as error:  # noqa: BLE001 -- promotion is committed; warn, never fail
-        result[f"{kind}_transition_warning"] = f"source {kind} not marked promoted: {error}"
-
-
-def promote_gotcha_to_learning(args: Any) -> dict[str, Any]:
-    source_id = getattr(args, "id", None)
-    if not source_id:
-        raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one("SELECT scope, title, summary, body FROM gotcha WHERE id = ? AND is_test = 0", (source_id,))
-    if row is None:
-        raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": source_id, "table": "gotcha"}, exit_code=1)
-    promoted_args = copy.copy(args)
-    promoted_args.scope, promoted_args.title, promoted_args.summary, promoted_args.body = row[0], row[1], row[2], row[3]
-    result = add_lifecycle_record("learning", promoted_args, extra={"source_gotcha_id": source_id})
-    _transition_promoted_source("gotcha", source_id, "L2", result)
+    record = dict(zip(columns, row))
+    result: dict[str, Any] = {"status": "OK", "record": record}
+    lifecycle = next((entry for entry in LIFECYCLE_TABLES.values() if entry[0] == table), None)
+    if lifecycle is None:
+        return result
+    _head_table, rev_table, rev_fk, _prefix = lifecycle
+    revision_columns = [r[1] for r in fetch_all(f"PRAGMA table_info({rev_table})")]
+    revision_rows = fetch_all(
+        f"SELECT {rev_table}.* FROM {rev_table} JOIN {table} root ON root.id = {rev_table}.{rev_fk} "
+        f"WHERE {rev_table}.{rev_fk} = ? "
+        f"ORDER BY {rev_table}.revision_number, {rev_table}.created_at, {rev_table}.id",
+        (record_id,),
+    )
+    history: list[dict[str, Any]] = []
+    prior_hash: str | None = None
+    chain_valid = True
+    for index, revision_row in enumerate(revision_rows):
+        revision = dict(zip(revision_columns, revision_row))
+        linked = revision.get("previous_hash") is None if index == 0 else revision.get("previous_hash") == prior_hash
+        revision["chain_link_valid"] = linked
+        chain_valid = chain_valid and linked
+        prior_hash = revision.get("content_hash")
+        history.append(revision)
+    result.update(history=history, revision_count=len(history), revision_chain_valid=chain_valid)
+    if table == "learning":
+        if record.get("category") is None:
+            record["category"] = normalize_category(None)
+        if record.get("priority") is None:
+            record["priority"] = normalize_priority(None)
     return result
 
 
-def promote_learning_to_learned(args: Any) -> dict[str, Any]:
-    source_id = getattr(args, "id", None)
-    if not source_id:
-        raise KaizenDenied("DENIED_ID_REQUIRED", {"required_action": "resubmit with --id"}, exit_code=2)
-    row = fetch_one("SELECT scope, title, summary, body FROM learning WHERE id = ? AND is_test = 0", (source_id,))
-    if row is None:
-        raise KaizenDenied("DENIED_RECORD_NOT_FOUND", {"id": source_id, "table": "learning"}, exit_code=1)
-    promoted_args = copy.copy(args)
-    promoted_args.scope, promoted_args.title, promoted_args.summary, promoted_args.body = row[0], row[1], row[2], row[3]
-    result = add_lifecycle_record("learned", promoted_args, extra={"source_learning_id": source_id})
-    _transition_promoted_source("learning", source_id, "L3", result)
-    return result
+def learned_context(learned_id: str) -> dict[str, Any]:
+    """One lesson with the chain it sits in, behind `verify learned trace`.
 
-
-def learned_context(args: Any) -> dict[str, Any]:
-    """L10: export recent LEARNED lessons with their promotion chain for context injection.
-
-    Each record carries its GOTCHA -> LEARNING -> LEARNED genealogy plus a one-line
-    narrative, so an agent (or a system prompt) can consume past lessons directly
-    instead of stitching L7/L9/G4 lookups. Read-only; optional --query filters by text.
+    The record carries the LEARNING the lesson was promoted from and the GOTCHA promoted from the
+    lesson when one exists, plus a one-line narrative, so a reader consumes the lesson and its origin
+    in one read instead of stitching three. Read-only. A lesson whose LEARNING was never recorded is
+    refused rather than served without its origin.
     """
-    query = getattr(args, "query", None)
-    limit = int(getattr(args, "limit", None) or 10)
-    if query:
-        pattern = like_pattern(query)
-        rows = fetch_all(
-            "SELECT id, title, summary, created_at, source_learning_id FROM learned "
-            "WHERE is_test = 0 AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' "
-            "OR body LIKE ? ESCAPE '\\') "
-            "ORDER BY created_at DESC LIMIT ?",
-            (pattern, pattern, pattern, limit),
+    row = fetch_one(
+        "SELECT id, title, summary, created_at, source_learning_id FROM learned WHERE id = ?",
+        (learned_id,),
+    )
+    if row is None:
+        raise KaizenDenied(
+            "DENIED_RECORD_NOT_FOUND", {"id": learned_id, "table": "learned"}, exit_code=1
         )
-    else:
-        rows = fetch_all(
-            "SELECT id, title, summary, created_at, source_learning_id FROM learned WHERE is_test = 0 "
-            "ORDER BY created_at DESC LIMIT ?",
-            (limit,),
+    lesson_id, title, summary, created_at, source_learning_id = row
+    learning = None
+    if source_learning_id:
+        learning = fetch_one(
+            "SELECT id, title, summary FROM learning WHERE id = ?", (source_learning_id,),
         )
-    records = []
-    for r in rows:
-        learned_id, title, summary, created_at, source_learning_id = r
-        chain: dict[str, Any] = {}
-        if source_learning_id:
-            learning = fetch_one(
-                "SELECT id, title, summary, source_gotcha_id FROM learning WHERE id = ? AND is_test = 0",
-                (source_learning_id,),
-            )
-            if learning:
-                chain["learning"] = {"id": learning[0], "title": learning[1], "summary": learning[2]}
-                if learning[3]:
-                    gotcha = fetch_one(
-                        "SELECT id, title, summary FROM gotcha WHERE id = ? AND is_test = 0",
-                        (learning[3],),
-                    )
-                    if gotcha:
-                        chain["gotcha"] = {"id": gotcha[0], "title": gotcha[1], "summary": gotcha[2]}
-        narrative_parts = []
-        if "gotcha" in chain:
-            narrative_parts.append(f"GOTCHA: {chain['gotcha']['summary']}")
-        if "learning" in chain:
-            narrative_parts.append(f"LEARNING: {chain['learning']['summary']}")
-        narrative_parts.append(f"LEARNED: {summary}")
-        records.append(
+    if learning is None:
+        raise KaizenDenied(
+            "DENIED_LEARNED_LINEAGE_MISSING",
             {
-                "id": learned_id,
-                "title": title,
-                "summary": summary,
-                "created_at": created_at,
-                "chain": chain,
-                "narrative": " -> ".join(narrative_parts),
-            }
+                "id": lesson_id,
+                "source_learning_id": source_learning_id,
+                "required_action": word('runtime.savmi.records.learned_trace'),
+            },
+            exit_code=2,
         )
-    return {"status": "OK", "records": records, "count": len(records)}
+    chain: dict[str, Any] = {
+        "learning": {"id": learning[0], "title": learning[1], "summary": learning[2]},
+    }
+    narrative_parts = [word('runtime.savmi.records.narrative_learning', value=f'{learning[2]}'), word('runtime.savmi.records.narrative_learned', summary=f'{summary}')]
+    gotcha = fetch_one(
+        "SELECT id, title, summary FROM gotcha WHERE source_learned_id = ? ORDER BY created_at, id LIMIT 1",
+        (lesson_id,),
+    )
+    if gotcha:
+        chain["gotcha"] = {"id": gotcha[0], "title": gotcha[1], "summary": gotcha[2]}
+        narrative_parts.append(word('runtime.savmi.records.narrative_gotcha', value=f'{gotcha[2]}'))
+    return {
+        "status": "OK",
+        "record": {
+            "id": lesson_id,
+            "title": title,
+            "summary": summary,
+            "created_at": created_at,
+            "chain": chain,
+            "narrative": " -> ".join(narrative_parts),
+        },
+    }
 
 
 def version_payload() -> dict[str, Any]:
@@ -422,16 +276,6 @@ def version_payload() -> dict[str, Any]:
     return {"status": "OK", "tool_version": TOOL_VERSION}
 
 
-__all__ = [
-    "LIFECYCLE_TABLES",
-    "add_ledger_event",
-    "add_lifecycle_record",
-    "inspect_record",
-    "learned_context",
-    "list_records",
-    "promote_gotcha_to_learning",
-    "promote_learning_to_learned",
-    "query_records",
-    "update_lifecycle_record",
-    "version_payload",
-]
+
+__all__ = ['inspect_record', 'learned_context', 'list_records', 'query_records', 'version_payload']
+

@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.language_text import word
+from ...paths import shown_error
+from ..control_presentation import denial_payload
+
 from ..supervisor_core import (
     KaizenDenied,
     Mapping,
@@ -9,21 +15,26 @@ from ..supervisor_core import (
     policy,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorApprovalsPart:
+
+class SupervisorApprovalsPart(SupervisorShared):
     def _handle_approve(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Decide a C4 approval over loopback (§B.5: approval authority binds to the epoch-current
+        """Decide an approval over loopback (approval authority binds to the epoch-current
         controller). When the approval's session is FENCED (owning_node set), the decide rides
         write_tx(session_fence=(session, this-node, current-epoch)) so a STALE-epoch daemon refuses
         DENIED_STALE_FENCE. decision is approve|deny.
 
-        H0 EXTENDED alt-key: a driven-session client approves by the RACE-FREE ``correlation_id`` from the
+        Alternate key: a driven-session client approves by the RACE-FREE ``correlation_id`` from the
         approval/open stream event + ``session_id`` (the adapter emits the correlation_id BEFORE it
-        persists the C4 row -- ``LocalLlmAdapter._resolve_ask`` emits then calls ``record_ask`` -- so an approval_id-in-event races; correlation
+        persists the approval row (``LocalLlmAdapter._resolve_ask`` emits then calls ``record_ask``) so an approval_id-in-event races; correlation
         is the safe handle). When ``approval_id`` is absent we resolve it via policy._open_approval_id
-        (the open row for that session+correlation). AFTER a successful C4 decide we release the LIVE
+        (the open row for that session+correlation). AFTER a successful approval decide we release the LIVE
         adapter waiter parked on that correlation, so the parked turn thread unblocks. Double-approve of
-        an already-decided row surfaces DENIED_APPROVAL_ALREADY_DECIDED from the C4 state machine."""
+        an already-decided row surfaces DENIED_APPROVAL_ALREADY_DECIDED from the approval state machine."""
         approval_id = args.get("approval_id")
         decision = args.get("decision")
         correlation_id = args.get("correlation_id")
@@ -31,12 +42,12 @@ class SupervisorApprovalsPart:
         agent_run_id = args.get("agent_run_id")
         if not decision:
             return {"status": "DENIED", "code": "DENIED_APPROVE_FIELDS_REQUIRED",
-                    "required_action": "approve needs a decision (approve|deny) and approval_id, or correlation_id+session_id"}
+                    "required_action": word('runtime.orchestration.supervision.required_action.approve_needs_decision_deny')}
         broker_record: dict[str, Any] | None = None
         if not approval_id:
             if not (correlation_id and session_id):
                 return {"status": "DENIED", "code": "DENIED_APPROVE_FIELDS_REQUIRED",
-                        "required_action": "approve needs approval_id, or correlation_id+session_id"}
+                        "required_action": word('runtime.orchestration.supervision.required_action.approve_needs_approval_id')}
             approval_id, broker_record, resolution_denial = self._resolve_approval_alt_key(
                 str(session_id), str(correlation_id),
                 str(agent_run_id) if agent_run_id is not None else None,
@@ -46,7 +57,7 @@ class SupervisorApprovalsPart:
             if approval_id is None:
                 return {"status": "DENIED", "code": "DENIED_APPROVAL_NOT_FOUND",
                         "correlation_id": correlation_id, "session_id": session_id,
-                        "required_action": "no approval for this session+correlation_id (it may not be persisted yet; retry)"}
+                        "required_action": word('runtime.orchestration.supervision.required_action.approval_session_correlation_id')}
         try:
             if broker_record is None:
                 broker_record = self._approval_broker.get(str(approval_id))
@@ -60,7 +71,7 @@ class SupervisorApprovalsPart:
                 active = broker_record.get("active")
                 if not isinstance(active, Mapping) or not isinstance(active.get("agent_run_id"), str):
                     return {"status": "DENIED", "code": "DENIED_APPROVAL_BODY_INVALID",
-                            "required_action": "rerun_turn"}
+                            "required_action": word('runtime.orchestration.supervision.required_action.rerun_turn')}
                 active_body = active.get("body")
                 audit_approval = isinstance(active_body, Mapping) and active_body.get("audit_output") is True
                 normalized_decision = str(decision).strip().lower()
@@ -69,13 +80,13 @@ class SupervisorApprovalsPart:
                     return {
                         "status": "DENIED",
                         "code": "DENIED_AUDIT_OUTPUT_REVISION",
-                        "required_action": "select a revision only while approving its pending Audit Output card",
+                        "required_action": word('runtime.orchestration.supervision.required_action.select_revision_approving_pending'),
                     }
                 if source_revision_id is not None and (not isinstance(source_revision_id, str) or not source_revision_id):
                     return {
                         "status": "DENIED",
                         "code": "DENIED_AUDIT_OUTPUT_REVISION",
-                        "required_action": "provide the exact nonempty recorded revision id",
+                        "required_action": word('runtime.orchestration.supervision.required_action.provide_exact_nonempty_recorded'),
                     }
                 if str(decision).strip().lower() == "approve" and active.get("negotiated") is True:
                     return self._resolve_diff_accept(
@@ -90,27 +101,24 @@ class SupervisorApprovalsPart:
                         return {
                             "status": "DENIED",
                             "code": "DENIED_APPROVAL_STALE_RERUN_REQUIRED",
-                            "required_action": "rerun the action in the live conversation",
+                            "required_action": word('runtime.orchestration.supervision.required_action.rerun_action_live_conversation'),
                         }
+                    assert isinstance(active_body, Mapping)  # an audit approval reads its flag from a mapping body
                     try:
-                        validated = self._validated_audit_approval_body(live_session, active_body)
-                        if source_revision_id is None:
-                            release_value = BrokerApprovalResult("approved")
-                        else:
-                            selected = self._history_service.select_audit_revision(
-                                agent_run_id=str(active["agent_run_id"]),
-                                original_model_io_id=str(validated["original_model_io_id"]),
-                                source_revision_id=str(source_revision_id),
-                                tool=str(validated["tool"]),
-                                call_id=str(validated["call_id"]),
-                            )
-                            release_value = BrokerApprovalResult(
-                                "approved",
-                                updated_input=selected["input"],
-                                source_revision_id=selected["source_revision_id"],
-                            )
+                        self._validated_audit_approval_body(live_session, active_body)
+                        if source_revision_id is not None:
+                            # The recorded-revision store retired with the
+                            # model-I/O plane; only plain approval remains.
+                            return {
+                                "status": "DENIED",
+                                "code": "DENIED_LEGACY_EXECUTION_STREAM_RETIRED",
+                                "required_action": (
+                                    word('runtime.orchestration.supervision.required_action.audit_output_revision_selection')
+                                ),
+                            }
+                        release_value = BrokerApprovalResult("approved")
                     except KaizenDenied as denied:
-                        return denied.payload()
+                        return denial_payload(denied)
                 if str(decision).strip().lower() == "approve" \
                         and broker_record.get("request_type") == "requestUserInput":
                     from ..adapters import BrokerApprovalResult
@@ -121,7 +129,7 @@ class SupervisorApprovalsPart:
                             "status": "DENIED",
                             "code": "DENIED_USER_INPUT_ANSWER_REQUIRED",
                             "retryable": True,
-                            "required_action": "submit exact non-empty answers for every free-text question",
+                            "required_action": word('runtime.orchestration.supervision.required_action.submit_exact_non_empty'),
                         }
                     release_value = BrokerApprovalResult(
                         "approved",
@@ -139,14 +147,14 @@ class SupervisorApprovalsPart:
                     session_fence=self._approval_session_fence(str(approval_id)),
                 )
 
-            from ... import session_records
+            from ...session_record_store.records_and_timeline import decide_approval
 
             fence = self._approval_session_fence(approval_id)
-            result = session_records.decide_approval(approval_id, decision, decided_by="human", session_fence=fence)
+            result = decide_approval(approval_id, decision, decided_by="human", session_fence=fence)
         except KaizenDenied as denied:
-            return denied.payload()
-        except Exception as error:  # noqa: BLE001 -- an approve error must not kill the accept loop
-            return {"status": "ERROR", "code": "ERROR_APPROVE", "message": str(error)}
+            return denial_payload(denied)
+        except Exception as error:  # noqa: BLE001 (an approve error must not kill the accept loop)
+            return {"status": "ERROR", "code": "ERROR_APPROVE", "message": shown_error(error)}
         # Release the LIVE driven waiter (if any) parked on this correlation so the turn thread unblocks.
         # Legacy rows have no broker run binding; keep their compatibility release session-scoped.
         record_session_id = broker_record.get("session_id") if broker_record is not None else session_id
@@ -165,7 +173,7 @@ class SupervisorApprovalsPart:
         correlation_id: str,
         agent_run_id: str | None,
     ) -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
-        """Resolve session+correlation broker-first; use legacy C4 only without a scoped live waiter."""
+        """Resolve session+correlation broker-first; use a legacy approval only without a scoped live waiter."""
 
         with self._driven_lock:
             sessions = [session for session in self._driven.values() if session.session_id == session_id]
@@ -178,7 +186,7 @@ class SupervisorApprovalsPart:
         if agent_run_id is None and len(scoped_live) > 1:
             return None, None, {
                 "status": "DENIED", "code": "DENIED_APPROVAL_SCOPE_AMBIGUOUS", "retryable": False,
-                "required_action": "retry with approval_id or agent_run_id",
+                "required_action": word('runtime.orchestration.supervision.required_action.retry_approval_id_agent'),
             }
         if len(scoped_live) == 1:
             live_run_id, live_id = scoped_live[0]
@@ -204,14 +212,14 @@ class SupervisorApprovalsPart:
         if len(managed) > 1:
             return None, None, {
                 "status": "DENIED", "code": "DENIED_APPROVAL_SCOPE_AMBIGUOUS", "retryable": False,
-                "required_action": "retry with approval_id",
+                "required_action": word('runtime.orchestration.supervision.required_action.retry_approval_id'),
             }
         if managed:
             return str(managed[0]["id"]), managed[0], None
         if live or agent_run_id is not None:
             return None, None, {
                 "status": "DENIED", "code": "DENIED_APPROVAL_SCOPE_MISMATCH", "retryable": False,
-                "required_action": "refresh the approval and retry with its exact session and run",
+                "required_action": word('runtime.orchestration.supervision.required_action.refresh_approval_retry_exact'),
             }
         legacy = [record for record in records if record.get("broker_managed") is not True]
         if legacy:
@@ -244,7 +252,7 @@ class SupervisorApprovalsPart:
             return None
         return {
             "status": "DENIED", "code": "DENIED_APPROVAL_SCOPE_MISMATCH", "retryable": False,
-            "required_action": "refresh the approval and retry with its exact session and run",
+            "required_action": word('runtime.orchestration.supervision.required_action.refresh_approval_retry_exact'),
         }
 
     def _approval_correlation_id(self, approval_id: str) -> str | None:
@@ -252,7 +260,7 @@ class SupervisorApprovalsPart:
         from ... import db
 
         row = db.fetch_one(
-            "SELECT correlation_id FROM approval_requests WHERE id = ? AND is_test = 0",
+            "SELECT correlation_id FROM approval_requests WHERE id = ?",
             (approval_id,),
         )
         return row[0] if row and row[0] else None
@@ -273,10 +281,10 @@ class SupervisorApprovalsPart:
         return False
 
     def _driven_approval_recheck(self, session_id: str, correlation_id: str) -> str | None:
-        """On-park approval re-check (the race fix). Connect-per-call: is there an ALREADY-DECIDED C4 row
+        """On-park approval re-check (the race fix). Connect-per-call: is there an ALREADY-DECIDED approval row
         for (session_id, correlation_id)? Return the adapter decision string (approved/denied) so the
         parked waiter resolves instantly instead of stranding until approval_timeout when an approve
-        landed between the adapter's C4-decide and its park. Open/absent -> None (block normally). Any DB
+        landed between the adapter's approval decide and its park. Open/absent -> None (block normally). Any DB
         error -> None (fall through to normal parking; the fail-closed clock is unchanged)."""
         from ..adapters.local_llm import DECISION_APPROVED, DECISION_DENIED
         from ... import db
@@ -284,10 +292,10 @@ class SupervisorApprovalsPart:
         try:
             row = db.fetch_one(
                 "SELECT state FROM approval_requests WHERE session_id = ? AND correlation_id = ? "
-                "AND is_test = 0 ORDER BY created_at DESC LIMIT 1",
+                "ORDER BY created_at DESC LIMIT 1",
                 (session_id, correlation_id),
             )
-        except Exception:  # noqa: BLE001 -- a recheck DB error must never crash the ask path
+        except Exception:  # noqa: BLE001 (a recheck DB error must never crash the ask path)
             return None
         if row is None:
             return None
@@ -299,7 +307,7 @@ class SupervisorApprovalsPart:
         return None  # open (or another non-approve/deny terminal) -> block on the adapter clock
 
     def _approval_session_fence(self, approval_id: str) -> tuple[str, str | None, int | None] | None:
-        """The CONCRETE-epoch session fence for deciding ``approval_id`` (§B.5). When the approval's
+        """The CONCRETE-epoch session fence for deciding ``approval_id``. When the approval's
         session is FENCED (owning_node set), bind the decide to (session, this-node, the session's CURRENT
         epoch) so a stale-epoch daemon refuses. Off-mode / unfenced session ⇒ None (no fence)."""
         node_id = self._my_node_id()
@@ -309,8 +317,8 @@ class SupervisorApprovalsPart:
 
         row = db.fetch_one(
             "SELECT s.owning_node, s.node_epoch FROM approval_requests a "
-            "JOIN agent_sessions s ON s.id = a.session_id "
-            "WHERE a.id = ? AND a.is_test = 0 AND s.is_test = 0",
+            "JOIN kaizen_agent_sessions s ON s.id = a.session_id "
+            "WHERE a.id = ?",
             (approval_id,),
         )
         if row is None or row[0] is None:
@@ -324,7 +332,7 @@ class SupervisorApprovalsPart:
         from ... import db
 
         row = db.fetch_one(
-            "SELECT session_id FROM approval_requests WHERE id = ? AND is_test = 0",
+            "SELECT session_id FROM approval_requests WHERE id = ?",
             (approval_id,),
         )
         return row[0] if row else approval_id

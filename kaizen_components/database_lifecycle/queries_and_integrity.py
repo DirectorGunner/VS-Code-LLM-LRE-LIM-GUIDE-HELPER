@@ -2,34 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
+from kaizen_components.language_text import word, command
+from kaizen_components.denial_display import attach_denial
+
 from ..db_support import (
     ATTEMPTS,
+    BACKUP_ROOT,
     DB_PATH,
-    DB_ROOT,
     KaizenDenied,
-    MANIFEST_ROOT,
     REFERENCES,
     TOOL_VERSION,
     _public_value,
-    datetime,
-    file_sha256,
     is_retryable,
-    json,
-    repo_relative,
     retry_delay,
-    schema_manifest,
     time,
-    timezone,
     with_retry,
 )
+from ..paths import shown_error, shown_path, stored_path
 from . import integrity_report
 from . import schema_difference
-from .schema_lifecycle import (
-    connect,
-    ensure_schema,
-    now,
-    schema_status,
-)
+from .schema_connections import connect, now
+from .schema_lifecycle import ensure_schema, schema_status
 def restamp_manifest() -> dict[str, Any]:
     """Reconcile the stored DDL manifest hash to the current engine.
 
@@ -45,39 +41,38 @@ def restamp_manifest() -> dict[str, Any]:
     if not status.get("exists"):
         raise KaizenDenied(
             "DENIED_SCHEMA_STATUS",
-            {"db_path": str(DB_PATH), "required_action": "run K1 to initialize the DB first"},
+            {"db_path": shown_path(DB_PATH), "required_action": word('runtime.database_lifecycle.required_action.run_manage_database_reconcile')},
             exit_code=2,
         )
     if not status.get("schema_ok"):
         raise KaizenDenied(
             "DENIED_SCHEMA_STATUS",
             {
-                "db_path": str(DB_PATH),
+                "db_path": shown_path(DB_PATH),
                 "reason": status.get("reason", "schema_version/migration_id mismatch is a real migration, not drift"),
-                "required_action": "this is a version/migration change, not additive drift; migrate the schema instead of restamping",
+                "required_action": word('runtime.database_lifecycle.required_action.version_migration_change_additive'),
             },
             exit_code=2,
         )
     old_hash = status.get("manifest_hash")
     new_hash = status.get("expected_manifest_hash")
     if old_hash == new_hash:
-        return {"restamped": False, "manifest_hash": new_hash, "note": "manifest already matches; nothing to do"}
-    # ARC-067: a stamp that says "this database has the declared shape" must not be written over a
-    # database that does not. Without this the divergent class would fail closed at the write gate and
-    # then be opened by the very command the gate's own message used to recommend.
+        return {"restamped": False, "manifest_hash": new_hash, "note": word('runtime.database_lifecycle.answer.manifest_already_matches_nothing')}
+    # A stamp that says "this database has the declared shape" must not be written over a
+    # database that does not. Without this the divergent class fails closed at the write gate and is
+    # then opened by the very command the gate's own message recommends.
     divergence = read_retry(schema_difference.classify)
     if divergence.blocking:
         raise KaizenDenied(
             "DENIED_SCHEMA_DRIFT",
             {
-                "db_path": str(DB_PATH),
+                "db_path": shown_path(DB_PATH),
                 "divergent": [
                     row for row in schema_difference.conditions(divergence, now())
                     if row["code"] == schema_difference.SHAPE_DIVERGENT
                 ],
                 "required_action": (
-                    "a declared object has a shape this engine did not declare; repair or migrate it "
-                    "-- restamping would record a shape this database does not have"
+                    word('runtime.database_lifecycle.required_action.declared_object_shape_engine')
                 ),
             },
             exit_code=2,
@@ -85,7 +80,7 @@ def restamp_manifest() -> dict[str, Any]:
     integrity = integrity_scan()
     # Gated on the RECORD plane, not the full aggregate. The stamp describes the control database's
     # declared shape and claims nothing about the derived vector plane, which is rebuildable
-    # (ARC-051) and not even in this database (ARC-053). Gating on the aggregate made an unrepaired
+    # and not even in this database. Gating on the aggregate made an unrepaired
     # shard a permanent veto over the only manifest repair the engine ships, so a manifest-shifting
     # change deployed against a dirty shard left every write denied with no reachable way out.
     plane = integrity_report.record_plane(integrity)
@@ -93,14 +88,13 @@ def restamp_manifest() -> dict[str, Any]:
         raise KaizenDenied(
             "DENIED_SCHEMA_INTEGRITY",
             {
-                # The two aggregate counters keep the meaning they have always had -- the totals of
-                # the whole scan -- so existing readers are unchanged; the reason travels beside them.
+                # The two aggregate counters keep the meaning they have always had (the totals of
+                # the whole scan) so existing readers are unchanged; the reason travels beside them.
                 "total_orphans": integrity["total_orphans"],
                 "total_invariant_violations": integrity["total_invariant_violations"],
                 "record_plane": plane,
                 "required_action": (
-                    "repair the record-plane integrity failures before restamping the additive "
-                    "schema; the derived vector plane does not gate this stamp"
+                    word('runtime.database_lifecycle.required_action.repair_record_plane_integrity')
                 ),
             },
             exit_code=2,
@@ -116,19 +110,19 @@ def _classified_schema(reader: Callable[[Any], Any], evaluated_at: str, *, ident
     """One classification attempt, reported as unevaluated rather than raised on failure.
 
     A schema block is one section of a report several consumers read. A catalogue read that fails
-    must darken that section alone -- exactly as an unscanned shard does -- instead of taking down a
+    must darken that section alone (exactly as an unscanned shard does) instead of taking down a
     scan whose other legs succeeded. The reason travels with the block so the failure stays visible.
     """
     try:
         difference = reader(schema_difference.classify)
-    except Exception as error:  # noqa: BLE001 -- an unread catalogue is reported, never inferred
-        return schema_difference.unevaluated(str(error))
+    except Exception as error:  # noqa: BLE001 (an unread catalogue is reported, never inferred)
+        return schema_difference.unevaluated(shown_error(error))
     return schema_difference.section(difference, evaluated_at, identity_only=identity_only)
 def schema_difference_report() -> dict[str, Any]:
-    """K2's read-only ARC-067 classification: what differs, what blocks, and what the owner is told.
+    """Read-only schema classification: what differs, what blocks, and what the owner is told.
 
-    Read-only by construction -- one ``sqlite_master`` sweep plus ``PRAGMA table_info`` on an ordinary
-    read connection. It applies nothing and reconciles nothing; K1 owns both. Kept beside
+    Read-only by construction, one ``sqlite_master`` sweep plus ``PRAGMA table_info`` on an ordinary
+    read connection. It applies nothing and reconciles nothing; `manage database reconcile` owns both. Kept beside
     ``schema_status`` rather than inside it because every write gate calls ``schema_status`` and would
     otherwise pay for a full object comparison on a database that has nothing to report.
     """
@@ -139,17 +133,17 @@ def schema_difference_report() -> dict[str, Any]:
         read_retry, now(), identity_only=status.get("manifest_match") is False,
     )
 def integrity_scan(*, mode: str = "operator-full") -> dict[str, Any]:
-    """Read-only cross-table, orchestration, and D15 model-I/O integrity scan.
+    """Read-only cross-table, orchestration, and model-I/O integrity scan.
 
     For each child (table, column) -> parent (table, column) in REFERENCES, count non-NULL
     child values with no matching parent row. Authorized additive manifest drift remains readable so
-    a warm schema-v1 DB can pass ``K1 --integrity`` while its stamp is still moving; only the DIVERGENT
-    class gates writes (ARC-067), and the ordinary K1 reconciles an identity-only difference itself.
+    a warm schema-v1 DB can pass the integrity scan while its stamp is still moving; only the DIVERGENT
+    class gates writes, and the ordinary reconcile settles an identity-only difference itself.
 
-    The result is ADDITIVE over the aggregate K1 has always returned: every historical top-level key
-    keeps its meaning, and ``report_version``/``evaluated_at``/``scan_mode``/``domains``/``unmapped``
+    The result keeps every top-level key of the integrity aggregate and its meaning, and
+    ``report_version``/``evaluated_at``/``scan_mode``/``domains``/``unmapped``
     arrive beside them (``integrity_report``). Consumers that gate one operation read their own domain
-    block; only the operator's K1 output reads the aggregate.
+    block; only the operator's integrity output reads the aggregate.
 
     ``mode='startup-safe'`` is the daemon's boot scan: control-plane legs run exactly as before, and
     the derived vector plane is reached ONLY through a funnel that is already live. It is never
@@ -198,52 +192,24 @@ def integrity_scan(*, mode: str = "operator-full") -> dict[str, Any]:
             if count > len(rows):
                 entry["sample_truncated"] = True
         relationships.append(entry)
-    # Child-leak invariant: a terminal-SUCCESS agent run that still has an open child. Not a
-    # REFERENCES orphan (which checks id existence); this is a structural consistency fault the
-    # Q2/W2 completion gate prevents live, but crash-path/out-of-order-replay/pre-gate data can
-    # still commit. Recomputed from agent_events. Lazy import avoids a db <-> agent_runs cycle.
-    from ..agent_runs import find_child_leaks, reduce_run_conn
     from ..code_vectors.integrity import (
         scan_code_line_audit_invariants,
         scan_code_vector_shard_invariants,
     )
-    from ..orchestration.model_io_protocol import scan_model_io_invariants
-    from ..orchestration.provider_io_store import scan_provider_io_invariants
-
-    if manifest_drift:
-        def scan_child_leaks(conn: Any) -> dict[str, Any]:
-            """Recompute child leaks on the already-open read connection while writes are drift-gated."""
-
-            violations = []
-            for (run_id,) in conn.execute("SELECT id FROM agent_runs WHERE is_test = 0").fetchall():
-                state = reduce_run_conn(conn, run_id)
-                if state["child_leak"]:
-                    violations.append({"agent_run_id": run_id, "open_children": state["open_children"]})
-            return {
-                "invariant": "parent_completed_with_live_children",
-                "violations": len(violations),
-                "sample": violations[:6],
-            }
-
-        child_leaks = effective_read_retry(scan_child_leaks)
-    else:
-        child_leaks = find_child_leaks()
-    model_io = effective_read_retry(scan_model_io_invariants)
-    provider_io = effective_read_retry(scan_provider_io_invariants)
     code_line_audit = effective_read_retry(scan_code_line_audit_invariants)
     # The vector-plane invariants run through the code-vectors corpus funnel; boundary legs are
-    # app-side diffs (ARC-053 partitioned integrity). Startup-safe issues NO vector op: ARC-063 bars
+    # app-side diffs (KAI-301 partitioned integrity). Startup-safe issues NO vector op: EXT-243 bars
     # automatic startup from starting a stopped funnel and from prolonging a running one, and every
-    # served op resets the funnel's idle clock (`vector_funnel.py` sets `last_op`) -- so "scan it when
+    # served op resets the funnel's idle clock (`vector_funnel.py` sets `last_op`), so "scan it when
     # one happens to be live" is barred too, and a liveness ping would inform nothing this mode is
     # allowed to report. The plane's presence is a registry read plus a stat; `None` results mean the
     # scan deliberately did not run.
     # The shard leg is wrapped because an explicit operator scan is the only thing that knows a
     # funnel appeared: a typed vector op spawns one on demand (`vector_store._spawn_funnel`) and no
-    # caller below ever stops it, so a one-shot K1 used to leave a daemon holding the shard for its
-    # whole idle timeout (CODEX INV-05).
+    # caller below ever stops it, so an unwrapped one-shot integrity scan leaves a daemon holding the shard for
+    # its whole idle timeout.
     # Both modes are wrapped, so `startup-safe` states "started nothing" rather than omitting the
-    # claim -- and if it ever regressed into starting one, the block would stop it.
+    # claim, and if it ever regressed into starting one, the block would stop it.
     from .. import vector_store
 
     shard_present = True
@@ -254,9 +220,7 @@ def integrity_scan(*, mode: str = "operator-full") -> dict[str, Any]:
         else:
             code_vector_shard = scan_code_vector_shard_invariants()
     evaluated_at = now()
-    invariant_results = [
-        child_leaks, model_io, provider_io, *code_line_audit, *(code_vector_shard or []),
-    ]
+    invariant_results = [*code_line_audit, *(code_vector_shard or [])]
     total_violations = sum(int(item["violations"]) for item in invariant_results)
     report = {
         "ok": total_orphans == 0 and total_violations == 0,
@@ -271,7 +235,7 @@ def integrity_scan(*, mode: str = "operator-full") -> dict[str, Any]:
         # their shutdown, and whether the exit and cleanup were verified. A scan that started none
         # says so; it never stops a funnel it does not own.
         "funnel_lifecycle": funnel_lifecycle,
-        "note": "read-only reference and invariant scan; NULL optional references are valid; no FK constraints ship.",
+        "note": word('runtime.database_lifecycle.answer.read_reference_invariant_scan'),
     }
     report.update(integrity_report.partition(
         relationships=relationships,
@@ -282,10 +246,10 @@ def integrity_scan(*, mode: str = "operator-full") -> dict[str, Any]:
         ),
         evaluated_at=evaluated_at,
     ))
-    # ARC-067 schema-difference conditions ride the partitioned report rather than a status action of
+    # Schema-difference conditions ride the partitioned report rather than a status action of
     # some other plane: the Bell renders both, and each rendered condition must come from the
-    # authority that owns the fact (UIX-063). They sit BESIDE `domains` because they are not
-    # invariants over rows -- nothing here counts a violation of stored data.
+    # authority that owns the fact. They sit BESIDE `domains` because they are not
+    # invariants over rows, nothing here counts a violation of stored data.
     report["schema"] = _classified_schema(
         effective_read_retry,
         evaluated_at,
@@ -296,40 +260,66 @@ def write_tx(
     operation: Callable[[Any, int], Any],
     *,
     session_fence: tuple[str, str | None, int | None] | None = None,
+    session_import_providers: tuple[str, ...] | None = None,
+    failure_cleanup: Callable[[Any, Exception], None] | None = None,
 ) -> Any:
     """Run ``operation(conn, attempt)`` inside the shipped connect/BEGIN IMMEDIATE/COMMIT retry.
 
-    ``session_fence`` (v8 M10b, additive; default None ⇒ byte-identical for every existing caller) is
-    the node-aware epoch fence of plan §B.3. When given ``(session_id, expected_owning_node,
-    expected_node_epoch)``, the wrapped op FIRST reads ``owning_node, node_epoch`` from ``agent_sessions``
+    ``session_fence`` (additive; default None ⇒ byte-identical for every existing caller) is
+    the node-aware epoch fence. When given ``(session_id, expected_owning_node,
+    expected_node_epoch)``, the wrapped op FIRST reads ``owning_node, node_epoch`` from ``kaizen_agent_sessions``
     on THE WRITE CONN (no TOCTOU) and refuses ``DENIED_STALE_FENCE`` (exit 2) BEFORE the op runs when the
     row is fenced (``owning_node IS NOT NULL``) and disagrees with the caller:
     - ``owning_node != expected_owning_node`` ⇒ a foreign node owns this session (split-brain control);
     - ``expected_node_epoch is not None`` AND ``node_epoch != expected_node_epoch`` ⇒ a stale epoch.
-      ``expected_node_epoch = None`` asserts ONLY the owning-node axis (the honest M10b v1 shape: the
-      caller cannot know a cross-node epoch without a TOCTOU read; real cross-node epoch bumps arrive at
-      M14 and will pass a concrete epoch).
-    A row with ``owning_node IS NULL`` (unfenced legacy/off-mode row) is NOT checked (back-compat); a
+      ``expected_node_epoch = None`` asserts ONLY the owning-node axis (the honest shape here: the
+      caller cannot know a cross-node epoch without a TOCTOU read; cross-machine attach performs real
+      cross-node epoch bumps and passes a concrete epoch).
+    A row with ``owning_node IS NULL`` (unfenced, so it carries no owner) is NOT checked; a
     MISSING row is NOT checked here (the op's own not-found handling owns that)."""
+    from ..paths import assert_selection_not_stale
     from .schema_lifecycle import _admit_write_connection
+    from .write_sanitization import SanitizingConnection
+
+    # Every durable write funnels through here, which makes it the one place that can catch a
+    # process whose KAIZEN or DEVROOT changed after kaizen_components.paths was imported: such a
+    # process is refused before it writes. Without it such a caller writes to the root resolved at
+    # import and nothing complains, the recorded cause of 728 fixture rows landing in the live
+    # control database.
+    assert_selection_not_stale()
+
+    def admit(conn: Any) -> None:
+        if session_import_providers is None:
+            _admit_write_connection(conn)
+            return
+        from ..session_import.schema_admission import admit_import
+
+        if (not isinstance(session_import_providers, tuple) or not session_import_providers
+                or any(provider not in ("claude", "codex") for provider in session_import_providers)):
+            raise ValueError("session import admission requires a nonempty tuple of supported providers")
+        for provider in session_import_providers:
+            admit_import(conn, provider)
 
     def admitted(conn: Any, attempt: int) -> Any:
-        _admit_write_connection(conn)
-        return operation(conn, attempt)
+        admit(conn)
+        # Every write call site binds parameters through the sanitizing
+        # choke point; no operation ever sees the raw connection.
+        return operation(SanitizingConnection(conn), attempt)
 
+    cleanup_options = {"failure_cleanup": failure_cleanup} if failure_cleanup is not None else {}
     if session_fence is None:
-        return with_retry(connect, admitted)
+        return with_retry(connect, admitted, **cleanup_options)
 
     session_id, expected_owning_node, expected_node_epoch = session_fence
 
     def fenced(conn: Any, attempt: int) -> Any:
-        _admit_write_connection(conn)
+        admit(conn)
         row = conn.execute(
-            "SELECT owning_node, node_epoch FROM agent_sessions WHERE id = ? AND is_test = 0",
+            "SELECT owning_node, node_epoch FROM kaizen_agent_sessions WHERE id = ?",
             (session_id,),
         ).fetchone()
         # Missing row => let the operation's own not-found path handle it. Unfenced (owning_node NULL)
-        # legacy/off-mode row => no fence (back-compat: pre-M10b sessions carry no owner).
+        # row => no fence: such a session carries no owner.
         if row is not None and row[0] is not None:
             owning_node, node_epoch = row[0], row[1]
             epoch_mismatch = expected_node_epoch is not None and node_epoch != expected_node_epoch
@@ -343,33 +333,83 @@ def write_tx(
                         "expected_owning_node": expected_owning_node,
                         "expected_node_epoch": expected_node_epoch,
                         "required_action": (
-                            "this session is owned by another node/epoch; attach + bump the epoch "
-                            "(cross-machine steer, M14) before mutating it -- a stale owner is split-brain control"
+                            word('core.manage.database.fence')
                         ),
                     },
                     exit_code=2,
                 )
-        return operation(conn, attempt)
+        return operation(SanitizingConnection(conn), attempt)
 
-    return with_retry(connect, fenced)
+    return with_retry(connect, fenced, **cleanup_options)
+
+
+def _missing_object_denial(conn: Any, error: Exception) -> None:
+    """Turn SQLite's own "no such table" into the typed schema denial, or leave the error alone.
+
+    Returns without raising when the failure names something the engine never declared, because a
+    missing UNDECLARED object is a defective query rather than an unapplied schema, and reporting
+    it as schema status would send the operator to reconcile a table nothing will ever create.
+    """
+    text = str(error)
+    if "no such table" not in text and "no such column" not in text:
+        return
+    difference = schema_difference.classify(conn)
+    if not difference.missing:
+        return
+    raise KaizenDenied(
+        "DENIED_SCHEMA_STATUS",
+        {
+            "db_path": shown_path(DB_PATH),
+            "missing_tables": list(difference.missing_tables),
+            "missing_views": list(difference.missing_views),
+            "missing_columns": [f"{table}.{column}" for table, column in difference.missing_columns],
+            "sqlite_error": text,
+            "required_action": (
+                word('core.manage.database.read_missing', reconcile_command=command('manage', 'database', 'reconcile'))
+            ),
+        },
+        exit_code=2,
+    )
+def _query_read(sql: str, params: tuple[Any, ...], extract: Callable[[Any], Any]) -> Any:
+    """Run one query and diagnose a missing declared object only if that query fails."""
+    if not DB_PATH.exists():
+        raise KaizenDenied(
+            "DENIED_DB_ABSENT",
+            {
+                "db_path": shown_path(DB_PATH),
+                "required_action": (
+                    word('core.manage.database.read_absent', reconcile_command=command('manage', 'database', 'reconcile'))
+                ),
+            },
+            exit_code=2,
+        )
+    def operation(conn: Any) -> Any:
+        try:
+            return extract(conn.execute(sql, params))
+        except KaizenDenied:
+            raise
+        except Exception as error:
+            _missing_object_denial(conn, error)
+            raise
+    return read_retry(operation)
 def fetch_one(sql: str, params: tuple[Any, ...] = ()) -> tuple[Any, ...] | None:
-    """Ensure_schema + retry-wrapped single-row read; row tuple or None."""
-    ensure_schema()
-    return read_retry(lambda conn: conn.execute(sql, params).fetchone())
+    """Return one row or None using a query-only connection."""
+    return _query_read(sql, params, lambda cursor: cursor.fetchone())
 def fetch_all(sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
-    """Ensure_schema + retry-wrapped read; list of row tuples."""
-    ensure_schema()
-    return read_retry(lambda conn: list(conn.execute(sql, params).fetchall()))
-def read_retry(operation: Callable[[Any], Any]) -> Any:
-    """Runs a read op on a fresh conn per attempt w/ backoff on retryable faults else DENIED_DB_READ_RETRY_EXHAUSTED (note F2 conn-held-across-sleep)."""
+    """Return rows using a query-only connection."""
+    return _query_read(sql, params, lambda cursor: list(cursor.fetchall()))
+def read_retry(operation: Callable[[Any], Any], *, database_path=None) -> Any:
+    """Retry a read on fresh query-only connections; preserve typed operation denials."""
     last_error: Exception | None = None
     for attempt in range(1, ATTEMPTS + 1):
-        from .schema_lifecycle import connect_readonly
+        from .schema_connections import connect_readonly
 
-        conn = connect_readonly()
+        conn = connect_readonly() if database_path is None else connect_readonly(database_path=database_path)
         retry = False
         try:
             return operation(conn)
+        except KaizenDenied:
+            raise
         except Exception as error:
             last_error = error
             if not is_retryable(error) or attempt == ATTEMPTS:
@@ -379,49 +419,52 @@ def read_retry(operation: Callable[[Any], Any]) -> Any:
             conn.close()
         if retry:
             time.sleep(retry_delay(attempt - 1))
-    raise KaizenDenied(
+    raise attach_denial(KaizenDenied(
         "DENIED_DB_READ_RETRY_EXHAUSTED",
         {
             "attempts": ATTEMPTS,
             "reason": str(last_error),
             "retryable": bool(last_error and is_retryable(last_error)),
-            "required_action": "standby for user or retry later; do not rewrite schema",
+            "required_action": word('core.manage.database.read_retry'),
         },
-    ) from last_error
+    ), reason=last_error) from last_error
 def table_count(table: str) -> int:
-    """COUNT(*) for a table name interpolated into SQL — trusted identifiers only."""
+    """COUNT(*) for a table name interpolated into SQL: trusted identifiers only."""
     row = fetch_one(f"SELECT COUNT(*) FROM {table}")
     return int(row[0]) if row else 0
 def backup_db() -> dict[str, Any]:
     """Snapshot the control DB and every reachable shard without advancing or touching either.
 
-    No ``ensure_schema``. K3 is the operation the write gate's own ``required_action`` sends the
-    operator to when it refuses a behind schema or a drifted manifest, so gating K3 on that gate is
-    a deadlock: the engine directs the operator to a backup its own write gate forbids. The three
-    reaches are all closed here -- this call site, the corpus enumeration (``list_corpora`` ->
+    No ``ensure_schema``. `manage database backup` is the operation the write gate's own
+    ``required_action`` sends the operator to when it refuses a behind schema or a drifted
+    manifest, so gating the backup on that gate is a deadlock: the engine directs the operator
+    to a backup its own write gate forbids. The three
+    reaches are all closed here: this call site, the corpus enumeration (``list_corpora`` ->
     ``fetch_all``), and the shard liveness probe (``funnel_is_live`` -> ``corpus_row`` ->
-    ``fetch_one``) -- because closing only the first leaves the other two raising inside the shard
+    ``fetch_one``), because closing only the first leaves the other two raising inside the shard
     loop on exactly the databases this operation exists to rescue.
     """
     from . import backup_snapshot
 
-    out_dir = backup_snapshot.new_backup_dir(DB_ROOT / "backups")
+    out_dir = backup_snapshot.new_backup_dir(BACKUP_ROOT)
     target = out_dir / DB_PATH.name
     control = backup_snapshot.snapshot_control_db(DB_PATH, target)
-    # Per-corpus vector shards (ARC-053) snapshot alongside the control DB, enumerated from the
+    # Per-corpus vector shards snapshot alongside the control DB, enumerated from the
     # snapshot rather than the live database so the source is opened exactly once.
     corpora, registry_reason = backup_snapshot.snapshot_corpora(target)
     shard_files, shards_omitted = backup_snapshot.snapshot_shards(corpora, out_dir)
-    files = [control["entry"], *shard_files]
+    from .spec_backup import snapshot_spec_bundles
+
+    spec_files = snapshot_spec_bundles(target, out_dir)
+    files = [control["entry"], *shard_files, *spec_files]
     manifest: dict[str, Any] = {
-        "version": backup_snapshot.MANIFEST_VERSION,
         "created_at": now(),
         "tool_version": TOOL_VERSION,
         "source_commit": backup_snapshot.source_commit(),
-        # Rooted relative, never the absolute machine path v1 recorded: a backup that names a
+        # Rooted relative, never an absolute machine path: a backup that names a
         # machine cannot be verified or restored anywhere else.
-        "source_db": repo_relative(DB_PATH),
-        "backup_dir": repo_relative(out_dir),
+        "source_db": stored_path(DB_PATH),
+        "backup_dir": stored_path(out_dir),
         "control": {
             **{key: control["entry"][key] for key in ("path", "sha256", "bytes")},
             "classification": control["classification"],
@@ -439,78 +482,10 @@ def backup_db() -> dict[str, Any]:
         manifest["corpus_registry_unreadable"] = registry_reason
     manifest_path, manifest_sha256 = backup_snapshot.write_manifest(out_dir, manifest)
     return {
-        "backup_dir": repo_relative(out_dir),
+        "backup_dir": stored_path(out_dir),
         "files": files,
         "manifest": manifest_path,
         "manifest_sha256": manifest_sha256,
         "shards_omitted": shards_omitted,
         "journal_recovery": control["journal_recovery"],
     }
-def export_manifest() -> dict[str, Any]:
-    """Writes a timestamped manifest of schema status + per-table counts + file hashes to MANIFEST_ROOT.
-
-    No ``ensure_schema``, for the reason task 2.1 removed it from K3 (``backup_db`` above). The write
-    gate refuses a behind schema and a drifted manifest and sends the operator to a backup; K6 is the
-    operation that says what is IN the database K3 just copied, so a K6 that cannot reach every
-    database K3 reaches leaves the operator holding a rescue nothing describes.
-
-    Every read here therefore goes through ``backup_snapshot``'s ``mode=ro`` opener, exactly as K3's
-    do and for both of the same reasons: it advances no schema, and it neither writes
-    ``PRAGMA journal_mode=WAL`` nor checkpoints the log away on close, which an ordinary ``connect()``
-    does. That closes the three reaches this function had past the gate at its head -- ``schema_status``
-    (``connect``), ``table_count`` (``fetch_one``) and ``list_corpora`` (``fetch_all``).
-
-    An ABSENT database stays a refusal. That half of ``ensure_schema`` is not schema advancement but
-    ``DENIED_DB_ABSENT``'s own rule, and K3 keeps it too (``snapshot_control_db``): a database missing
-    where one was expected is a fault to report, never a thing to write a manifest about. Freeing this
-    path grants no write access -- nothing below opens the control database for writing at all.
-    """
-    from . import backup_snapshot
-
-    if not DB_PATH.exists():
-        raise KaizenDenied(
-            "DENIED_DB_ABSENT",
-            {
-                "db_path": str(DB_PATH),
-                "required_action": (
-                    "there is nothing to describe at this path; run K1 to create a database here "
-                    "deliberately, and if a database existed at this path treat its absence as a "
-                    "fault and confirm the workspace root and volume first"
-                ),
-            },
-            exit_code=2,
-        )
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    counts, uncounted = backup_snapshot.read_only_table_counts(DB_PATH, schema_manifest()["tables"])
-    # The corpus registry read is the second reach, and it is the one that used to raise inside the
-    # shard loop rather than at the head of the function.
-    corpora, registry_reason = backup_snapshot.snapshot_corpora(DB_PATH)
-    files = []
-    from kaizen_components.vector_registry import shard_file
-
-    shard_paths = []
-    for corpus in corpora:
-        base = shard_file(corpus)
-        shard_paths.extend([base, base.with_name(base.name + "-log"), base.with_name(base.name + "-wal")])
-    for path in (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-log"), DB_PATH.with_name(DB_PATH.name + "-wal"),
-                 *shard_paths):
-        if path.exists():
-            files.append({"path": repo_relative(path), "sha256": file_sha256(path), "bytes": path.stat().st_size})
-    manifest = {
-        "created_at": now(),
-        # The K3 manifest's schema block, read the same tolerant read-only way and reporting the same
-        # fields, so the two manifests describing one database cannot disagree about its stamp. Its
-        # ``snapshot_`` name is K3's caller's word for its argument; the reader is a path reader and
-        # this one is pointed at the live database.
-        "schema": backup_snapshot.snapshot_schema_status(DB_PATH),
-        "table_counts": counts,
-        "files": files,
-    }
-    if uncounted:
-        manifest["table_counts_unreadable"] = uncounted
-    if registry_reason:
-        manifest["corpus_registry_unreadable"] = registry_reason
-    path = MANIFEST_ROOT / f"kaizen-db-manifest-{stamp}.json"
-    MANIFEST_ROOT.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return {"manifest_path": repo_relative(path), "manifest": manifest}

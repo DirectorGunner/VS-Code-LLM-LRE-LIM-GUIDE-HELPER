@@ -1,0 +1,260 @@
+# `kaizen_components`
+
+[Codebase wiki](CODEBASE_WIKI.md)
+
+Components for the Agent Kaizen data-plane CLI.
+
+## Folders
+
+- [`kaizen_components/adapt`](kaizen_components/adapt.md)
+- [`kaizen_components/backends`](kaizen_components/backends.md): Pluggable model-backend layer (embeddings + advisory text).
+- [`kaizen_components/code_vectors`](kaizen_components/code_vectors.md): Code-vector lifecycle package.
+- [`kaizen_components/comfyui_workflows`](kaizen_components/comfyui_workflows.md): Static implementation modules for comfyui.
+- [`kaizen_components/composer_profile_persistence`](kaizen_components/composer_profile_persistence.md): Static implementation modules for composer_profile_store.
+- [`kaizen_components/database_explorer`](kaizen_components/database_explorer.md): Read-only explorer for SQLite and Turso database files: read engines, item models, and the window.
+- [`kaizen_components/database_lifecycle`](kaizen_components/database_lifecycle.md): Static implementation modules for db.
+- [`kaizen_components/db_recovery`](kaizen_components/db_recovery.md): Verified database restore: its read-only planning half and its apply half (plan tasks 2.2, 2.3).
+- [`kaizen_components/design_specs`](kaizen_components/design_specs.md): Managed, revision-bound design specification files and progressive disclosure.
+- [`kaizen_components/doctrine`](kaizen_components/doctrine.md): Rules, definitions, exact source publication and machine-specific instructions.
+- [`kaizen_components/fleet`](kaizen_components/fleet.md): Fleet distribution plane over a separate, append-only, per-machine coordination database.
+- [`kaizen_components/graph`](kaizen_components/graph.md): Graph components.
+- [`kaizen_components/improve`](kaizen_components/improve.md)
+- [`kaizen_components/languages`](kaizen_components/languages.md): Language text owned by kaizen_components.
+- [`kaizen_components/manage`](kaizen_components/manage.md)
+- [`kaizen_components/orchestration`](kaizen_components/orchestration.md): Orchestration control plane for governed sessions, vendor adapters, approvals, tools, and the supervisor daemon.
+- [`kaizen_components/reprose_engine`](kaizen_components/reprose_engine.md): Reprose engine: reprose and conform documentation for use by inference models.
+- [`kaizen_components/savmi`](kaizen_components/savmi.md): SAVMI command surface: the five-family `family area verb` public CLI.
+- [`kaizen_components/schemas`](kaizen_components/schemas.md): Schema-first output contracts for durable Kaizen records.
+- [`kaizen_components/scope`](kaizen_components/scope.md)
+- [`kaizen_components/session_import`](kaizen_components/session_import.md): Provider transcript import: pure parsers, registered sessions, incremental reconcile.
+- [`kaizen_components/session_record_store`](kaizen_components/session_record_store.md): The session record store: lifecycle, records and timeline, mode profiles, and reads.
+- [`kaizen_components/skill_context_management`](kaizen_components/skill_context_management.md): Static implementation modules for skill_context.
+- [`kaizen_components/skill_management`](kaizen_components/skill_management.md): Public facade for Agent Kaizen's explicit, project-scoped skill management.
+- [`kaizen_components/transcriptor`](kaizen_components/transcriptor.md): YouTube transcript fetcher and its language text.
+- [`kaizen_components/verify`](kaizen_components/verify.md)
+
+## Files
+
+- `__init__.py`: Components for the Agent Kaizen data-plane CLI.
+- `annotation_records.py`: Annotations: notes on records and on code.
+- `artifact_records.py`: The one writer of the artifacts table: a file a record cites, named by its repository path.
+- `backend_registry.py`: Backend registry: remote model endpoints.
+- `blocker_evaluation_evidence.py`: Strict file subjects and cited evidence files for one blocker investigation.
+- `blocker_evaluation_schema.py`: Immutable blocker investigation observations and their resolution bindings.
+- `blocker_evaluation_text.py`: Replaceable denial remedies and storage messages for blocker evaluations.
+- `blocker_evaluations.py`: Append findings about exact blocker occurrences and bind explicit resolutions to that evidence.
+- `blocker_support.py`: Blocker classification, revision validation, and event hashing.
+- `capability_snapshot_bridge.py`: The extension's daemon-less capability read, ``kaizen.py capability-snapshot``.
+- `capability_snapshots.py`: Durable capability snapshot store (daemon-internal, not a CLI record op).
+- `citation_evidence.py`: Citation evidence: hashing, minting, and verifying a citation against a tree.
+- `citation_grammar.py`: The citation grammar: a place in a document, written as text.
+- `code_classification.py`: Repository-role classification for code audit and code-vector inventory reads.
+- `comfy_mcp.py`: Local ComfyUI MCP lane: candidate bakeoff and pinned-winner generation.
+- `comfy_runtime.py`: Managed local ComfyUI runtime control, served by `manage runtime start|stop|reconcile`.
+- `comfyui.py`: ComfyUI workflow backend for generative runs, in the assets and proof layer.
+- `comfyui_support.py`: ComfyUI workflow backend (generative runs, Layer: assets/proof).
+- `composer_profile_store.py`: Encrypted workspace state and passphrase transfer bundles for composer Profiles.
+- `composer_profile_support.py`: Encrypted workspace state and passphrase transfer bundles for composer Profiles.
+- `configuration_generations.py`: The configuration key space and the config_settings generations recorded from configuration.toml.
+- `configuration_settings.py`: Resolve every operator-declared value from configuration.toml: Kaizen's file declares them, and a project's own file overrides them key by key for that project's work.
+- `consumed_state.py`: Pure consumption decisions; storage-marker wiring remains dark until it is ratified.
+- `content_operation_records.py`: Cross-store content operations over the unified operation receipt (4.6 + 4.12).
+- `content_records_schema.py`: DDL for content records schema.
+- `db.py`: Provide Kaizen database connections, schema lifecycle, bounded retries, integrity checks, and backups.
+- `db_retry.py`: Provide bounded retry helpers for transactional database writes and shared connection handling.
+- `db_schema.py`: Declare the additive Kaizen and fleet schemas, indexes, purge rules, integrity references, and manifest hashes.
+- `db_schema_additive.py`: Manifest-neutral additive columns and indexes.
+- `db_schema_ddl_foundation.py`: Bounded ordered kaizen.db DDL statements.
+- `db_schema_ddl_records.py`: Bounded ordered kaizen.db DDL statements.
+- `db_schema_ddl_runtime.py`: Bounded ordered kaizen.db DDL statements.
+- `db_schema_fleet.py`: Independent fleet.db schema and indexes.
+- `db_schema_indexes.py`: Ordered kaizen.db indexes.
+- `db_schema_test_data.py`: Retained test-data schema.
+- `db_schema_test_timing.py`: Declare the test timing table and its reads and writes: one row per test module holding the seconds its last run took, updated in place on every run, because it is a measurement and not a record of history.
+- `db_support.py`: Provide Kaizen database connections, schema lifecycle, bounded retries, integrity checks, and backups.
+- `dedup.py`: Cluster near-duplicate GOTCHA/LEARNED/LEARNING records by cosine over embeddings, for HUMAN triage.
+- `delegation_conversion.py`: Validate the delegation packet conversion receipt and serve the original rows it holds.
+- `delegation_hashes.py`: Canonical integrity for the complete persisted delegation content.
+- `delegation_reads.py`: Read integrity facts and computed request/result state for delegation packets.
+- `delegation_review.py`: Validate structured delegation reviews and their exact artifact evidence.
+- `delegation_sources.py`: Resolve exact target, revision, and specification identities in one database snapshot.
+- `delegation_text.py`: Replaceable wording for delegation packet bodies and typed remedies.
+- `denial_display.py`: Preserve canonical typed denials while projecting explicitly owned fields for people.
+- `denials.py`: Define structured CLI denials.
+- `execution_records_schema.py`: DDL for execution records schema.
+- `folder_creation.py`: Make one folder with its parents, through the data root's binding check when the folder lies in that root.
+- `glld_evidence.py`: The evidence a LEARNED cites: the files the research read, each named by its repository path.
+- `glld_promotion.py`: Atomic promotions along the lesson pipeline: a LEARNING whose root cause the evidence establishes becomes a LEARNED, and a LEARNED becomes a GOTCHA.
+- `glld_records.py`: LEARNING, LEARNED, and GOTCHA record helpers independent of the command surface.
+- `glld_schema.py`: Application-level reference declarations of the lesson pipeline: LEARNING, LEARNED, GOTCHA.
+- `glld_status.py`: Read-only, byte-bounded status projection over the GOTCHAs the lesson pipeline has promoted.
+- `goal_records.py`: Goal records: a goal is the durable statement of intent whose record lists the plans, programs and research records its work consists of, with revisions and a state held on its head row.
+- `hashing.py`: Provide deterministic content hashes and text-field validation gates.
+- `intake_evidence.py`: Bind authored research statements to exact source units and research membership.
+- `intake_io.py`: Portable contained paths for structured intake stores and source references.
+- `intake_records.py`: Structured source intake, bounded retrieval and asset fidelity checks.
+- `intake_source_parser.py`: Parse contained YouTube transcript and frame assets into immutable source units.
+- `intake_store.py`: Immutable structured packages in registered ingest and digest SQLite stores.
+- `intake_store_reads.py`: Bounded structured-source selection and independent source-asset rechecks.
+- `intake_store_schema.py`: Declared structured intake storage and its immutable retained hash-vector ledger.
+- `json_text.py`: The one JSON writer: every character written as itself.
+- `language_metadata.py`: Read inert, canonical language identity headers independently of content format.
+- `language_pack_data.py`: Read feature-owned language data without importing feature implementations.
+- `language_text.py`: Runtime text access without catalogue or configuration imports at module load.
+- `llama_cpp_availability.py`: Process-first availability for the exact selected local llama.cpp executable.
+- `local_listener_observation.py`: Read OS TCP listener ownership without connecting to a port.
+- `local_process_observation.py`: Read-only process identities on Windows and Linux; never start or signal a process.
+- `message_display.py`: Snapshot source-owned exception display without changing canonical error or evidence text.
+- `model_availability.py`: The model runtimes configuration.toml can select, and one resolver per runtime answering whether a configured model is available.
+- `model_catalog.py`: Local-model catalog reconciliation without a daemon or model runtime.
+- `model_catalog_reconcile.py`: Model catalog reconciliation: retained models rechecked at their recorded locations, relinks and the reconcile command.
+- `model_catalog_records.py`: Model and model-host catalog records.
+- `model_execution_completion.py`: Model invocation delivery, terminal closure, trusted context binding and inspection.
+- `model_execution_records.py`: Model invocation records: creation, validation and the shared fields and hashes of the record.
+- `model_execution_telemetry.py`: Model execution usage and cost records.
+- `model_monitor.py`: Model monitor: read-only view of which model backends are live right now.
+- `model_monitor_display.py`: Model monitor rendering: the one-shot lane view and the terminal watch loop over a supplied collector.
+- `model_monitor_window.py`: Agent Kaizen backend monitor: native desktop window (PySide6).
+- `model_ops.py`: The advisory judge: the prompt it sends, the answer it accepts, and the one call that runs it.
+- `model_roots.py`: Enumerate the declared model roots and resolve one asset against them.
+- `output.py`: Emit human or JSON CLI success output to stdout and error output to stderr, every character as itself.
+- `paths.py`: Define $KAIZEN (the tool root), the selected project's code folder and Kaizen folder, the data-plane path anchors, and the shared path-trust helpers.
+- `payload_display.py`: Carry explicit human wording outside canonical mapping entries and serialized evidence.
+- `plan_aggregate_records.py`: Durable plan aggregate commands and reads.
+- `plan_cascade_records.py`: Abandonment that cascades from a plan to its ready tasks and from a program to its ready members and theirs, and the return of everything one abandonment stamped when the abandoned record is revised.
+- `plan_doctrine_ids.py`: The rules and definitions a plan or research record follows: admission, lookup, and display of doctrine_ids.
+- `plan_owned_task_records.py`: Plan-owned task creation, revision, state change, and inspection commands.
+- `plan_qa_schema.py`: One-row-per-question plan-QA schema, anchored to a goal, program, plan or research record, and its content hash.
+- `plan_records_schema.py`: DDL for plan records schema.
+- `plan_request_files.py`: Resolve and check a plan request file before any plan write.
+- `plan_revision_archive.py`: Read the plan revision column archive: the receipt that holds the plan and revision rows as they stood before three columns left them, authenticated on every read, for the hashes of the archived revisions and the purge guard.
+- `plan_state.py`: The state of a plan or research record, derived from the states of its current tasks.
+- `plan_task_support.py`: Shared validation, hashing, and query helpers for plan-owned task aggregates.
+- `planning_digests.py`: The digest formula of program, plan and task revision chains and of the member manifest a program digest covers.
+- `planning_schema.py`: Planning schema currency: whether a database holds the planning shape this engine declares.
+- `planning_schema_declarations.py`: Durable planning, orchestration, and blocker schema declarations.
+- `planning_support.py`: Shared validation and provenance helpers for the CLI record operations.
+- `process_identity.py`: Windows process identity: the (pid, creation time, image path) triple.
+- `profile_registry.py`: Durable profile registry: the named identities every session is recorded under.
+- `program_records.py`: Program records: a program is its own record with revisions, each revision holding the manifest of the plan and research records of its plan group in execution order, and a state held on its head row.
+- `program_state.py`: The state of a program, derived from the states of the plan and research records its current revision lists.
+- `program_support.py`: Shared validation, hashing, and query helpers for program records and their member manifests.
+- `project_check.py`: The per-command project check: refuse a project that cannot run, follow a renamed code folder, and confirm the code folder is still the project (specification sections 2.3 to 2.5).
+- `project_head.py`: Read a code folder's git HEAD in process, ask git whether a commit is in the repository, and keep the commit the project's Kaizen folder last saw (specification section 2.5).
+- `project_hosts.py`: Write the basic Claude Code and Codex settings of a project's Kaizen folder, and follow a renamed code folder.
+- `project_registry.py`: Kaizen's project registry: one pointer per project in Kaizen's own control database, and the export selection reads.
+- `project_selection.py`: Select the project a kaizen.py process works for, from the folder it runs in and the KAIZEN and DEVROOT variables.
+- `quiet.py`: Keep noisy optional-library output off stderr.
+- `redaction.py`: Secret / personal-path scanning for records that capture activity.
+- `research_evidence.py`: Record evidence explicitly owned by an immutable research-plan revision.
+- `retained_test_rows.py`: Typed immutable access to retained control and vector test rows.
+- `runtime_availability_bridge.py`: Bounded read-only runtime discovery for the extension's trusted CLI bridge.
+- `session_attachment_operations.py`: Session attachment operations: derived relationships, listing, pruning, detaching and the typed attach services.
+- `session_attachment_records.py`: Typed session attachments to exact durable revisions.
+- `session_attachment_schema.py`: Typed session-provenance links and controller-vocabulary validation.
+- `session_conversation_support.py`: Shared field validation, provenance, turn fetch and record hashing for the session conversation records.
+- `session_message_records.py`: Normalized session message records and their exact ordered text segments.
+- `session_protocol.py`: Pure helpers for the additive VS Code conversation protocol.
+- `session_records_support.py`: Shared constants and imports for the session record store.
+- `session_turn_records.py`: Typed controlled-session turns and the composed controlled request.
+- `skill_bindings.py`: Address-only responsive skill bindings on plan and task records.
+- `skill_context.py`: Public skill_context facade assembled from bounded function fragments.
+- `skill_context_support.py`: Plan, persist, query, and inspect validated skill-context snapshots.
+- `source_records.py`: Source records.
+- `task_records.py`: Task records.
+- `test_data_contract.py`: Shared validation and errors for retained test data and tracked work allocations.
+- `test_data_store.py`: Typed retained test-data and ordinary-work allocation access.
+- `text_search.py`: Shared lexical-search helper.
+- `vector_funnel.py`: Per-corpus vector funnel facade and daemon lifecycle.
+- `vector_funnel_contract.py`: Compatibility export surface for the split vector-funnel wire contract.
+- `vector_funnel_dispatch.py`: Vector-funnel connection ownership, dispatch, and typed read operations.
+- `vector_funnel_files.py`: Vector-funnel shard file validation, recovery, and cutover operations.
+- `vector_funnel_maintenance.py`: Vector-funnel maintenance handlers: profile pruning, chunk registration, maintenance apply, profile counts and convergence, each a typed, bounded mutation owned by one funnel transaction.
+- `vector_funnel_mutations.py`: Vector-funnel typed mutation handlers and transaction boundaries.
+- `vector_funnel_read.py`: Typed vector-funnel protocol constants, validators, and fixed SQL shapes.
+- `vector_funnel_shared.py`: The members the FunnelService parts share, declared once so a type checker can follow them from part to part.
+- `vector_funnel_write.py`: Typed vector-funnel mutation constants, validators, and fixed SQL shapes.
+- `vector_presentation.py`: Carry opted-in vector denial ownership without changing canonical protocol fields.
+- `vector_registry.py`: Corpus registry: the control database's sole catalog of vector corpora.
+- `vector_store.py`: vector_store: the sole client seam to vector data, with confirm/trigger + typed ops.
+- `vector_store_lifecycle.py`: Internal lifecycle verification for the public :mod:`vector_store` seam.
+- `vector_store_maintenance.py`: Typed maintenance requests of the vector store: file status, calibration, profile validation, counts, promotion, pruning, maintenance apply, chunk registration, convergence, shard pragmas, the shard swap and the shard snapshot.
+- `verification_receipts.py`: Typed source and delegation decisions backed by retained verification receipts.
+- `workspace_allocation.py`: Deterministic, filesystem-only allocation for work and inherited test runs.
+
+## Command areas whose handler reaches this folder
+
+- [`kaizen.py adapt annotation`](../CLI/ADAPT/annotation/CLI_ADAPT_annotation.md)
+- [`kaizen.py adapt blocker`](../CLI/ADAPT/blocker/CLI_ADAPT_blocker.md)
+- [`kaizen.py adapt delegation`](../CLI/ADAPT/delegation/CLI_ADAPT_delegation.md)
+- [`kaizen.py adapt goal`](../CLI/ADAPT/goal/CLI_ADAPT_goal.md)
+- [`kaizen.py adapt gotcha`](../CLI/ADAPT/gotcha/CLI_ADAPT_gotcha.md)
+- [`kaizen.py adapt learning`](../CLI/ADAPT/learning/CLI_ADAPT_learning.md)
+- [`kaizen.py adapt plan`](../CLI/ADAPT/plan/CLI_ADAPT_plan.md)
+- [`kaizen.py adapt program`](../CLI/ADAPT/program/CLI_ADAPT_program.md)
+- [`kaizen.py adapt research`](../CLI/ADAPT/research/CLI_ADAPT_research.md)
+- [`kaizen.py adapt situation`](../CLI/ADAPT/situation/CLI_ADAPT_situation.md)
+- [`kaizen.py adapt source`](../CLI/ADAPT/source/CLI_ADAPT_source.md)
+- [`kaizen.py adapt task`](../CLI/ADAPT/task/CLI_ADAPT_task.md)
+- [`kaizen.py improve annotation`](../CLI/IMPROVE/annotation/CLI_IMPROVE_annotation.md)
+- [`kaizen.py improve blocker_eval`](../CLI/IMPROVE/blocker_eval/CLI_IMPROVE_blocker_eval.md)
+- [`kaizen.py improve lab`](../CLI/IMPROVE/lab/CLI_IMPROVE_lab.md)
+- [`kaizen.py improve lab_case`](../CLI/IMPROVE/lab_case/CLI_IMPROVE_lab_case.md)
+- [`kaizen.py improve retrospective`](../CLI/IMPROVE/retrospective/CLI_IMPROVE_retrospective.md)
+- [`kaizen.py manage annotation`](../CLI/MANAGE/annotation/CLI_MANAGE_annotation.md)
+- [`kaizen.py manage bootstrap`](../CLI/MANAGE/bootstrap/CLI_MANAGE_bootstrap.md)
+- [`kaizen.py manage cli`](../CLI/MANAGE/cli/CLI_MANAGE_cli.md)
+- [`kaizen.py manage configuration`](../CLI/MANAGE/configuration/CLI_MANAGE_configuration.md)
+- [`kaizen.py manage database`](../CLI/MANAGE/database/CLI_MANAGE_database.md)
+- [`kaizen.py manage definitions`](../CLI/MANAGE/definitions/CLI_MANAGE_definitions.md)
+- [`kaizen.py manage engines`](../CLI/MANAGE/engines/CLI_MANAGE_engines.md)
+- [`kaizen.py manage evidence`](../CLI/MANAGE/evidence/CLI_MANAGE_evidence.md)
+- [`kaizen.py manage fleet`](../CLI/MANAGE/fleet/CLI_MANAGE_fleet.md)
+- [`kaizen.py manage gotcha`](../CLI/MANAGE/gotcha/CLI_MANAGE_gotcha.md)
+- [`kaizen.py manage graph`](../CLI/MANAGE/graph/CLI_MANAGE_graph.md)
+- [`kaizen.py manage gui`](../CLI/MANAGE/gui/CLI_MANAGE_gui.md)
+- [`kaizen.py manage harness`](../CLI/MANAGE/harness/CLI_MANAGE_harness.md)
+- [`kaizen.py manage intake`](../CLI/MANAGE/intake/CLI_MANAGE_intake.md)
+- [`kaizen.py manage kaizen_session`](../CLI/MANAGE/kaizen_session/CLI_MANAGE_kaizen_session.md)
+- [`kaizen.py manage languages`](../CLI/MANAGE/languages/CLI_MANAGE_languages.md)
+- [`kaizen.py manage model`](../CLI/MANAGE/model/CLI_MANAGE_model.md)
+- [`kaizen.py manage profile`](../CLI/MANAGE/profile/CLI_MANAGE_profile.md)
+- [`kaizen.py manage projects`](../CLI/MANAGE/projects/CLI_MANAGE_projects.md)
+- [`kaizen.py manage provider_session`](../CLI/MANAGE/provider_session/CLI_MANAGE_provider_session.md)
+- [`kaizen.py manage report`](../CLI/MANAGE/report/CLI_MANAGE_report.md)
+- [`kaizen.py manage rules`](../CLI/MANAGE/rules/CLI_MANAGE_rules.md)
+- [`kaizen.py manage runtime`](../CLI/MANAGE/runtime/CLI_MANAGE_runtime.md)
+- [`kaizen.py manage skills`](../CLI/MANAGE/skills/CLI_MANAGE_skills.md)
+- [`kaizen.py manage vector`](../CLI/MANAGE/vector/CLI_MANAGE_vector.md)
+- [`kaizen.py manage workflow`](../CLI/MANAGE/workflow/CLI_MANAGE_workflow.md)
+- [`kaizen.py scope annotation`](../CLI/SCOPE/annotation/CLI_SCOPE_annotation.md)
+- [`kaizen.py scope answer`](../CLI/SCOPE/answer/CLI_SCOPE_answer.md)
+- [`kaizen.py scope goal`](../CLI/SCOPE/goal/CLI_SCOPE_goal.md)
+- [`kaizen.py scope plan`](../CLI/SCOPE/plan/CLI_SCOPE_plan.md)
+- [`kaizen.py scope program`](../CLI/SCOPE/program/CLI_SCOPE_program.md)
+- [`kaizen.py scope question`](../CLI/SCOPE/question/CLI_SCOPE_question.md)
+- [`kaizen.py scope research`](../CLI/SCOPE/research/CLI_SCOPE_research.md)
+- [`kaizen.py scope source`](../CLI/SCOPE/source/CLI_SCOPE_source.md)
+- [`kaizen.py scope task`](../CLI/SCOPE/task/CLI_SCOPE_task.md)
+- [`kaizen.py verify annotation`](../CLI/VERIFY/annotation/CLI_VERIFY_annotation.md)
+- [`kaizen.py verify audit`](../CLI/VERIFY/audit/CLI_VERIFY_audit.md)
+- [`kaizen.py verify configuration`](../CLI/VERIFY/configuration/CLI_VERIFY_configuration.md)
+- [`kaizen.py verify database`](../CLI/VERIFY/database/CLI_VERIFY_database.md)
+- [`kaizen.py verify delegation`](../CLI/VERIFY/delegation/CLI_VERIFY_delegation.md)
+- [`kaizen.py verify learned`](../CLI/VERIFY/learned/CLI_VERIFY_learned.md)
+- [`kaizen.py verify research`](../CLI/VERIFY/research/CLI_VERIFY_research.md)
+- [`kaizen.py verify skill`](../CLI/VERIFY/skill/CLI_VERIFY_skill.md)
+- [`kaizen.py verify source`](../CLI/VERIFY/source/CLI_VERIFY_source.md)
+- [`kaizen.py verify test`](../CLI/VERIFY/test/CLI_VERIFY_test.md)
+
+## Calls from other folders, as caller and callee pairs
+
+- [`tests/records`](tests/records.md): 3798
+- [`tests/reprose`](tests/reprose.md): 1624
+- [`tests`](tests.md): 459
+- [`tests/knowledge_graph`](tests/knowledge_graph.md): 273
+- [`tests/database_explorer`](tests/database_explorer.md): 198
+- [`setup`](setup.md): 18
+- [`tests/benchmarks/graph/knowledge`](tests/benchmarks/graph/knowledge.md): 12
+- [`(root)`](CODEBASE_WIKI.md): 1
+- [`vscode_ext/scripts`](vscode_ext/scripts.md): 1

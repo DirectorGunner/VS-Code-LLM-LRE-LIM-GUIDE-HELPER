@@ -25,7 +25,7 @@ from skill_package_prompt_base import (
     PARALLELISM_MODES,
     Path,
     QuitRequested,
-    REPO_ROOT,
+    TOOL_ROOT,
     RISK_LEVELS,
     SESSIONS_MARKER,
     SETTINGS_MARKER,
@@ -94,7 +94,7 @@ def slugify(value: str) -> str:
 def resolve_local_path(value: str) -> Path:
     """Resolve a possibly-relative path against the repo root."""
     path = Path(value.strip())
-    return path if path.is_absolute() else REPO_ROOT / path
+    return path if path.is_absolute() else TOOL_ROOT / path
 
 
 def abs_repo_path(rel: str) -> str:
@@ -173,7 +173,7 @@ def any_large_source(sources: list) -> bool:
 def skill_dir_exists(slug: str) -> bool:
     """Return True when `.agents/skills/<slug>/` already exists in the repo."""
     try:
-        return (REPO_ROOT / ".agents" / "skills" / slug).is_dir()
+        return (TOOL_ROOT / ".agents" / "skills" / slug).is_dir()
     except (OSError, ValueError):
         return False
 
@@ -225,7 +225,7 @@ def default_seed_sources() -> list:
         SourceEntry(
             label="Kaizen System",
             stype="local-file",
-            location="Kaizen_System.md",
+            location="docs/KAIZEN_SYSTEM.md",
             priority="high",
             trust="official",
             intended_use="the SAVMI operating model the skill and its docs should follow",
@@ -465,7 +465,7 @@ def write_log(
     lines.extend(devlog)
 
     tmp_path = LOG_PATH.with_name(LOG_PATH.name + ".tmp")
-    tmp_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    tmp_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     os.replace(tmp_path, LOG_PATH)
 
 

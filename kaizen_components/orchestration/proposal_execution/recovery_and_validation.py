@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Sequence, TYPE_CHECKING
+
 from .. import proposal_executor_support as _limits
 from ..proposal_executor_support import (
     DENIED_APPROVAL_BODY_INVALID,
@@ -13,16 +15,23 @@ from ..proposal_executor_support import (
     Path,
     ProposalExecutionError,
     WorkspacePathError,
+    _Baseline,
     _FileState,
     _MAX_CHANGES,
     _MAX_FILE_BYTES,
+    _StagedFile,
     json,
     os,
     secrets,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.proposal_executor_shared import WorkspaceProposalExecutorShared
+else:
+    WorkspaceProposalExecutorShared = object
 
-class ProposalExecutorRecoveryAndValidation:
+
+class ProposalExecutorRecoveryAndValidation(WorkspaceProposalExecutorShared):
 
     def _recovery_denied(
         self,
@@ -66,7 +75,7 @@ class ProposalExecutorRecoveryAndValidation:
             return False
         try:
             return callback(dict(state) if state is not None else None) is True
-        except Exception:  # noqa: BLE001 -- a recovery-marker fault fails closed before mutation
+        except Exception:  # noqa: BLE001 (a recovery-marker fault fails closed before mutation)
             return False
 
     def _recovery_state(
@@ -203,7 +212,7 @@ class ProposalExecutorRecoveryAndValidation:
             try:
                 target = self._path(baseline.path, allow_missing=True)
                 actual = self._state(target)
-            except Exception:  # noqa: BLE001 -- unreadable state is not fabricated as missing
+            except Exception:  # noqa: BLE001 (unreadable state is not fabricated as missing)
                 mismatches.append(self._unreadable_mismatch(baseline.path))
                 actual = None
             expected_exists = baseline.kind != "delete"
@@ -219,7 +228,7 @@ class ProposalExecutorRecoveryAndValidation:
             if baseline.old_path is not None:
                 try:
                     old_actual = self._state(self._path(baseline.old_path, allow_missing=True))
-                except Exception:  # noqa: BLE001 -- unreadable state is not fabricated as missing
+                except Exception:  # noqa: BLE001 (unreadable state is not fabricated as missing)
                     mismatches.append(self._unreadable_mismatch(baseline.old_path))
                     old_actual = None
                 if old_actual is not None and old_actual.exists:
@@ -238,7 +247,7 @@ class ProposalExecutorRecoveryAndValidation:
     ) -> list[dict[str, Any]]:
         try:
             return self._final_mismatches(changes, baselines)
-        except Exception:  # noqa: BLE001 -- executor errors remain bounded structured outcomes
+        except Exception:  # noqa: BLE001 (executor errors remain bounded structured outcomes)
             return [{"path": "", "reason": "apply_outcome_uncertain"}]
 
     @staticmethod

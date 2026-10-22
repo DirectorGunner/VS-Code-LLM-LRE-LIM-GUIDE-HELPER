@@ -1,8 +1,8 @@
-"""The Q12 no-start status projection: shard facts, timestamped, in the control database (ARC-063).
+"""The code-vector no-start status projection: shard facts, timestamped, in the control database.
 
-Reading Q12 build state means opening the corpus shard, and only the corpus funnel may open it
-(ARC-054), so every status read used to reach ``vector_store.request`` -- which spawns a funnel when
-none answers (``vector_store.py:119``). ARC-063 forbids exactly that: automatic startup, status
+Reading code-vector build state means opening the corpus shard, and only the corpus funnel may open it
+, and a read through ``vector_store.request`` spawns a funnel when
+none answers (``vector_store.py:119``). EXT-243 forbids exactly that: automatic startup, status
 reads, and interface polling must not start a stopped funnel or prolong a running one. The way out
 is not a quieter read but a durable projection of what the last real read saw, written by the
 operations that were already holding the shard.
@@ -10,16 +10,16 @@ operations that were already holding the shard.
 Three rules shape this module, and each one is asserted in ``tests/status_projection_cases``:
 
 **A row is a record, never a verdict.** There is no ``ready``, ``healthy``, or ``ok`` column and the
-read helper returns no such key. ARC-063 bars reporting an inferred clean or degraded state about
-data that was not read, and a stored boolean is how that inference gets made by accident -- it
+read helper returns no such key. EXT-243 bars reporting an inferred clean or degraded state about
+data that was not read, and a stored boolean is how that inference gets made by accident, it
 outlives the observation that justified it and reads as current forever after. Callers get
 ``observed_at`` and ``age_seconds`` and draw their own conclusion.
 
 **Writes trail their shard transaction and never fail it.** Each lane records only after its shard
 transaction returns, so a crash between the two leaves the previous row with its previous, older
-``observed_at`` -- explicitly stale rather than falsely fresh. Every write here is best-effort for
+``observed_at``, explicitly stale rather than falsely fresh. Every write here is best-effort for
 the same reason: a busy control database must not discard a completed shard transaction's result,
-which is the inversion ARC-066 rules out. A failed projection write leaves a stale row, which is a
+which is the ruled-out inversion. A failed projection write leaves a stale row, which is a
 state this module's readers already handle.
 
 **Nothing here starts a funnel.** ``project`` reads the shard only when ``funnel_is_live`` already
@@ -38,7 +38,7 @@ from typing import Any, Iterable, Sequence
 
 from ..db import now, read_retry, write_tx
 
-#: The one corpus Q12 owns. Kept a parameter rather than a constant in the signatures so the
+#: The one corpus the code-vector lane owns. Kept a parameter rather than a constant in the signatures so the
 #: evidence corpus can be projected the same way without a second module.
 CORPUS_ID = "code-vectors"
 
@@ -50,7 +50,7 @@ SOURCES: tuple[str, ...] = ("build", "promotion", "maintenance", "funnel", "rese
 
 #: The ten columns ``status._shard_status_rows`` returns as its build tuple, in its order.
 BUILD_FIELDS: tuple[str, ...] = (
-    "state", "is_building", "file_profile_id", "line_profile_id", "fenced_inventory_revision",
+    "state", "is_building", "file_profile_id", "chunk_profile_id", "fenced_inventory_revision",
     "expected_vector_count", "committed_vector_count", "lease_expires_at", "last_error_code",
     "updated_at",
 )
@@ -64,14 +64,14 @@ BUILD_FIELDS: tuple[str, ...] = (
 _IDLE_SECONDS = 300.0
 
 _UPSERT = (
-    f'INSERT INTO "{TABLE}" (corpus_id, build_state, is_building, file_profile_id, line_profile_id,'
+    f'INSERT INTO "{TABLE}" (corpus_id, build_state, is_building, file_profile_id, chunk_profile_id,'
     " fenced_inventory_revision, applied_inventory_revision, expected_vector_count,"
     " committed_vector_count, lease_expires_at, last_error_code, build_updated_at, warning_count,"
     " blocked_warning_count, warning_codes, rebuild_required, observed_at, source, updated_at)"
     " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?,0),?,?,?)"
     " ON CONFLICT(corpus_id) DO UPDATE SET"
     " build_state=excluded.build_state, is_building=excluded.is_building,"
-    " file_profile_id=excluded.file_profile_id, line_profile_id=excluded.line_profile_id,"
+    " file_profile_id=excluded.file_profile_id, chunk_profile_id=excluded.chunk_profile_id,"
     " fenced_inventory_revision=excluded.fenced_inventory_revision,"
     " applied_inventory_revision=excluded.applied_inventory_revision,"
     " expected_vector_count=excluded.expected_vector_count,"
@@ -97,7 +97,7 @@ _IDENTITY_UPSERT = (
 )
 
 _SELECT = (
-    "SELECT build_state, is_building, file_profile_id, line_profile_id, fenced_inventory_revision,"
+    "SELECT build_state, is_building, file_profile_id, chunk_profile_id, fenced_inventory_revision,"
     " applied_inventory_revision, expected_vector_count, committed_vector_count, lease_expires_at,"
     " last_error_code, build_updated_at, warning_count, blocked_warning_count, warning_codes,"
     " rebuild_required, funnel_pid, funnel_nonce, funnel_observed_at, observed_at, source, updated_at"
@@ -112,7 +112,7 @@ def _int_or_none(value: Any) -> int | None:
 def _summarize(warning_rows: Iterable[Sequence[Any]] | None) -> tuple[int, int, str | None]:
     """Counts and the distinct codes, never the payloads.
 
-    The Q12 warning vocabulary is a closed set (``extension/src/vectorDataWarnings.ts``), so the
+    The code-vector warning vocabulary is a closed set (``vscode_ext/src/vectorDataWarnings.ts``), so the
     joined code list is bounded by the vocabulary rather than by the repository's size. The counts
     are over the bounded sample the status read returned, not a corpus-wide total; the sample bound
     is the caller's ``limit`` and is the same one the live read has always reported.
@@ -159,7 +159,7 @@ def record(
 
     ``build`` is the ten-column tuple ``status._shard_status_rows`` returns, passed through rather
     than re-derived so the projection and the live read can never disagree about a column's meaning.
-    ``None`` means the shard was not read, and every build column is then stored NULL -- an unread
+    ``None`` means the shard was not read, and every build column is then stored NULL, an unread
     shard reports nothing, not an idle one.
 
     ``rebuild_required`` is tri-state on purpose: ``None`` leaves whatever the flag already said,
@@ -248,7 +248,7 @@ def project(corpus_id: str = CORPUS_ID, *, source: str, observed_at: str | None 
             rebuild_required: bool | None = None, limit: int = 16) -> bool:
     """Read the shard through an ALREADY-LIVE funnel and store what it returned.
 
-    Returns False without writing when no funnel answers. That is the ARC-063 behaviour: the row
+    Returns False without writing when no funnel answers. That is the required behaviour: the row
     keeps its previous, older ``observed_at`` and is explicitly stale, which is strictly better than
     either starting a daemon to refresh a status row or writing a fresher timestamp over an
     observation nobody made.
@@ -265,7 +265,7 @@ def project(corpus_id: str = CORPUS_ID, *, source: str, observed_at: str | None 
         return False
     try:
         warning_rows, build, applied = status._shard_status_rows(limit)
-    except Exception:  # noqa: BLE001 -- a shard that stopped answering leaves the row stale, not wrong
+    except Exception:  # noqa: BLE001 (a shard that stopped answering leaves the row stale, not wrong)
         return False
     return record(corpus_id, source=source, observed_at=observed_at, build=build,
                   applied_inventory_revision=applied, warning_rows=warning_rows,
@@ -275,7 +275,7 @@ def project(corpus_id: str = CORPUS_ID, *, source: str, observed_at: str | None 
 def read(corpus_id: str = CORPUS_ID) -> dict[str, Any]:
     """The projected state, with its age, and no verdict of any kind.
 
-    ``evaluated`` false with a ``reason`` is the answer for a corpus nobody has projected yet --
+    ``evaluated`` false with a ``reason`` is the answer for a corpus nobody has projected yet,
     the same shape ``schema_difference.unevaluated`` uses for a catalogue a scan could not read, and
     for the same rule: no claim, in either direction, about data this process did not open.
     """
@@ -296,7 +296,7 @@ def read(corpus_id: str = CORPUS_ID) -> dict[str, Any]:
         "corpus_id": corpus_id,
         # Derived from the shard stamp and nothing else. A row written by the funnel lane or by the
         # rebuild flag alone carries no shard observation, and reporting it as evaluated would be
-        # exactly the inferred state ARC-063 rules out.
+        # exactly the inferred state that is ruled out.
         "evaluated": row[18] is not None,
         "observed_at": row[18],
         "age_seconds": _elapsed_seconds(row[18], reference),
@@ -344,15 +344,14 @@ def _write(operation: Any, *, conn: Any = None) -> bool:
     """Run one control-plane write, absorbing every fault into a False.
 
     The projection trails an operation that has already committed its real work. Raising here would
-    let a bookkeeping fault -- a busy control database, a torn-down test plane -- discard that work
-    or turn a successful Q12 lane into a denial. The cost of absorbing it is a stale row, which is a
+    let a bookkeeping fault (a busy control database, a torn-down test plane) discard that work
+    or turn a successful code-vector lane into a denial. The cost of absorbing it is a stale row, which is a
     state every reader of this table already has to handle.
 
     ``conn`` runs the statement on a caller's OPEN transaction instead of opening one. A caller
-    already inside ``write_tx`` -- the legacy corpus reset is the one such caller -- would otherwise
-    have this module open a second connection to the same control database and block on its own
-    lock. Passing the handle also makes the projection change part of that caller's transaction,
-    which is what a reset needs: the row must not survive a reset that rolled back.
+    already inside ``write_tx`` would otherwise have this module open a second connection to the
+    same control database and block on its own lock. Passing the handle also makes the projection
+    change part of that caller's transaction, so the row does not survive a reset that rolled back.
     """
 
     try:
@@ -360,7 +359,7 @@ def _write(operation: Any, *, conn: Any = None) -> bool:
             operation(conn, 1)
         else:
             write_tx(operation)
-    except Exception:  # noqa: BLE001 -- see the docstring; a stale row is the designed degrade
+    except Exception:  # noqa: BLE001 (see the docstring; a stale row is the designed degrade)
         return False
     return True
 

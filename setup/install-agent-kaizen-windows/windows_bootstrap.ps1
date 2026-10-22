@@ -1,9 +1,9 @@
-# Bounded Windows installer functions: windows bootstrap.
+﻿# Bounded Windows installer functions: windows bootstrap.
 
 function Assert-AkPowerShellBootstrap {
     # Apply defense-in-depth after the pinned SHA-256 check: expected structure plus a clean Windows PowerShell 5.1 AST parse.
     param([Parameter(Mandatory)][string] $Path, [string] $Label = 'PowerShell bootstrap')
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "$Label was not downloaded: $Path" }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-AkLanguageError -Key 'windows.windows_bootstrap.message_001' -Values @("$Label"; "$Path")) }
     $content = [IO.File]::ReadAllText($Path)
     $tokens = $null
     $parseErrors = $null
@@ -12,7 +12,7 @@ function Assert-AkPowerShellBootstrap {
     if (-not $valid) {
         $detail = if ($parseErrors.Count -gt 0) { ($parseErrors | ForEach-Object { "line {0}: {1}" -f $_.Extent.StartLineNumber, $_.Message }) -join '; ' } else { 'expected size/header/cmdletbinding/param markers were not present' }
         $rejected = Move-AkRejectedDownload -Path $Path -Reason ("$Label structural/AST validation failed: $detail")
-        throw "$Label failed structural/AST validation. Rejected file retained at: $rejected"
+        throw (New-AkLanguageError -Key 'windows.windows_bootstrap.message_002' -Values @("$Label"; "$rejected"))
     }
 }
 
@@ -160,7 +160,7 @@ function Ensure-WindowsAppRuntime18 {
     # already present (warm re-run / already staged).
     try {
         if (Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.1.8' -ErrorAction SilentlyContinue | Select-Object -First 1) {
-            Write-Info 'Windows App Runtime 1.8 already present; skipping.'
+            Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_003')
             return
         }
     } catch {}
@@ -170,19 +170,19 @@ function Ensure-WindowsAppRuntime18 {
     New-Item -ItemType Directory -Path $downloadRoot -Force | Out-Null
     $installer = Join-Path $downloadRoot ("WindowsAppRuntimeInstall-1.8.$arch.exe")
     try {
-        Write-Info 'Installing the Windows App Runtime 1.8 framework the App Installer bundle depends on.'
+        Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_004')
         Invoke-AkDownload -Uri $uri -OutFile $installer -Label 'Windows App Runtime 1.8' -Verify exe -MinimumBytes 1MB
         $runtimeExitCode = Invoke-AkInstaller -FilePath $installer -ArgumentList @('--quiet') -Network -Note 'Installing Windows App Runtime 1.8 (App Installer dependency).'
-        if ($runtimeExitCode -notin @(0, 3010)) { throw "Windows App Runtime installer failed with exit code $runtimeExitCode. Review: $script:LastCommandLogPath" }
+        if ($runtimeExitCode -notin @(0, 3010)) { throw (New-AkLanguageError -Key 'windows.windows_bootstrap.message_005' -Values @("$runtimeExitCode"; "$script:LastCommandLogPath")) }
         $script:WindowsAppRuntimeInstallerPath = $installer
     } catch {
-        Write-Warn "Windows App Runtime 1.8 install did not complete (continuing; registration/bundle may still work): $($_.Exception.Message)"
+        Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_006' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
     }
 }
 
 function Register-AppInstaller {
-    Assert-ExternalAllowed 'register App Installer package alias'
-    Write-Info 'Enabling winget by registering the App Installer package (works in a warm sandbox):'
+    Assert-ExternalAllowed (New-AkLanguageText -Key 'windows.windows_bootstrap.extra_012')
+    Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_007')
     Write-Info '  Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe'
     Write-AkPackageInventory -Label 'before App Installer registration'
     try {
@@ -191,7 +191,7 @@ function Register-AppInstaller {
         if (Wait-ForWinget) { return $true }
     } catch {
         Add-AkAppxFailureEvidence -ErrorRecord $_
-        Write-Warn "App Installer registration by family name did not complete: $($_.Exception.Message)"
+        Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_009' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
         Write-AkPackageInventory -Label 'after failed App Installer family registration'
     }
 
@@ -207,7 +207,7 @@ function Register-AppInstaller {
         }
     } catch {
         Add-AkAppxFailureEvidence -ErrorRecord $_
-        Write-Warn "App Installer manifest registration did not complete: $($_.Exception.Message)"
+        Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_010' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
         Write-AkPackageInventory -Label 'after failed App Installer manifest registration'
     }
     return $false
@@ -216,7 +216,7 @@ function Register-AppInstaller {
 function Invoke-WinGetRepair {
     Assert-NetworkAllowed 'Repair-WinGetPackageManager'
     Assert-ExternalAllowed 'Repair-WinGetPackageManager'
-    Write-Info 'Trying Microsoft.WinGet.Client Repair-WinGetPackageManager.'
+    Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_011')
     try {
         Install-PackageProvider -Name NuGet -Force -Scope CurrentUser -ErrorAction Stop | Out-Null
         try { Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -ErrorAction SilentlyContinue } catch {}
@@ -227,7 +227,7 @@ function Invoke-WinGetRepair {
             & $repairCommand -ErrorAction Stop
         } catch {
             if (Test-IsAdmin) {
-                Write-Warn "Current-user repair failed; trying all-users repair: $($_.Exception.Message)"
+                Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_012' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
                 & $repairCommand -AllUsers -ErrorAction Stop
             } else {
                 throw
@@ -236,20 +236,20 @@ function Invoke-WinGetRepair {
         Update-ProcessPath
         if (Test-WingetNow) { return $true }
     } catch {
-        Write-Warn "Repair-WinGetPackageManager did not complete: $($_.Exception.Message)"
+        Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_013' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
     }
     return $false
 }
 
 function Get-LatestWinGetBundleUri {
     # SC-style: the App Installer bundle from the latest winget-cli release, aka.ms/getwinget fallback.
-    Assert-NetworkAllowed 'WinGet latest release lookup'
+    Assert-NetworkAllowed (New-AkLanguageText -Key 'windows.windows_bootstrap.extra_020')
     try {
         $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -Headers @{ 'User-Agent' = 'AgentKaizenInstaller' } -ErrorAction Stop
         $bundle = $release.assets | Where-Object { $_.name -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle' } | Select-Object -First 1
         if ($bundle -and $bundle.browser_download_url) { return $bundle.browser_download_url }
     } catch {
-        Write-Warn "Could not query latest winget release: $($_.Exception.Message)"
+        Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_014' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
     }
     return 'https://aka.ms/getwinget'
 }
@@ -259,8 +259,8 @@ function Install-WinGetDirect {
     # download the Desktop VCLibs + UI.Xaml deps and the App Installer bundle, install the deps
     # best-effort (soft-fail), then the bundle. This runs only when registration + Repair both fail;
     # in a warm sandbox the App Installer may already be present, so registration alone can work.
-    Assert-NetworkAllowed 'direct App Installer package download'
-    Assert-ExternalAllowed 'direct App Installer package install'
+    Assert-NetworkAllowed (New-AkLanguageText -Key 'windows.windows_bootstrap.extra_023')
+    Assert-ExternalAllowed (New-AkLanguageText -Key 'windows.windows_bootstrap.extra_024')
     $downloadRoot = Join-Path $script:WorkRoot 'downloads\winget'
     New-Item -ItemType Directory -Path $downloadRoot -Force | Out-Null
     Write-AkPackageInventory -Label 'before direct WinGet/App Installer bootstrap'
@@ -286,18 +286,18 @@ function Install-WinGetDirect {
         foreach ($dep in $deps) {
             try {
                 if (Get-AppxPackage -Name $dep.Name -ErrorAction SilentlyContinue | Select-Object -First 1) {
-                    Write-Info ("Dependency already present: {0}" -f $dep.Name); continue
+                    Write-Info ((Get-AkWord -Key 'windows.windows_bootstrap.message_015') -f $dep.Name); continue
                 }
-                Write-Info "Installing dependency: $(Split-Path -Leaf $dep.Path)"
+                Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_016' -Values @("$(Split-Path -Leaf $dep.Path)"))
                 Add-AppxPackage -Path $dep.Path -ForceApplicationShutdown -ErrorAction Stop | Out-Null
             } catch {
-                Write-Warn "Dependency install skipped or already satisfied: $($_.Exception.Message)"
+                Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_017' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
             }
         }
         if (Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller' -ErrorAction SilentlyContinue | Select-Object -First 1) {
-            Write-Info 'App Installer bundle already present; registering only.'
+            Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_018')
         } else {
-            Write-Info 'Installing Microsoft Desktop App Installer / WinGet bundle...'
+            Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_019')
             Add-AppxPackage -Path $bundlePath -ForceApplicationShutdown -ErrorAction Stop | Out-Null
         }
         try { Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction SilentlyContinue } catch {}
@@ -317,17 +317,17 @@ function Write-WingetUnavailable {
     try { $appInstaller = Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
     Write-AkPackageInventory -Label 'winget unavailable final state'
     if ($appInstaller -and -not (Test-WingetNow)) {
-        Write-Warn 'App Installer is installed, but winget.exe is not callable in this terminal yet.'
-        Write-Info 'winget may work from a fresh terminal (or after a Windows Sandbox session restart).'
+        Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_020')
+        Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_021')
     }
-    Write-Warn 'Continuing without winget. Git and Python will be installed by direct download if missing.'
+    Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_022')
 }
 
 function Ensure-Winget {
     $path = Find-Winget
     if ($path -and (Test-WingetNow $path)) {
         $script:Winget = $path
-        Write-Ok "winget available: $path"
+        Write-Ok (Get-AkWord -Key 'windows.windows_bootstrap.extra_031' -Values @("$path"))
         return
     }
     $script:Winget = $null
@@ -335,18 +335,18 @@ function Ensure-Winget {
     $script:WingetBootstrapAttempted = $true
 
     if ($NoNetwork -or $NoExternalActions) {
-        Write-Warn 'winget is not available and bootstrapping is blocked by installer safety mode.'
+        Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_023')
         Write-WingetUnavailable
         return
     }
 
-    Write-Info 'winget not found; attempting App Installer bootstrap (optional; Git and Python have direct-download fallbacks).'
+    Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_024')
     try {
         # First, the owner's proven Sandbox winget-enable command with no downloads. In a warm
         # sandbox (framework deps already staged) this alone enables winget.
         if (Register-AppInstaller) {
             $script:Winget = Find-Winget
-            Write-Ok "winget available: $script:Winget"
+            Write-Ok (Get-AkWord -Key 'windows.windows_bootstrap.extra_032' -Values @("$script:Winget"))
             return
         }
         # Registration failed because the current App Installer bundle's framework dependencies
@@ -355,25 +355,25 @@ function Ensure-Winget {
         Ensure-WindowsAppRuntime18
         if (Register-AppInstaller) {
             $script:Winget = Find-Winget
-            Write-Ok "winget available: $script:Winget"
+            Write-Ok (Get-AkWord -Key 'windows.windows_bootstrap.extra_033' -Values @("$script:Winget"))
             return
         }
         if (-not (Test-WindowsSandbox)) {
             if (Invoke-WinGetRepair) {
                 $script:Winget = Find-Winget
-                Write-Ok "winget available: $script:Winget"
+                Write-Ok (Get-AkWord -Key 'windows.windows_bootstrap.extra_034' -Values @("$script:Winget"))
                 return
             }
         } else {
-            Write-Info 'Windows Sandbox detected; skipping Repair-WinGetPackageManager (known 0x80070005 failure) and using direct packages.'
+            Write-Info (Get-AkWord -Key 'windows.windows_bootstrap.message_025')
         }
         if (Install-WinGetDirect) {
             $script:Winget = Find-Winget
-            Write-Ok "winget available: $script:Winget"
+            Write-Ok (Get-AkWord -Key 'windows.windows_bootstrap.extra_035' -Values @("$script:Winget"))
             return
         }
     } catch {
-        Write-Warn "winget bootstrap did not complete: $($_.Exception.Message)"
+        Write-Warn (Get-AkWord -Key 'windows.windows_bootstrap.message_026' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
     }
 
     Write-WingetUnavailable

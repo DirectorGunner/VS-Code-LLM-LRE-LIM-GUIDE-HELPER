@@ -1,0 +1,155 @@
+# `tests/reprose`
+
+[Up: `tests`](../tests.md) · [Codebase wiki](../CODEBASE_WIKI.md)
+
+No package docstring says what this folder is for.
+
+## Files
+
+- `campaign_fixture.py`: The one helper that builds reprose campaigns for tests: both campaign anchors point inside the test's own folder, and so does the campaign database derived from them.
+- `campaign_lifecycle_support.py`: Shared helpers of the campaign lifecycle and campaign root tests: the scratch folder, the file readers and writer, the simulated link and other volume, the roots elsewhere, the initialized scratch project with its child environment, and the fixture whose anchors, campaign database and discovery sit in the scratch folder with one staged fixture skill.
+- `conformance_fixture.py`: A conformance campaign of its own for each test: a source tree, authored bytes for the Markdown files a test names, its own campaign database, and a scripted model caller.
+- `conformance_gui_fixture.py`: Native child for the conformance page's close: a monitor window whose conformance page runs an evidence capture closes while the capture is in hand.
+- `monitor_close_fixture.py`: Subprocess fixture exercising real Qt close with blocked work and managed child ownership.
+- `neutral_cleanup_runner.py`: Neutral EOF cleanup and surviving-descendant fixture; never invokes a provider.
+- `neutral_held_runner.py`: Neutral runner process for the scheduler process test: each task waits for its release file, then completes with a fixed rewrite of the fixture sentence; it never loads a model or a provider CLI.
+- `parenthetical_prose_support.py`: Shared setup of the parenthetical prose tests: the description, rewrite and declaration fixtures, and the base class whose rewrite check parses a document, patches its editable spans, renders the patched document and verifies the candidate, and whose protection check verifies that an immutable span refuses a patch.
+- `test_ai_controller_accounting.py`: Supervisor and runner calls land in the campaign's call rows through their own recording paths, and the controller report keeps them apart.
+- `test_annotated_declarations.py`: Annotated qualified definitions own their code bytes without consuming surrounding prose.
+- `test_background_interruption.py`: Interrupted native launches recover their exact jobs before any campaign work.
+- `test_background_startup.py`: Native Windows CLI children join the campaign database as controller rows bound to their launch, and can relaunch.
+- `test_bootstrap_refusal.py`: No-work evidence is explicit before the controller construction boundary.
+- `test_call_context.py`: Contextual critical-token false alarms and genuine invocation protection.
+- `test_campaign_bounds.py`: A joined controller's one run stops on its claim limit, a supervisor pause or refusal, a failed run or a stop request, and nothing starts it again; its row ends with the same stop reason as its end record.
+- `test_campaign_database.py`: The campaign database: every controller and worker of a campaign coordinates through its short transactions.
+- `test_campaign_launch.py`: Public launch routing, side-effect-free previews, and truthful controller outcomes.
+- `test_campaign_layout.py`: The campaign layout: one ID names a campaign-files folder and a work folder, and each maps to the other.
+- `test_campaign_lifecycle.py`: Create, rename and delete reprose campaigns through manage engines reprose, and the succession supervisor's creation through the same function.
+- `test_campaign_listing.py`: Campaign listing and search read the campaign database's rows with their stage and task counts, add the campaigns discovery finds without a row, and report inaccessible entries without hiding readable campaigns.
+- `test_campaign_roots.py`: The roots of a reprose campaign: the supervisor's campaigns root, the monitor window's campaign root, the source root and a project's data root.
+- `test_candidate_content.py`: Retain content refusals as evidence without staging an attempt file; a claimed task changes only through its row.
+- `test_child_admission.py`: Exercise detached children through the same service boundary as foreground launches.
+- `test_completion_reprocessing.py`: Reprocessing returns a finished, set-aside or skipped file's author task to ready and keeps its previous result as an event.
+- `test_conformance_application.py`: Conformance application: the owner's approval of a reviewed candidate for one target root, and the deployment it creates.
+- `test_conformance_campaign.py`: Conformance campaign: conformance as part of every campaign.
+- `test_conformance_clutter.py`: Conformance clutter: the export residue the engine removes itself.
+- `test_conformance_code_language.py`: Conformance code language: a fence that names no language takes the one a reader would take it to be in, from a shell session's prompts, a command-line tool's commands or the shell's environment lines, the one language or file name the text right before it names where the name labels the code, a whole JSON, XML or TOML document, the page's one labelled language or the language the documentation is about, the strongest evidence whose parser reads the code winning and a page or subject default holding only as a reader's does; and the engine's label repair that writes it.
+- `test_conformance_defects.py`: Conformance source defects and code classes: a long line of several statements and a comment that swallowed code, in C-family code or code with no language, digit members and split identifiers inside code, lost Python and YAML indentation, fences, runs of headings, table cells, HTML tables holding code, code merged into prose, broken links and retrieval corpora, and the class of each example, where a fragment, a transcript and pseudocode stand as what they are rather than failing a compile rule.
+- `test_conformance_gui.py`: Conformance page: the monitor's page for the conformance of the campaign the window shows, driven through its real widgets offscreen.
+- `test_conformance_naming.py`: Conformance naming: a path says what its file holds, so hash tokens and counters are refused, one stem may name different things in different folders, a folder name may recur in sibling branches but never in its own ancestor chain, not even as an ancestor's singular or plural by the content templates' English inflections, flattening a tree must not collide by case or by a file standing where a folder goes, names under ``references/`` are lowercase kebab case, and names, paths and depth keep to the owner's limits: 64 characters a name, 160 a path, and 4 folders in a single skill or 6 in a nested one.
+- `test_conformance_navigation.py`: Conformance navigation: the fragments a Markdown file answers to as GitHub derives them, where each destination points from its file, which local links a rewrite changes and which it never touches, where links point after their files move, split or lose a title, reference definitions rewritten and copied into an output that uses them, the links a source already breaks, and the candidate check: every link, image and definition resolves, a fragment names an anchor of its target, a catalog routes only below its owner, the skill root for a catalog directly in references and its area for a focused catalog, and every reference is reachable from its root's SKILL.md.
+- `test_conformance_pipeline.py`: Conformance pipeline: a campaign's conformance steps run as claimed tasks from the audit to the stage, with scripted model answers.
+- `test_conformance_provider.py`: Conformance model contract and provider: the three roles, each with its permanent instruction file, which the implementation digest covers, and its strict response schema: a decompose answer gives titles and no removals, a repair answer layout, label and content repairs without parts, and a review decision its fixes.
+- `test_conformance_review_fixes.py`: Conformance review fixes, with scripted model answers: each fix kind a rejection gives is checked in the review task and applied by the record step, the next round verifying the result, a split's new file losing the heading its filename repeats, a top fix taking the heading below a title the engine removed or below a first unit the engine removes whole, two top fixes taking two stacked headings, and a folder fix applying with its item's other fixes and a fix of a file in the area; an edit spanning two units, touching a link the engine rewrote or changing code, a heading or a link destination, or overlapping an earlier fix of its item, is refused in the review task and the item alone is asked again with the reasons; an item whose fixes bring a proposal finding, or a verification finding, is reverted and asked again with what became of its fixes, each reverted item with the finding on its own file; an accepted decision over unchanged operations carries over though a link in its file changed; and the review rounds stop at four.
+- `test_conformance_session.py`: Conformance session: the monitor's runner of one campaign's conformance operations.
+- `test_conformance_skill_profile.py`: Conformance skill profile: the files the profile writes for a skill and its checks on them.
+- `test_conformance_splitting.py`: Conformance splitting: the engine's split of a unit over the line limit that holds code.
+- `test_conformance_structure.py`: Conformance structure: physical line counting, the strict policy, the blocks that cover every byte of a Markdown file, front matter, fence closure, and the units that close blocks over their dependencies, with the parts of an oversized unit as its only legal cuts.
+- `test_conformance_templates.py`
+- `test_content_activation.py`: Catalog activation preserves evidence and refuses changed or live authority.
+- `test_content_catalog.py`: Strict definition validation and source ownership across catalog contexts.
+- `test_content_ranges.py`: Counterexamples for scoped templates, review boundaries, and source authority.
+- `test_content_repair_targets.py`: Canonical content refusals retain exact span targets before full-file assessment.
+- `test_content_runner_identity.py`: Both provider runners pin classification and retain incompatible bank evidence.
+- `test_content_templates.py`: Catalog extensibility and exact protection of mixed encoding data.
+- `test_context_forms.py`: List keys are no units, and a spelling kept verbatim survives a move of the words around it.
+- `test_controller_admission.py`: Controller admission, the worker budget, controller rows, effective settings and cleanup without external runners.
+- `test_controller_claim_guard.py`: Exercise claims beside supervisor reviews and stops, and the result sink's lock boundary, without providers.
+- `test_controller_commands.py`: The provider a runner command names, from its exact known entry points only, and the scheduler command's route through one direct controller, which closes before reporting success and cannot report success after a cleanup failure.
+- `test_controller_presence.py`: Read-only controller exit classification from rows, and live views that leave exited and ended controllers out.
+- `test_controller_readiness.py`: Prove the supervisor admits a controller before any worker starts, reviews file results in batches on its own thread without holding workers back, and shows as current on a controller row only while its process is proven.
+- `test_controller_terminology.py`: Controller vocabulary, controller records from event rows, and immutable launch-evidence decoding regressions.
+- `test_declaration_type_keywords.py`: Operator keywords are not declaration types; their genuine code uses stay protected.
+- `test_default_phrasings.py`: A parenthetical "defaults to X" names a default the way "the default is X" does.
+- `test_discovery.py`: Guarded discovery and picker-state fixtures; no provider or GUI processes are started.
+- `test_encoding_drift.py`: Encoding checks compare what a source holds by count, not by index: a rewording that moves a replacement character, a U+FEFF or a no-break space its source holds passes, while a patch that adds, drops or replaces one is refused, and a rendered document that loses its leading byte order mark or moves one to its start is refused.
+- `test_file_assessment.py`: File repair uses authenticated source assembly and current canonical findings.
+- `test_file_outcome_supervision.py`: A batched review sees each result's file task as the campaign database holds it, with the pass its next claim runs and its units accepted, flagged and set aside, and this controller's recent outcomes, within the provider's bounds, and its rule keeps file outcomes, flagged files among them, from pausing a controller.
+- `test_filler_boundaries.py`: Retain pristine simple indices without changing other filler boundaries.
+- `test_first_campaign_skill.py`: The succession works the first campaign's own staged skill first, whatever that skill is named.
+- `test_general_literals.py`: A short uppercase code keeps its version whole, and C++ stays a protected literal.
+- `test_historical_replay.py`: Exact packet-backed rejected replay without historical provenance upgrades.
+- `test_launch_reconciliation.py`: Launch previews and repeatable receipt recovery preserve exact ownership evidence, and a launched process is adopted by the controller row it joined.
+- `test_launcher_binding.py`: Detached-launch binding across the Windows virtual-environment redirector, and adoption of a launched process by the controller row it joined.
+- `test_launcher_interrupted.py`: Incomplete launch recovery requires intact startup evidence, native exits, and no controller row or provider call archive that belongs to the launch.
+- `test_launcher_job.py`: Native detached job lifetime, atomic creation, and read-only inspection tests.
+- `test_launcher_refusal.py`: Startup refusal recovery requires complete no-work evidence and live absence checks.
+- `test_launcher_transaction.py`: Abandoned startup cleanup authority and committed-work isolation.
+- `test_live_call_activity.py`: Provider lifecycle evidence counts exchanges independently of assigned tasks.
+- `test_modal_classes.py`: An active permission answers a "may", and one noun's need keeps its meaning between "required" and "needed"; a real modality change still warns.
+- `test_monitor_ai_controller.py`: Truthful model readiness, keyed by controller ID, stays separate from scheduler occupancy and ended controllers.
+- `test_monitor_call_counts.py`: The monitor's runner call total is the campaign's recorded runner calls, whatever its controllers and claims show, and a controller reads its calls in flight from its scheduler without holding its own lock.
+- `test_monitor_close.py`: User close must dismiss Qt immediately and bound the standalone process lifetime.
+- `test_monitor_read_failure.py`: Failed campaign reads keep current controller evidence, keyed by controller ID, without reviving old counts.
+- `test_monitor_settings.py`: Monitor options and history follow configuration, the settings display tells configured defaults from the settings controllers recorded on their rows, the controller view reads liveness and claims from the campaign database under the configured bounds, and the window's refresh, picker and label rules hold.
+- `test_monitor_spans.py`: Span progress comes only from the progress claimed tasks record, read through the controller view, and never shows a page as accepted.
+- `test_negation_idioms.py`: The "whether or not" idiom carries no negation; a real negation change still warns.
+- `test_negative_compounds.py`: Explicit negative prefixes retain their complements and spelling equivalence.
+- `test_nested_link_spans.py`: Source-selected labels must not expose nested Markdown as authorable text, and prose that holds a structure token an export left in it, such as an arrow written `-->`, keeps that token when reworded while no answer adds one.
+- `test_numeric_legend.py`: Numeric explanatory legends do not create synthetic function calls.
+- `test_operator_articles.py`: Protected separator identity survives an article before a technical term.
+- `test_parenthetical_declarators.py`: Parenthetical declarators and embedded C++ source stay protected while the prose around them stays editable: nested calls, expression arguments, nested declarators, formula-only series, the prepare-source gates, strict protection of complete declarations, unfinished heads, closed parentheses and historical syntax.
+- `test_parenthetical_prose.py`: Parenthetical prose stays editable without weakening C++ source protection.
+- `test_permission_voice.py`: A change of voice between "allow X to" and "X is allowed to" keeps the same permission.
+- `test_pragma_default.py`: Preserve pragma string arguments and distinguish bounded default explanations.
+- `test_preserved_repetition.py`: Repetition the source already holds is not candidate filler; added copies still are.
+- `test_prose_abbreviations.py`: Complete English abbreviations do not become dotted C++ identifiers.
+- `test_prose_eligibility.py`: Prose eligibility: only prose reaches the author.
+- `test_prose_punctuation.py`: Prose closing-parenthesis checks preserve technical atoms and visible label framing.
+- `test_provider_controller.py`: AI-supervisor wire settings, strict decisions over admission and batched reviews, archives, call rows, lifecycle, and failure cleanup.
+- `test_provider_executable.py`: Claude discovery handles stale shells without changing process or saved PATH.
+- `test_provider_interruption.py`: Provider cleanup keeps drained output on the original interruption.
+- `test_provider_role_settings.py`: Keep provider invocation and child environments bound to runner settings.
+- `test_punctuation_submission.py`: Full-unit punctuation rejection reaches prelint and final verification.
+- `test_recovery_action.py`: Public launch recovery checks and repairs never admit model work.
+- `test_reference_prose.py`: Qualified reference prose must not waive real calls, tokens or source ownership.
+- `test_repair_findings.py`: Repair attribution retains canonical grouped findings and document fallback.
+- `test_replay_recovery.py`: Replay finished task rows and retained rejections without hiding current verifier failures.
+- `test_runner_archive_interruption.py`: Keep returned provider bytes when final-answer reading is interrupted.
+- `test_runner_characters.py`: Runner prechecks use the canonical source-specific character repertoire.
+- `test_runner_cleanup.py`: Normal EOF cleanup preserves abort bounds and independent process-tree proof.
+- `test_runner_launch.py`: Built-in invocation and executable help without model calls or live campaign writes.
+- `test_runner_prelint.py`: Local repair checks defer scoped semantics to authenticated submission checks.
+- `test_runtime_settings.py`: Runner and worker budget configuration checks without provider execution.
+- `test_scheduler_processes.py`: Run the database scheduler with two real neutral runner processes: a stop request on the controller's row drains the files in flight, a failing result sink drains the run and surfaces after the workers settle, and every runner client's cleanup is proven.
+- `test_semantic_recasts.py`: Guard bounded semantic recasts against loss of constraints.
+- `test_semantic_units.py`: Semantic unit checks retain protected identity and classification scope.
+- `test_session_archive.py`: Campaign call storage with synthetic bytes; no provider or authentication calls.
+- `test_settings.py`: Focused configuration and runner-override tests with no provider execution.
+- `test_stop_idle.py`: Accept only the native idle sentinel without relaxing process-table validity.
+- `test_supervision_policy.py`: The adaptive supervisor's first increment: its policy facts, the decision's guidance and retirements, the quiet batch, the guidance a packet carries and the runner renders, the retirement of a file in the campaign database, and the scheduler's dead-end stop, each proved on the fixture campaign without a provider.
+- `test_supervisor_settings.py`: Validate provider-specific supervisor defaults and bounded relaunch without a provider.
+- `test_table_deprecation.py`: Explicit deprecation notices are prose; table-spanning C++ remains protected.
+- `test_table_queue_prose.py`: Only the complete witnessed queue description is exempt from comma overflow.
+- `test_table_value_clause.py`: Recognize complete value-description clauses without waiving table code.
+- `test_template_authoring.py`: Template-only eligibility and source-bound authoring preserve independent gates.
+- `test_template_generality.py`: Classification follows document syntax across publishers, paths, and library symbols.
+- `test_timestamp_filler.py`: Preserved colon numeric shapes are not repetition; corrupted prose still is.
+- `test_two_passes.py`: The two passes over a file's units: pass one keeps every accepted unit and flags the refused ones without a retry, fresh files are claimed before pass-two files, pass two answers the flagged units alone, a unit refused again with the same codes is set aside and the task with it, final until reprocessed, and the units are counted in the database, the status and the listing.
+- `test_unit_runners.py`: Both transports consume authenticated units; grouped repair and bank reuse stay exact.
+- `test_write_containment.py`: Every reprose writer refuses a location outside an allocated folder of its anchor before its first write.
+
+## Calls into other folders, as caller and callee pairs
+
+- [`kaizen_components/reprose_engine/database`](../kaizen_components/reprose_engine/database.md): 337
+- [`kaizen_components/reprose_engine/verification`](../kaizen_components/reprose_engine/verification.md): 202
+- [`kaizen_components/reprose_engine/controllers`](../kaizen_components/reprose_engine/controllers.md): 159
+- [`kaizen_components/reprose_engine/conformance`](../kaizen_components/reprose_engine/conformance.md): 157
+- [`kaizen_components/reprose_engine/markdown`](../kaizen_components/reprose_engine/markdown.md): 148
+- [`kaizen_components/reprose_engine/monitor`](../kaizen_components/reprose_engine/monitor.md): 117
+- [`kaizen_components/reprose_engine`](../kaizen_components/reprose_engine.md): 100
+- [`kaizen_components/reprose_engine/classification`](../kaizen_components/reprose_engine/classification.md): 82
+- [`kaizen_components/reprose_engine/campaign`](../kaizen_components/reprose_engine/campaign.md): 80
+- [`kaizen_components/reprose_engine/runners`](../kaizen_components/reprose_engine/runners.md): 69
+- [`kaizen_components/reprose_engine/coordination`](../kaizen_components/reprose_engine/coordination.md): 61
+- [`kaizen_components/reprose_engine/analysis`](../kaizen_components/reprose_engine/analysis.md): 41
+- [`kaizen_components`](../kaizen_components.md): 40
+- [`kaizen_components/manage`](../kaizen_components/manage.md): 12
+- [`kaizen_components/savmi`](../kaizen_components/savmi.md): 10
+- [`kaizen_components/savmi/catalogue`](../kaizen_components/savmi/catalogue.md): 8
+- [`kaizen_components/orchestration`](../kaizen_components/orchestration.md): 1
+- [`tests`](../tests.md): 1
+
+## Calls from other folders, as caller and callee pairs
+
+- [`tests/records`](records.md): 1

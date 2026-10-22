@@ -9,10 +9,10 @@
 # Redirect the multi-GB HuggingFace weight cache out of the repo via HF_HOME (see setup/PYTORCH.md).
 #
 # All of these power OPT-IN, advisory, GPU-first backends (defaults sized for a 12 GB GPU):
-#   - sentence-transformers: embeddings + the semantic chunker AND the cross-encoder reranker (E4 --rerank).
+#   - sentence-transformers: embeddings + the semantic chunker AND the cross-encoder reranker (KAIZEN_RERANK_BACKEND=sentence-transformers).
 #   - transformers + accelerate: the in-process transformers text backend (KAIZEN_TEXT_BACKEND=transformers)
-#     for B2/B4. The lighter path for the 9B default is its GGUF Q4_K_M via Ollama.
-#   - gliner2: the advisory GLiNER2 PII scanner (B5); it augments, never replaces, the regex redaction gate.
+#     for advisory text and the advisory judge. The lighter path for the 9B default is its GGUF Q4_K_M via Ollama.
+#   - gliner2: the advisory GLiNER2 PII scanner (verify audit pii_scan); it augments, never replaces, the regex redaction gate.
 # Exact opt-in pins are refreshed together after PyPI version, compatibility, and OSV checks.
 sentence-transformers==5.6.0
 transformers==5.14.1

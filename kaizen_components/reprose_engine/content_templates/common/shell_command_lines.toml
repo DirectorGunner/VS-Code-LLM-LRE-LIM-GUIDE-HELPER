@@ -1,0 +1,179 @@
+schema_version = 1
+
+[[rules]]
+id = "common.shell.prompt_line"
+revision = 1
+description = "Preserve a whole line that is a command after a shell prompt."
+rationale = "A dollar sign, PowerShell or drive prompt before a command marks a typed command, whatever it runs."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:\$|PS(?:[ \t][^>\r\n]*)?>|[A-Za-z]:\\[^>\r\n]*>)[ \t]+
+(?:[a-z][a-z0-9._+-]*|\.{1,2}[\\/][^\s]+|~/[^\s]+|[A-Z][a-z]+-[A-Z][A-Za-z0-9]+)(?:[ \t]+[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "shell.command"
+reason = "The prompt, command and arguments must remain exact."
+[[rules.fixtures]]
+name = "posix"
+input = "$ tool install --save-dev formatter"
+protected = ["$ tool install --save-dev formatter"]
+[[rules.fixtures]]
+name = "powershell"
+input = 'PS C:\work> Get-ChildItem -Force'
+protected = ['PS C:\work> Get-ChildItem -Force']
+[[rules.fixtures]]
+name = "drive"
+input = 'C:\work> dir /s'
+protected = ['C:\work> dir /s']
+[[rules.fixtures]]
+name = "mixed"
+input = "Type $ tool test in the terminal."
+protected = []
+rewrite = ["Type $ tool test in the terminal."]
+[[rules.fixtures]]
+name = "price"
+input = "$5 per month covers the plan."
+protected = []
+rewrite = ["$5 per month covers the plan."]
+[[rules.fixtures]]
+name = "narrative"
+input = "PS: remember to save first."
+protected = []
+rewrite = ["PS: remember to save first."]
+
+[[rules]]
+id = "common.shell.powershell_parameters"
+revision = 1
+description = "Preserve a PowerShell command and its parameters inside prose."
+rationale = "A verb-noun command followed by dash parameters is command syntax, whatever the command does."
+[rules.scope]
+containers = ["inline", "line", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![\w-])[A-Z][a-z]+-[A-Z][A-Za-z0-9]+
+(?:[ \t]+-[A-Za-z][A-Za-z0-9]*
+   (?::(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s|;,]+)
+   |[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\$[A-Za-z_][\w:]*|[A-Z][\w.:\\/*-]*|[^\s|;,A-Za-z"'-][^\s|;,]*
+            |[a-z][\w-]*[^\s|;,A-Za-z-][^\s|;,]*)
+   )?
+)+
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "shell.command"
+reason = "The command name, parameter names and values must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = 'Run Get-ChildItem -Path C:\Temp -Recurse to list every file.'
+protected = ['Get-ChildItem -Path C:\Temp -Recurse']
+rewrite = ["to list every file."]
+[[rules.fixtures]]
+name = "quoted_and_variable"
+input = 'Set-ItemProperty -Name "Display Name" -Value $true and continue.'
+protected = ['Set-ItemProperty -Name "Display Name" -Value $true']
+rewrite = ["and continue."]
+[[rules.fixtures]]
+name = "bare_name"
+input = "Use Set-Location to move between folders."
+protected = []
+rewrite = ["Use Set-Location to move between folders."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Read the Get-Started guide before you begin."
+protected = []
+rewrite = ["Read the Get-Started guide before you begin."]
+
+[[rules]]
+id = "common.shell.command_chain"
+revision = 1
+description = "Preserve a whole line of commands joined by pipes or conditional operators."
+rationale = "Lowercase or verb-noun commands joined by a pipe, && or || form a command line, whatever they run."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:[a-z][a-z0-9._+-]*|[A-Z][a-z]+-[A-Z][A-Za-z0-9]+)(?:[ \t][^|&;\r\n]*)?+
+(?:(?:\|\||&&|\|)[ \t]*(?:[a-z][a-z0-9._+-]*|[A-Z][a-z]+-[A-Z][A-Za-z0-9]+)(?:[ \t][^|&;\r\n]*)?+)++
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "shell.command"
+reason = "Each command, its arguments and the operators between them must remain exact."
+[[rules.fixtures]]
+name = "pipeline"
+input = "cat build.log | grep error | sort -u"
+protected = ["cat build.log | grep error | sort -u"]
+[[rules.fixtures]]
+name = "conditional"
+input = "make && make install"
+protected = ["make && make install"]
+[[rules.fixtures]]
+name = "verb_noun"
+input = "Get-Process | Sort-Object CPU"
+protected = ["Get-Process | Sort-Object CPU"]
+[[rules.fixtures]]
+name = "mixed"
+input = "Pipe the log: cat build.log | grep error"
+protected = []
+rewrite = ["Pipe the log: cat build.log | grep error"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Read the log | then decide what to fix."
+protected = []
+rewrite = ["Read the log | then decide what to fix."]
+
+[[rules]]
+id = "common.shell.environment_assignment"
+revision = 1
+description = "Preserve a whole line that sets an environment variable."
+rationale = "An export, a set or a PowerShell environment assignment configures the shell, whatever the variable."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+(?:export[ \t]+[A-Za-z_][A-Za-z0-9_]*=(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s]*)
+|set[ \t]+"?[A-Za-z_][A-Za-z0-9_]*=[^\r\n]*
+|\$env:[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*[^\r\n]+)
+[ \t]*
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "shell.environment"
+reason = "The variable name and its value must remain exact."
+[[rules.fixtures]]
+name = "export"
+input = 'export PATH="$HOME/bin:$PATH"'
+protected = ['export PATH="$HOME/bin:$PATH"']
+[[rules.fixtures]]
+name = "set"
+input = "set BUILD_MODE=release"
+protected = ["set BUILD_MODE=release"]
+[[rules.fixtures]]
+name = "powershell"
+input = '$env:APP_MODE = "release"'
+protected = ['$env:APP_MODE = "release"']
+[[rules.fixtures]]
+name = "mixed"
+input = "export PATH=/opt/bin before running the tool"
+protected = []
+rewrite = ["export PATH=/opt/bin before running the tool"]
+[[rules.fixtures]]
+name = "narrative"
+input = "set the value before you start"
+protected = []
+rewrite = ["set the value before you start"]

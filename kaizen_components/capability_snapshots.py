@@ -1,39 +1,39 @@
-"""ARC-039 durable capability snapshot store (daemon-internal, not a CLI record op).
+"""Durable capability snapshot store (daemon-internal, not a CLI record op).
 
 Capability discovery is expensive (a Claude worker probe alone can spend ~135s on SDK init plus six 5s
 feature probes). Re-running it on every ``Discover providers`` click blocks the composer and mints a
 phantom ``ar_*`` run. This module persists each engine's exact capability wire object to the
 ``capability_snapshots`` table so ``session/capabilities`` without refresh serves the last-good snapshot
-INSTANTLY (ARC-039), while background revalidation diffs against the persisted rows (ARC-040).
+INSTANTLY, while background revalidation diffs against the persisted rows.
 
-One row per ``(workspace_root, engine_id)``; the reserved ``provider_targets`` key stores one validated
-public exact-target envelope without adding another table:
-- ``snapshot_json``          -- the exact public engine wire object or validated target envelope.
-- ``endpoint_config_hash``   -- the endpoint identity the probe observed (lets a full probe short-circuit
+One row per ``(workspace_root, engine_id)``, the root in its stored form (``normalize_workspace_root``), so a
+workspace handed over under either drive-letter casing meets one row and no row holds an absolute path; the reserved
+``provider_targets`` key stores one validated public exact-target envelope without adding another table:
+- ``snapshot_json``: the exact public engine wire object or validated target envelope.
+- ``endpoint_config_hash``: the endpoint identity the probe observed (lets a full probe short-circuit
                                 its forced catalog refresh when the endpoint is unchanged).
-- ``probed_at``              -- the UTC instant the probe completed (surfaces staleness in the wire shape).
+- ``probed_at``: the UTC instant the probe completed (surfaces staleness in the wire shape).
 
 Writes are per-engine (``upsert_snapshot``) so one slow engine never blocks persisting the others. This
-is a rebuildable derived cache, not history: an upsert REPLACES the row. The retained legacy
-``is_test`` marker is read-excluded and rejects new test writes.
+is a rebuildable derived cache, not history: an upsert REPLACES the row.
 """
 
 from __future__ import annotations
 
+from kaizen_components.json_text import json_text
+from kaizen_components import message_display as display
+
 import json
 import re
+from pathlib import Path
 from typing import Any, Mapping
 
 from .db import now, read_retry, write_tx
 from .db_schema import MIGRATION_ID, SCHEMA_VERSION
 from .hashing import utc_text_hash
+from .model_availability import RUNTIME_IDS
+from .paths import stored_path
 
-# A Windows drive-letter root (``D:\...`` or ``d:/...``). VS Code hands the workspace root over with either
-# drive-letter casing depending on how the window was opened, so a case-sensitive ``workspace_root`` key match
-# silently misses rows written under the other casing (gotcha g_20260722035221_985f161e34). The stored key is
-# casefolded on win32-style roots so a ``d:\`` activation still finds a ``D:\``-probed snapshot; POSIX roots
-# (case-sensitive filesystems) are left byte-exact.
-_WIN32_DRIVE_ROOT = re.compile(r"^[A-Za-z]:[\\/]")
 PROVIDER_TARGET_SNAPSHOT_ID = "provider_targets"
 PROVIDER_TARGET_SNAPSHOT_TYPE = "provider-target-catalog-v1"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -58,18 +58,37 @@ _TARGET_AVAILABILITY_STATES = frozenset({"available", "degraded", "unavailable"}
 _TARGET_MACHINE_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 _TARGET_STORAGE_KINDS = frozenset({"ollama_manifest", "gguf", "huggingface_snapshot"})
 _TARGET_MODEL_COMPATIBILITY = frozenset({"chat", "non_chat", "unknown"})
-_TARGET_MODEL_RUNTIME_IDS = frozenset({"ollama", "llama_cpp", "transformers", "vllm"})
+_TARGET_MODEL_RUNTIME_IDS = frozenset(RUNTIME_IDS)
 
 
 def normalize_workspace_root(workspace_root: str) -> str:
-    """Return the casing-normalized ``workspace_root`` match key (ARC-039).
-
-    Casefolds a Windows drive-letter root so ``d:\\repo`` and ``D:\\repo`` collapse to one key; a POSIX root
-    (case-sensitive) is returned unchanged. This is the KEY only -- the caller keeps the original text for
-    display. Idempotent, so re-normalizing a stored key is a no-op.
+    """Return the ``workspace_root`` key a row is written and read under: the stored form of the root, which
+    resolves the path first, so ``d:\\repo`` and ``D:\\repo`` meet one key and a root under no named folder is
+    refused. This is the KEY only, the caller keeps the original text for display. Idempotent, so normalizing a
+    stored key is a no-op.
     """
 
-    return workspace_root.casefold() if _WIN32_DRIVE_ROOT.match(workspace_root) else workspace_root
+    return stored_path(Path(workspace_root))
+
+
+def snapshot_content_hash(
+    workspace_root: str,
+    engine_id: str,
+    snapshot_json: str,
+    endpoint_config_hash: str | None,
+    probed_at: str,
+) -> str:
+    """The content hash of one row from its stored columns; the writer and the stored path migration share it."""
+
+    return utc_text_hash(
+        {
+            "workspace_root": workspace_root,
+            "engine_id": engine_id,
+            "snapshot": snapshot_json,
+            "endpoint_config_hash": endpoint_config_hash,
+            "probed_at": probed_at,
+        }
+    )
 
 
 def _bounded_text(value: Any, max_bytes: int = _TARGET_MAX_TEXT_BYTES) -> str | None:
@@ -308,7 +327,7 @@ def provider_target_snapshot(descriptors: Mapping[str, Any]) -> dict[str, Any] |
             return None
         targets.append(entry)
     envelope = {"type": PROVIDER_TARGET_SNAPSHOT_TYPE, "targets": targets}
-    if not targets or len(json.dumps(envelope, ensure_ascii=False).encode("utf-8")) > _TARGET_SNAPSHOT_MAX_BYTES:
+    if not targets or len(json_text(envelope).encode("utf-8")) > _TARGET_SNAPSHOT_MAX_BYTES:
         return None
     return envelope
 
@@ -317,7 +336,7 @@ def parse_provider_target_snapshot(value: Any) -> dict[str, dict[str, Any]] | No
     """Validate one persisted target envelope; malformed values stay isolated from engine snapshots."""
 
     try:
-        encoded_size = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+        encoded_size = len(json_text(value).encode("utf-8"))
     except (TypeError, ValueError):
         return None
     if encoded_size > _TARGET_SNAPSHOT_MAX_BYTES:
@@ -377,39 +396,27 @@ def _upsert_snapshot(
     *,
     endpoint_config_hash: str | None = None,
     probed_at: str | None = None,
-    test: bool = False,
 ) -> dict[str, Any]:
-    if test:
-        raise ValueError("legacy is_test writes are retired; use the retained tests table")
     stamped = probed_at or now()
-    # Casing normalization (ARC-039): the stored key is casefolded on a win32 drive-letter root so a later
-    # read under the other drive-letter casing still hits this row. The composite PK collapses to one row per
-    # (normalized_root, engine), so a re-probe under either casing REPLACES rather than duplicates.
+    # The composite PK collapses to one row per (stored root, engine), so a re-probe under either drive-letter
+    # casing REPLACES rather than duplicates.
     stored_root = normalize_workspace_root(workspace_root)
-    snapshot_json = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    content_hash = utc_text_hash(
-        {
-            "workspace_root": stored_root,
-            "engine_id": engine_id,
-            "snapshot": snapshot_json,
-            "endpoint_config_hash": endpoint_config_hash,
-            "probed_at": stamped,
-        }
-    )
+    snapshot_json = json_text(snapshot, sort_keys=True, separators=(",", ":"))
+    content_hash = snapshot_content_hash(stored_root, engine_id, snapshot_json, endpoint_config_hash, stamped)
     def op(conn: Any, _attempt: int) -> None:
         cursor = conn.execute(
             "INSERT INTO capability_snapshots "
-            "(workspace_root, engine_id, snapshot_json, endpoint_config_hash, probed_at, content_hash, is_test) "
-            "VALUES (?, ?, ?, ?, ?, ?, 0) "
+            "(workspace_root, engine_id, snapshot_json, endpoint_config_hash, probed_at, content_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(workspace_root, engine_id) DO UPDATE SET "
             "snapshot_json=excluded.snapshot_json, "
             "endpoint_config_hash=excluded.endpoint_config_hash, "
             "probed_at=excluded.probed_at, content_hash=excluded.content_hash "
-            "WHERE capability_snapshots.is_test = 0",
+            "",
             (stored_root, engine_id, snapshot_json, endpoint_config_hash, stamped, content_hash),
         )
         if getattr(cursor, "rowcount", 1) != 1:
-            raise ValueError("a retained legacy test snapshot occupies this identity")
+            raise display.exception(ValueError, 'core.manage.capability_store.occupied')
 
     write_tx(op)
     return {"probed_at": stamped, "content_hash": content_hash}
@@ -422,7 +429,6 @@ def upsert_snapshot(
     *,
     endpoint_config_hash: str | None = None,
     probed_at: str | None = None,
-    test: bool = False,
 ) -> dict[str, Any]:
     """Persist one non-reserved engine snapshot."""
 
@@ -434,7 +440,6 @@ def upsert_snapshot(
         snapshot,
         endpoint_config_hash=endpoint_config_hash,
         probed_at=probed_at,
-        test=test,
     )
 
 
@@ -443,7 +448,6 @@ def upsert_provider_target_snapshot(
     snapshot: Mapping[str, Any],
     *,
     probed_at: str | None = None,
-    test: bool = False,
 ) -> dict[str, Any]:
     """Persist one nonempty validated provider-target envelope."""
 
@@ -454,56 +458,41 @@ def upsert_provider_target_snapshot(
         PROVIDER_TARGET_SNAPSHOT_ID,
         snapshot,
         probed_at=probed_at,
-        test=test,
     )
 
 
 def read_snapshots(workspace_root: str) -> dict[str, dict[str, Any]]:
     """Return ``{engine_id: {"snapshot", "endpoint_config_hash", "probed_at"}}`` for a workspace.
 
-    Casing normalization (ARC-039): the query key is casefolded on a win32 drive-letter root so a ``d:\\``
-    activation still finds a ``D:\\``-probed row. Rows written before this normalization landed carry an
-    un-normalized (e.g. uppercase-drive) key; a one-time COLLATE NOCASE fallback matches them case-insensitively
-    so today's stored uppercase rows keep hydrating the composer until the next probe re-persists them normalized.
+    The query key is the stored form of the root, the key every row was written under, so a ``d:\\``
+    activation finds a ``D:\\``-probed row.
 
     A malformed persisted ``snapshot_json`` raises: callers must not mistake a corrupt cache row for
     an empty or partial successful catalog."""
 
     normalized = normalize_workspace_root(workspace_root)
 
-    def query(conn: Any, *, nocase: bool = False) -> list[tuple[Any, ...]]:
+    def query(conn: Any) -> list[tuple[Any, ...]]:
         identity = conn.execute(
             "SELECT schema_version, migration_id FROM schema_version WHERE id = 'current'"
         ).fetchone()
         if identity is None or identity[0] != SCHEMA_VERSION or identity[1] != MIGRATION_ID:
-            raise RuntimeError("capability snapshot schema identity mismatch")
+            raise display.exception(RuntimeError, 'core.manage.capability_store.schema')
         sql = (
             "SELECT engine_id, snapshot_json, endpoint_config_hash, probed_at "
-            "FROM capability_snapshots WHERE workspace_root = ? COLLATE NOCASE AND is_test = 0"
-            if nocase else
-            "SELECT engine_id, snapshot_json, endpoint_config_hash, probed_at "
-            "FROM capability_snapshots WHERE workspace_root = ? AND is_test = 0"
+            "FROM capability_snapshots WHERE workspace_root = ?"
         )
         return list(conn.execute(sql, (normalized,)).fetchall())
 
-    rows = read_retry(
-        lambda conn: query(conn)
-    )
-    if not rows and _WIN32_DRIVE_ROOT.match(workspace_root):
-        # A win32 root whose stored rows predate normalization (their key is not casefolded, e.g. an
-        # uppercase-drive ``D:\`` key). Match the normalized key case-insensitively so those legacy rows
-        # still resolve regardless of which drive-letter casing this activation opened under.
-        rows = read_retry(
-            lambda conn: query(conn, nocase=True)
-        )
+    rows = read_retry(query)
     result: dict[str, dict[str, Any]] = {}
     for engine_id, snapshot_json, endpoint_config_hash, probed_at in rows:
         try:
             snapshot = json.loads(snapshot_json)
         except (TypeError, ValueError) as error:
-            raise ValueError(f"persisted capability snapshot JSON is invalid for engine {engine_id}") from error
+            raise display.exception(ValueError, 'core.manage.capability_store.invalid', engine=display.capture(engine_id)) from error
         if not isinstance(snapshot, Mapping):
-            raise ValueError(f"persisted capability snapshot JSON is not an object for engine {engine_id}")
+            raise display.exception(ValueError, 'core.manage.capability_store.object', engine=display.capture(engine_id))
         result[str(engine_id)] = {
             "snapshot": dict(snapshot),
             "endpoint_config_hash": endpoint_config_hash,

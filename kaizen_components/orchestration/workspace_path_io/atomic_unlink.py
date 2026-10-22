@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ..workspace_path_support import (
+    FileIdentity,
+    StableRead,
     WorkspacePathError,
     _SHA256,
     _bound,
@@ -14,8 +18,13 @@ from ..workspace_path_support import (
     os,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.workspace_path_authority_shared import WorkspacePathAuthorityShared
+else:
+    WorkspacePathAuthorityShared = object
 
-class WorkspacePathAuthorityAtomicUnlinkPart:
+
+class WorkspacePathAuthorityAtomicUnlinkPart(WorkspacePathAuthorityShared):
 
     def _atomic_replace_posix(
         self,
@@ -63,6 +72,7 @@ class WorkspacePathAuthorityAtomicUnlinkPart:
                     raise WorkspacePathError("private atomic staging changed before rename")
                 self._require_expected(self._posix_identity_at(parent, target_name), expected)
                 if target is not None:
+                    assert expected_read is not None  # the target proof above required it
                     os.lseek(target, 0, os.SEEK_SET)
                     repeated_target = _read_fd(target, maximum)
                     if _identity(os.fstat(target)) != expected \
@@ -82,7 +92,7 @@ class WorkspacePathAuthorityAtomicUnlinkPart:
                     os.fsync(parent)
                 except OSError:
                     pass
-                return final
+                return source_identity
             except WorkspacePathError:
                 raise
             except OSError as error:
@@ -150,6 +160,7 @@ class WorkspacePathAuthorityAtomicUnlinkPart:
                     self._require_expected(self._windows_identity_at(destination), None)
                 else:
                     self._require_expected(self._windows.verify_file(target, destination), expected)
+                    assert expected_read is not None  # the target proof above required it
                     repeated_target = self._windows.read(target, maximum)
                     if hashlib.sha256(repeated_target).hexdigest() != expected_read.sha256:
                         raise WorkspacePathError("private atomic target changed before rename")
@@ -253,10 +264,5 @@ class WorkspacePathAuthorityAtomicUnlinkPart:
 
 
 __all__ = [
-    "FileIdentity",
-    "MAX_AUTHORITY_BYTES",
-    "StableRead",
-    "WorkspacePathAuthority",
-    "WorkspacePathError",
-    "WorkspaceProcessLock",
+    "WorkspacePathAuthorityAtomicUnlinkPart",
 ]

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Iterable, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
 from ..artifact_cache_support import (
     ARTIFACT_KINDS,
     ARTIFACT_ORIGINS,
@@ -23,22 +26,28 @@ from ..artifact_cache_support import (
     timezone,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.artifact_cache_shared import ArtifactCacheShared
+else:
+    ArtifactCacheShared = object
 
-class ArtifactCacheStoreAndRead:
+
+class ArtifactCacheStoreAndRead(ArtifactCacheShared):
 
     _IO_LOCK = threading.RLock()
     _CLEANUP_LOCK = threading.Lock()
 
     def __init__(
         self,
-        workspace_root: str | Path,
+        data_root: str | Path,
         *,
         logger: Callable[[str], None] | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        """Workspace_root` resolution; injected `logger`/`clock`; asserts (does not create) cache root."""
-        self.workspace_root = Path(workspace_root).resolve()
-        self.cache_root = self.workspace_root / _CACHE_RELATIVE
+        """`data_root` is the project data root whose runtime folder holds the cache, never the source workspace;
+        injected `logger`/`clock`; asserts (does not create) the cache root."""
+        self.data_root = Path(data_root).resolve()
+        self.cache_root = self.data_root / _CACHE_RELATIVE
         self._logger = logger or (lambda _message: None)
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._assert_cache_root(create=False)
@@ -57,9 +66,9 @@ class ArtifactCacheStoreAndRead:
             return False
 
     def _assert_cache_root(self, *, create: bool) -> None:
-        current = self.workspace_root
+        current = self.data_root
         if self._is_reparse(current):
-            raise ArtifactCacheError("DENIED_ARTIFACT_PATH", "workspace root is a reparse point")
+            raise ArtifactCacheError("DENIED_ARTIFACT_PATH", "data root is a reparse point")
         for component in _CACHE_RELATIVE.parts:
             current = current / component
             if current.exists():
@@ -76,9 +85,9 @@ class ArtifactCacheStoreAndRead:
                 break
         if self.cache_root.exists():
             try:
-                self.cache_root.resolve(strict=True).relative_to(self.workspace_root)
+                self.cache_root.resolve(strict=True).relative_to(self.data_root)
             except (OSError, ValueError):
-                raise ArtifactCacheError("DENIED_ARTIFACT_PATH", "cache escapes workspace") from None
+                raise ArtifactCacheError("DENIED_ARTIFACT_PATH", "cache escapes the data root") from None
 
     def kind_root(self, kind: str, *, create: bool = False) -> Path:
         """Validated `{kind}/sha256` root; `create` semantics; raises DENIED_ARTIFACT_KIND/PATH/WRITE."""
@@ -172,7 +181,7 @@ class ArtifactCacheStoreAndRead:
                 pass
 
     def _write_sidecar(self, path: Path, value: Mapping[str, Any], scope_id: Any, root: Path) -> None:
-        encoded = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        encoded = json_text(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
         self._atomic_bytes(path, encoded, scope_id, root)
 
     def store(
@@ -303,7 +312,7 @@ class ArtifactCacheStoreAndRead:
                                 path.unlink()
                         else:
                             self._atomic_bytes(path, original, scope_id, root)
-                    except Exception:  # noqa: BLE001 -- surface rollback uncertainty, not the write error
+                    except Exception:  # noqa: BLE001 (surface rollback uncertainty, not the write error)
                         rollback_failed = True
                 if rollback_failed:
                     raise ArtifactCacheError(

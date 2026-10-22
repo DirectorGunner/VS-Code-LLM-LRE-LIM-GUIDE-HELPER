@@ -1,0 +1,10 @@
+# kaizen-language-pack {"kind":"language_pack","language":"english","schema_version":1,"role":"messages"}
+choice.confirm.long	yes
+choice.confirm.short	y
+choice.confirm_accent.long	yes
+choice.extension.copy	copy
+choice.extension.link	link
+choice.mode.external	external
+choice.mode.managed	managed
+choice.mode.skip	skip
+choice.selection.all	all

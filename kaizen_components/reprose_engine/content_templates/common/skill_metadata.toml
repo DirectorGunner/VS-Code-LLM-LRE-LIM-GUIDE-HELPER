@@ -1,0 +1,5 @@
+schema_version = 1
+
+[words."common.skill_metadata.retired"]
+description = "Metadata keys excluded by the selected skill conformance format."
+values = ["covers"]

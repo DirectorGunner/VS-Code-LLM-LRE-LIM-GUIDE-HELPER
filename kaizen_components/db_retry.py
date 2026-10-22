@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+from kaizen_components.denial_display import attach_denial
+
 import re
 import time
 from typing import Any, Callable
 
 from .denials import KaizenDenied
+from .paths import shown_error
 
 
 ATTEMPTS = 6
@@ -15,14 +19,14 @@ TOTAL_SECONDS = 4.0
 
 def is_retryable(error: BaseException) -> bool:
     # A KaizenDenied is a deliberate, structured denial (validation, a completion gate, not-found) --
-    # never a transient DB fault -- so it must propagate immediately even when raised INSIDE a
+    # never a transient DB fault, so it must propagate immediately even when raised INSIDE a
     # write_tx op. Short-circuit before the message heuristic below, whose substring match would
     # otherwise mis-catch a denial whose payload merely contains a trigger word (e.g. "blocking").
     """Returns False for KaizenDenied (deliberate denial), else True iff the lowercased message contains a transient-fault token (conflict/busy/snapshot/lock). Has inline comments but no docstring."""
     if isinstance(error, KaizenDenied):
         return False
     # "lock" covers turso's Windows file-lock contention ("Locking error: Failed locking
-    # file ... (os error 33)") and SQLite's "database is locked" — both transient under
+    # file ... (os error 33)") and SQLite's "database is locked", both transient under
     # concurrent processes and exactly what the backoff budget exists to absorb.
     msg = str(error).lower()
     return re.search(r"\b(?:conflict|busy|snapshot|lock(?:ed|ing)?)\b", msg) is not None
@@ -44,7 +48,8 @@ def rollback_quietly(conn: Any) -> None:
         pass
 
 
-def with_retry(connect: Callable[[], Any], operation: Callable[[Any, int], Any]) -> Any:
+def with_retry(connect: Callable[[], Any], operation: Callable[[Any, int], Any], *,
+               failure_cleanup: Callable[[Any, Exception], None] | None = None) -> Any:
     (
         """Public contract: opens a FRESH conn per attempt via `connect`, runs `operation(conn, attempt)` """
         """inside BEGIN IMMEDIATE/COMMIT, rolls back + closes on failure, retries only when `is_retryable`, """
@@ -63,24 +68,28 @@ def with_retry(connect: Callable[[], Any], operation: Callable[[Any, int], Any])
             conn.execute("COMMIT")
             return result
         except Exception as error:
-            rollback_quietly(conn)
+            try:
+                if failure_cleanup is not None:
+                    failure_cleanup(conn, error)
+            finally:
+                rollback_quietly(conn)
             if not is_retryable(error):
                 raise
-            errors.append(str(error))
+            errors.append(shown_error(error))
             if attempt == ATTEMPTS:
-                raise KaizenDenied(
+                raise attach_denial(KaizenDenied(
                     "DENIED_DB_WRITE_RETRY_EXHAUSTED",
                     {
                         "attempts": ATTEMPTS,
                         "elapsed_ms": int((time.monotonic() - started) * 1000),
-                        "reason": str(error),
+                        "reason": shown_error(error),
                         "retryable": True,
                         "required_action": (
-                            "standby for user or retry the same command later; do not rewrite schema"
+                            word('core.manage.storage.retry_exhausted')
                         ),
                         "errors": errors,
                     },
-                ) from error
+                ), reason=getattr(error, '_kaizen_message', None)) from error
         finally:
             conn.close()
         # Connection is closed by the finally above before we back off, so the handle is

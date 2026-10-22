@@ -2,8 +2,8 @@
 
 step_preflight() {
   printf 'DEVROOT: %s\n' "$DEVROOT"
-  printf 'Source : %s\n' "$REPO_URL"
-  [ -z "$REF" ] || printf 'Ref    : %s\n' "$REF"
+  printf "$(ak_word 'posix.repository.message_002')" "$REPO_URL"
+  [ -z "$REF" ] || printf "$(ak_word 'posix.repository.message_003')" "$REF"
 }
 
 step_prereqs() {
@@ -15,14 +15,14 @@ step_prereqs() {
     printf 'git    : %s\n' "$(git --version)"
     printf 'python : %s\n' "$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')"
   else
-    [ -n "$PKG" ] || manual_prereqs "no supported package manager"
+    [ -n "$PKG" ] || manual_prereqs "$(ak_word 'posix.repository.message_006')"
     install_pkgs
     if [ "$PKG" = "brew" ] && ! have git; then
       [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
       [ -x /usr/local/bin/brew ] && eval "$(/usr/local/bin/brew shellenv)"
     fi
     have git || manual_prereqs "git"
-    py_ok || manual_prereqs "python3 (3.12+ with venv)"
+    py_ok || manual_prereqs "$(ak_word 'posix.repository.message_008')"
     printf 'git    : %s\n' "$(git --version)"
     printf 'python : %s\n' "$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')"
   fi
@@ -35,53 +35,76 @@ step_prereqs() {
 step_devroot() {
   mkdir -p "$DEVROOT"
   mkdir -p "$LOG_ROOT"
-  printf 'DEVROOT ready: %s\n' "$DEVROOT"
+  printf "$(ak_word 'posix.repository.message_011')" "$DEVROOT"
 }
 
 sync_existing() {
   if [ -n "$REF" ]; then
     assert_network "git fetch"
     run_cmd --note "Fetching tags before checking out the requested ref." git -C "$REPO_PATH" fetch --tags --quiet origin || true
-    run_cmd --note "Checking out requested Agent Kaizen ref." git -C "$REPO_PATH" checkout "$REF" || printf '      [warn] could not checkout %s; leaving as-is.\n' "$REF"
+    run_cmd --note "Checking out requested Agent Kaizen ref." git -C "$REPO_PATH" checkout "$REF" || printf "$(ak_word 'posix.repository.message_012')" "$REF"
   else
     assert_network "git pull"
-    run_cmd --note "Fast-forwarding an existing Agent Kaizen checkout." git -C "$REPO_PATH" pull --ff-only || printf '      [warn] git pull did not fast-forward; leaving as-is.\n'
+    run_cmd --note "Fast-forwarding an existing Agent Kaizen checkout." git -C "$REPO_PATH" pull --ff-only || printf "$(ak_word 'posix.repository.message_013')"
   fi
 }
 
 step_clone() {
   REPO_PATH="$DEVROOT/$REPO_NAME"
   if [ -f "$REPO_PATH/kaizen.py" ]; then
-    printf 'clone already exists: %s\n' "$REPO_PATH"
+    printf "$(ak_word 'posix.repository.message_014')" "$REPO_PATH"
     [ -d "$REPO_PATH/.git" ] && sync_existing
-  elif [ -e "$REPO_PATH" ]; then
-    if [ -d "$REPO_PATH/.git" ]; then
-      sync_existing
-    else
-      die "a non-git folder already occupies $REPO_PATH; refusing to overwrite"
-    fi
+  elif [ -d "$REPO_PATH/.git" ]; then
+    sync_existing
+  elif [ -e "$REPO_PATH" ] && ! only_setup_folder "$REPO_PATH"; then
+    die "$(ak_word 'posix.repository.message_015' "$REPO_PATH")"
   else
     assert_network "$REPO_URL"
-    if [ -n "$REF" ]; then
-      run_cmd --note "Cloning Agent Kaizen at the requested ref." git clone --branch "$REF" "$REPO_URL" "$REPO_PATH"
-    else
-      run_cmd --note "Cloning Agent Kaizen repository data." git clone "$REPO_URL" "$REPO_PATH"
-    fi
+    start_in_place
   fi
-  printf 'repo at: %s\n' "$REPO_PATH"
+  printf "$(ak_word 'posix.repository.message_016')" "$REPO_PATH"
+}
+
+# True when a folder holds nothing but the setup folder that earlier installer steps write their logs into.
+only_setup_folder() {
+  [ -d "$1" ] && [ -z "$(find "$1" -mindepth 1 -maxdepth 1 ! \( -type d -name setup \) -print)" ]
+}
+
+# git clone refuses a non-empty folder and the setup folder is already in place, so the repository starts beside it.
+# A failed start removes its partial .git folder so a rerun starts over instead of reusing an empty repository.
+start_in_place() {
+  if run_cmd --note "Starting the Agent Kaizen repository beside its setup folder." git init "$REPO_PATH" &&
+    run_cmd --note "Adding the Agent Kaizen source as origin." git -C "$REPO_PATH" remote add origin "$REPO_URL" &&
+    run_cmd --note "Fetching Agent Kaizen repository data." git -C "$REPO_PATH" fetch --tags origin &&
+    checkout_start_ref; then
+    return 0
+  fi
+  rm -rf "$REPO_PATH/.git"
+  die "$(ak_word 'posix.repository.message_017' "$REPO_PATH")"
+}
+
+# Check out the requested ref, else the default branch of origin with upstream tracking.
+checkout_start_ref() {
+  if [ -n "$REF" ]; then
+    run_cmd --note "Checking out requested Agent Kaizen ref." git -C "$REPO_PATH" checkout "$REF"
+    return
+  fi
+  local branch
+  run_cmd --note "Resolving the default branch of origin." git -C "$REPO_PATH" remote set-head origin --auto || return
+  branch="$(git -C "$REPO_PATH" symbolic-ref --short refs/remotes/origin/HEAD)" || return
+  run_cmd --note "Checking out the default Agent Kaizen branch with upstream tracking." git -C "$REPO_PATH" checkout --track "$branch"
 }
 
 step_handoff() {
   REPO_PATH="$DEVROOT/$REPO_NAME"
-  [ -f "$REPO_PATH/setup/setup.sh" ] || die "repo-local setup script not found: $REPO_PATH/setup/setup.sh"
-  args=("$REPO_PATH/setup/setup.sh" "$DEVROOT")
+  [ -f "$REPO_PATH/setup/setup.sh" ] || die "$(ak_word 'posix.repository.message_018' "$REPO_PATH")"
+  args=("$REPO_PATH/setup/setup.sh" "$DEVROOT" --language-pack "$AK_SELECTED_LANGUAGE")
   [ "$AK_NO_PROGRESS" -eq 0 ] || args+=("--no-progress")
   [ "$AK_NO_NETWORK" -eq 0 ] || args+=("--no-network")
   [ "$AK_NO_EXTERNAL" -eq 0 ] || args+=("--no-external-actions")
   [ "$AK_NO_USER_ENV" -eq 0 ] || args+=("--no-user-env-writes")
   [ "$AK_ASSUME_YES" -eq 0 ] || args+=("--assume-yes")
   [ "$AK_NO_INPUT" -eq 0 ] || args+=("--no-input")
-  [ "$AK_WITH_CLAUDE_RUNTIME" -eq 0 ] || args+=("--with-claude-runtime")
   # Pass the resolved Rust/toolchain choice to the repo-local engine (drives its rust + deps steps).
   export AK_TOOL_RUST="$TOOL_RUST"
   export AK_PROJECT_NAME="$REPO_NAME"
@@ -90,8 +113,8 @@ step_handoff() {
 
 # --- Duplication (make a new project from an existing agent-kaizen) -----------
 # Engine/support = LINKED (shared codebase); customizable files = COPIED (per-project, editable). The
-# result has agent-kaizen's layout, each entry either a link or a real copy -- never a blanket copy.
-DUP_LINK_ITEMS=(kaizen.py kaizen_components support_scripts requirements-kaizen.txt Kaizen_System.md)
+# result has agent-kaizen's layout, each entry either a link or a real copy, never a blanket copy.
+DUP_LINK_ITEMS=(kaizen.py kaizen_components requirements-kaizen.txt)
 DUP_COPY_ITEMS=(AGENTS.md CLAUDE.md README.md setup evals docs LICENSE .gitignore .gitattributes .prettierrc.json .prettierignore)
 
 direct_child_paths() {
@@ -112,7 +135,7 @@ detect_source_project() {
     if is_source_project "$p"; then candidates+=("$p"); fi
   done < <(direct_child_paths)
   if [ "${#candidates[@]}" -eq 1 ]; then printf '%s' "${candidates[0]}"; return 0; fi
-  if [ "${#candidates[@]}" -gt 1 ]; then die 'multiple eligible Agent Kaizen master projects exist under DEVROOT; pass --project-name to select one explicitly' 64; fi
+  if [ "${#candidates[@]}" -gt 1 ]; then die "$(ak_word 'posix.repository.message_019')" 64; fi
 }
 
 set_dup_steps() {
@@ -128,19 +151,21 @@ set_dup_steps() {
     "workspace|Generate VS Code workspace and launcher"
     "summary|Print completion summary"
   )
+  AK_LANGUAGE_STEP_IDS=('preflight' 'prereqs' 'create' 'venv' 'extension' 'wrapper' 'db' 'skills' 'workspace' 'summary')
+  AK_LANGUAGE_STEP_KEYS=('posix.step.duplicate.preflight' 'posix.step.duplicate.prereqs' 'posix.step.duplicate.create' 'posix.step.duplicate.venv' 'posix.step.duplicate.extension' 'posix.step.duplicate.wrapper' 'posix.step.duplicate.db' 'posix.step.duplicate.skills' 'posix.step.duplicate.workspace' 'posix.step.duplicate.summary')
 }
 
 read_extension_choice() {
   # Collect the reversible extension ownership choice; copied identities are explicit and scriptable.
   local choice=""
   while :; do
-    printf 'Extension source: 1) link shared master  2) copy for customization [1]: ' >&2
+    printf "$(ak_word 'posix.repository.message_020')" >&2
     read -r choice || choice=""
     [ -n "$choice" ] || choice=1
-    case "$choice" in 1) AK_EXTENSION_MODE=link; return 0 ;; 2) AK_EXTENSION_MODE=copy; break ;; *) printf '  Please enter 1 or 2.\n' >&2 ;; esac
+    case "$choice" in 1) AK_EXTENSION_MODE=link; return 0 ;; 2) AK_EXTENSION_MODE=copy; break ;; *) printf "$(ak_word 'posix.repository.message_021')" >&2 ;; esac
   done
-  if [ -z "$AK_EXTENSION_ID" ]; then printf 'Unique extension ID (publisher.name): ' >&2; read -r AK_EXTENSION_ID; fi
-  if [ -z "$AK_EXTENSION_DISPLAY_NAME" ]; then printf 'Unique extension display name: ' >&2; read -r AK_EXTENSION_DISPLAY_NAME; fi
+  if [ -z "$AK_EXTENSION_ID" ]; then printf "$(ak_word 'posix.repository.message_022')" >&2; read -r AK_EXTENSION_ID; fi
+  if [ -z "$AK_EXTENSION_DISPLAY_NAME" ]; then printf "$(ak_word 'posix.repository.message_023')" >&2; read -r AK_EXTENSION_DISPLAY_NAME; fi
 }
 
 read_project_name() {
@@ -152,7 +177,7 @@ read_project_name() {
     if ! read -r name; then name="$def"; fi
     [ -n "$name" ] || name="$def"
     case "$name" in
-      ""|.|..|*[!A-Za-z0-9._-]*) printf '  Use letters, digits, dot, dash, underscore only.\n' >&2; name="" ;;
+      ""|.|..|*[!A-Za-z0-9._-]*) printf "$(ak_word 'posix.repository.message_024')" >&2; name="" ;;
     esac
   done
   printf '%s' "$name"
@@ -172,20 +197,20 @@ maybe_offer_duplication() {
 
   if [ -n "$AK_SOURCE_PROJECT" ]; then
     if [ "$interactive" -eq 0 ]; then return 0; fi
-    printf '\nAn Agent Kaizen project already exists at %s.\n' "$AK_SOURCE_PROJECT" >&2
-    printf '\nDuplicate the framework into a new project? (shared engine + its own database)\n' >&2
-    printf '  1) New project - same shared venv\n' >&2
-    printf '  2) New project - a separate venv\n' >&2
-    printf '  3) No - skip duplication; do a normal Agent Kaizen install/update\n' >&2
+    printf "$(ak_word 'posix.repository.message_025')" "$AK_SOURCE_PROJECT" >&2
+    printf "$(ak_word 'posix.repository.message_026')" >&2
+    printf "$(ak_word 'posix.repository.message_027')" >&2
+    printf "$(ak_word 'posix.repository.message_028')" >&2
+    printf "$(ak_word 'posix.repository.message_029')" >&2
     local choice=""
     while :; do
-      printf 'Choose [1/2/3] (default 3): ' >&2
+      printf "$(ak_word 'posix.repository.message_030')" >&2
       read -r choice || choice=""
       [ -n "$choice" ] || choice=3
-      case "$choice" in 1|2|3) break ;; *) printf '  Please enter 1, 2, or 3.\n' >&2 ;; esac
+      case "$choice" in 1|2|3) break ;; *) printf "$(ak_word 'posix.repository.message_031')" >&2 ;; esac
     done
     if [ "$choice" = "3" ]; then return 0; fi
-    AK_DUPLICATE="$(read_project_name 'New project folder name' '')"
+    AK_DUPLICATE="$(read_project_name "$(ak_word 'posix.repository.prompt.new_project')" '')"
     # Option 2 gets its own venv (named after the project); option 1 shares the kaizen venv.
     if [ "$choice" = "2" ]; then AK_NEW_VENV="$AK_DUPLICATE"; fi
     if [ "$AK_EXTENSION_MODE_EXPLICIT" -eq 0 ]; then read_extension_choice; fi
@@ -194,7 +219,7 @@ maybe_offer_duplication() {
 
   # Fresh install: let an interactive user choose the project folder/workspace name (rename).
   if [ "$interactive" -eq 1 ] && [ "$AK_NAME_EXPLICIT" -eq 0 ]; then
-    REPO_NAME="$(read_project_name 'Project folder name' "$REPO_NAME")"
+    REPO_NAME="$(read_project_name "$(ak_word 'posix.repository.prompt.project')" "$REPO_NAME")"
   fi
 }
 

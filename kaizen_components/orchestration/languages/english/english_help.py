@@ -1,0 +1,42 @@
+# kaizen-language-pack {"kind":"language_pack","language":"english","schema_version":1,"role":"messages"}
+"""English daemon help, layout labels and admission guidance for orchestration."""
+
+PACK = {
+    'daemon.answers.action': 'pass {flag} with a UTF-8 JSON object no larger than 256 KiB',
+    'daemon.answers.shape': 'answers file must contain a JSON object with string question ids',
+    'daemon.answers.size': 'answers file exceeds 256 KiB',
+    'daemon.approve.action': 'pass {approval} alone, or pass both {correlation} and {session}',
+    'daemon.arguments': 'arguments',
+    'daemon.command_metavar': 'COMMAND',
+    'daemon.commands': 'commands',
+    'daemon.description': 'Kaizen supervisor daemon: owns vendor children truthfully; live control commands.',
+    'daemon.error.action': 'run {command} {help}, then correct the reported argument and retry',
+    'daemon.error.message': 'The daemon command arguments are invalid.',
+    'daemon.help': 'show this help and exit',
+    'daemon.help.command.approve': 'decide a live approval over loopback',
+    'daemon.help.command.attach': 'attach a session across machines over loopback',
+    'daemon.help.command.cancel': 'truthfully cancel a run over loopback',
+    'daemon.help.command.dispatch-poll': 'run one dispatch executor cycle over loopback',
+    'daemon.help.command.orchestrate': 'dispatch work to this node and poll its execution without a UI',
+    'daemon.help.command.run': 'run the per-workspace supervisor daemon',
+    'daemon.help.command.session': 'drive a multi-turn conversation under one ledger run over loopback',
+    'daemon.help.command.status': 'query the local daemon over loopback',
+    'daemon.help.command.steer': 'steer a live run/session over loopback',
+    'daemon.help.session.capabilities': 'list cached per-engine capabilities; the refresh option reprobes the '
+                                      'catalogue',
+    'daemon.help.session.close': 'close an idle conversation and write its sole success finalization',
+    'daemon.help.session.events': "replay a conversation run's ledger events with long polling",
+    'daemon.help.session.interrupt': 'interrupt a driven run at the next loop top',
+    'daemon.help.session.kill': 'permanently stop a driven run',
+    'daemon.help.session.list': 'list conversations with ordered linked runs',
+    'daemon.help.session.start': 'start a driven local-LLM session and its first turn',
+    'daemon.help.session.steer': 'inject a steering instruction into an active turn',
+    'daemon.help.session.turn': 'submit the next prompt to an idle conversation',
+    'daemon.options': 'options',
+    'daemon.supervisor.already_running': 'a supervisor already owns this workspace; use {command}',
+    'daemon.supervisor.token_authority': 'control token path could not be proven',
+    'daemon.supervisor.workspace_absolute': '{flag} must name one canonical absolute existing directory',
+    'daemon.supervisor.workspace_canonical': '{flag} must name one canonical absolute existing directory '
+                                           'without redirects',
+    'daemon.usage': 'usage:',
+}

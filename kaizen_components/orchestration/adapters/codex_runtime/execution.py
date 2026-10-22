@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, NoReturn, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..codex_support import (
     APPROVAL_METHODS,
     CODEX_PROTOCOL_ERROR,
     DECISION_APPROVED,
-    DENIED_ENGINE_UNAVAILABLE,
     DENIED_PROVIDER_IO_PERSISTENCE,
     DENIED_SANDBOX_REQUIRED,
     DENIED_SIDE_CHANNEL_POLICY,
@@ -24,14 +27,19 @@ from ..codex_support import (
     _sandbox_type,
     check_mutation_guard,
     hashlib,
-    json,
     os,
     policy,
     uuid,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters import ApprovalBrokerCallback, MutationGuard
+    from kaizen_components.orchestration.adapters.codex_shared import CodexAdapterShared
+else:
+    CodexAdapterShared = object
 
-class CodexAdapterExecutionPart:
+
+class CodexAdapterExecutionPart(CodexAdapterShared):
 
     def _close_turn_canceled(self, turn: str, *, reason: str) -> None:
         # Synthesize open child-item closes, then close the turn close_canceled (idempotent).
@@ -47,19 +55,14 @@ class CodexAdapterExecutionPart:
         (DENIED_THREAD_LEASED); a dead owner is reclaimed and taken over. Then thread/resume on the
         live channel binds the thread."""
         self._require_orchestrate("thread/resume")
-        rpc = self._rpc
-        if rpc is None:
-            raise CodexAdapterError(
-                DENIED_ENGINE_UNAVAILABLE,
-                required_action="open the Codex app-server channel before resuming a thread",
-            )
+        rpc = self._open_rpc()
         owner, reclaimed = self._lease.acquire(thread_id, os.getpid(), self._nonce)
         if owner is not None:
             raise CodexAdapterError(
                 DENIED_THREAD_LEASED,
                 thread_id=thread_id,
                 owner_pid=owner.get("pid"),
-                required_action="another live controller owns this thread; do not resume it",
+                required_action=word('runtime.orchestration.adapters.required_action.another_live_controller_owns_thread'),
             )
         claimed_here = self._leased_thread != thread_id
         try:
@@ -68,7 +71,7 @@ class CodexAdapterExecutionPart:
             if not isinstance(thread, Mapping):
                 raise CodexAdapterError(
                     CODEX_PROTOCOL_ERROR,
-                    required_action="repair the malformed thread/resume response",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_thread_resume'),
                 )
         except Exception:
             if claimed_here:
@@ -92,7 +95,7 @@ class CodexAdapterExecutionPart:
                      cwd: str | None = None) -> dict[str, Any]:
         """The ONLY exposed form of ``command/exec`` (threadless, synchronous, no vendor approval).
         (a) requires an EXPLICIT restrictive ``sandbox_policy`` (omitted => DENIED_SANDBOX_REQUIRED;
-        danger-full-access => DENIED_SANDBOX_REQUIRED) -- never the user default; (b) routes through
+        danger-full-access => DENIED_SANDBOX_REQUIRED), never the user default; (b) routes through
         :meth:`policy.PolicyEngine.decide` as a pseudo-run BEFORE sending, deny/ask handled exactly like
         an approval (a policy deny is refused before any RPC leaves the process). Background/process-
         spawn helpers are NOT exposed."""
@@ -102,14 +105,13 @@ class CodexAdapterExecutionPart:
             raise CodexAdapterError(
                 DENIED_SANDBOX_REQUIRED,
                 sandbox_policy=dict(sandbox_policy) if sandbox_policy else None,
-                required_action="pass an explicit restrictive sandboxPolicy (read-only|workspace-write); "
-                                "danger-full-access is refused",
+                required_action=word('runtime.orchestration.adapters.required_action.pass_explicit_restrictive_sandboxpolicy'),
             )
         if stype_ not in _SAFE_SANDBOX_TYPES:
             raise CodexAdapterError(
                 DENIED_SANDBOX_REQUIRED,
                 sandbox_type=stype_,
-                required_action="sandboxPolicy.type must be read-only or workspace-write",
+                required_action=word('runtime.orchestration.adapters.required_action.sandboxpolicy_type_read_workspace'),
             )
         # Pseudo-run through the chokepoint BEFORE any RPC. deny/ask never reach the wire.
         action = policy.RequestedAction(
@@ -136,7 +138,7 @@ class CodexAdapterExecutionPart:
                     result=decision.result,
                     invariant_id=decision.invariant_id,
                     rule_id=decision.rule_id,
-                    required_action="command/exec refused by the policy chokepoint",
+                    required_action=word('runtime.orchestration.adapters.required_action.command_exec_refused_policy'),
                 )
         denial = check_mutation_guard(self._mutation_guard, action)
         if denial is not None:
@@ -153,22 +155,22 @@ class CodexAdapterExecutionPart:
         params: dict[str, Any] = {"command": command, "sandboxPolicy": dict(sandbox_policy)}
         if cwd:
             params["cwd"] = cwd
-        result = self._rpc.request("command/exec", params)
+        result = self._open_rpc().request("command/exec", params)
         return {"status": "OK", **result}
 
-    def shell_command(self, *_args: Any, **_kwargs: Any) -> None:
+    def shell_command(self, *_args: Any, **_kwargs: Any) -> NoReturn:
         """``thread/shellCommand`` runs FULLY UNSANDBOXED with NO approval (P-B 2d) -> NEVER exposed.
         This surface exists only to refuse it; no code path sends SHELL_COMMAND_METHOD."""
         raise CodexAdapterError(
             DENIED_UNSANDBOXED_SIDE_CHANNEL,
             method=SHELL_COMMAND_METHOD,
-            required_action="thread/shellCommand is unsandboxed full-access and is never exposed",
+            required_action=word('runtime.orchestration.adapters.required_action.thread_shellcommand_unsandboxed_full'),
         )
 
     # --- callbacks -----------------------------------------------------------------------------
 
     def on_event(self, cb: Callable[[dict[str, Any]], None]) -> None:
-        """Register a raw-event sink (item/*/delta streaming lands here for T1 later; span open/close
+        """Register a raw-event sink (item/*/delta streaming lands here; span open/close
         still funnels to the recorder)."""
         self._event_cb = cb
 
@@ -298,21 +300,18 @@ class CodexAdapterExecutionPart:
                 self._log(f"codex provider capture failed ({type(error).__name__})")
                 raise CodexAdapterError(
                     DENIED_PROVIDER_IO_PERSISTENCE,
-                    required_action="repair the Turso provider capture recorder before retrying",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_turso_provider_capture'),
                 ) from error
             if capture_kind == "assistant_delta" and display_text and turn_id:
                 with self._turn_condition:
                     self._turn_partial_text[turn_id] = self._turn_partial_text.get(turn_id, "") + display_text
 
     def _capture_gap(self, reason: str) -> None:
-        body = json.dumps(
-            {"type": "capture_gap", "reason": reason},
-            separators=(",", ":"),
-        ).encode("utf-8")
+        body = json_text({"type": "capture_gap", "reason": reason}, separators=(",", ":")).encode("utf-8")
         self._capture_provider(
             "gap",
             body,
-            display_text="Capture gap — provider-visible content may be missing",
+            display_text="Capture gap: provider-visible content may be missing",
             turn_id=self.active_turn_id,
         )
 
@@ -340,12 +339,12 @@ class CodexAdapterExecutionPart:
             )
             raise CodexAdapterError(
                 CODEX_PROTOCOL_ERROR,
-                required_action="repair malformed Codex app-server output",
+                required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_codex_app'),
             )
         method = message.get("method")
-        params = message.get("params") if isinstance(message.get("params"), Mapping) else {}
-        item = params.get("item") if isinstance(params.get("item"), Mapping) else {}
-        turn = params.get("turn") if isinstance(params.get("turn"), Mapping) else {}
+        params = given if isinstance(given := message.get("params"), Mapping) else {}
+        item = given if isinstance(given := params.get("item"), Mapping) else {}
+        turn = given if isinstance(given := params.get("turn"), Mapping) else {}
         turn_id_value = params.get("turnId") or turn.get("id") or self.active_turn_id
         turn_id = str(turn_id_value) if turn_id_value is not None else None
         source = self._wire_source(message)

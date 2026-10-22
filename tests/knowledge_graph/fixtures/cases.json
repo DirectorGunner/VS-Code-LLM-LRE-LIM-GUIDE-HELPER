@@ -1,0 +1,394 @@
+{
+  "basis": "The thirteen cases of the independent review's semantic_probes.json keep their names and sources. Every expectation was written from the fixture source and Python's scoping rules before the resolver ran on it; the oracle (symtable and traced calls by caller, call-site line, callee spelling and callee) is the independent check; calls an entry never runs carry executed false. TypeScript expectations are read from the fixture source; no execution oracle exists for them in this pass.",
+  "cases": [
+    {"name": "simple_local", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "def target(): return 1\ndef run(): return target()\n"}, "symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "global"}], "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["x.py::target"], "rule": "module definition"}], "traced": ["x.py::target"]},
+    {
+      "name": "parameter_shadow",
+      "entry": {"module": "x", "call": "run(other)"},
+      "sources": {"x.py": "def target(): return 1\ndef other(): return 3\ndef run(target): return target()\n"},
+      "symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "parameter"}],
+      "calls": [{"owner": "x.py::run", "line": 3, "status": "unresolved", "reason": "parameter"}],
+      "absent": [["x.py::run", "x.py::target", "calls"]],
+      "traced": ["x.py::other"],
+      "not_traced": ["x.py::target"]
+    },
+    {
+      "name": "local_assignment_shadow",
+      "entry": {"module": "x", "call": "run()"},
+      "sources": {"x.py": "def target(): return 1\ndef run():\n target = lambda: 2\n return target()\n"},
+      "symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "local"}],
+      "calls": [{"owner": "x.py::run", "line": 4, "status": "unresolved", "reason": "local"}],
+      "absent": [["x.py::run", "x.py::target", "calls"]],
+      "traced": ["x.py::run::<lambda>"],
+      "not_traced": ["x.py::target"]
+    },
+    {
+      "name": "nested_definition_shadow",
+      "entry": {"module": "x", "call": "run()"},
+      "sources": {"x.py": "def target(): return 1\ndef run():\n def target(): return 2\n return target()\n"},
+      "symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "definition"}],
+      "calls": [{"owner": "x.py::run", "line": 4, "status": "resolved", "targets": ["x.py::run::target"], "rule": "enclosing definition"}],
+      "absent": [["x.py::run", "x.py::target", "calls"]],
+      "traced": ["x.py::run::target"],
+      "not_traced": ["x.py::target"]
+    },
+    {"name": "import_alias", "entry": {"module": "x", "call": "run()"}, "sources": {"a.py": "def target(): return 1\n", "x.py": "from a import target as alias\ndef run(): return alias()\n"}, "symtable": [{"module": "x.py", "scope": ["run"], "name": "alias", "expect": "global"}], "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["a.py::target"], "rule": "imported definition"}], "traced": ["a.py::target"]},
+    {"name": "module_alias", "entry": {"module": "x", "call": "run()"}, "sources": {"a.py": "def target(): return 1\n", "x.py": "import a as mod\ndef run(): return mod.target()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["a.py::target"], "rule": "module attribute"}], "traced": ["a.py::target"]},
+    {
+      "name": "scoped_import",
+      "entry": {"module": "x", "call": "run(); unrelated()"},
+      "sources": {"a.py": "def target(): return 1\n", "b.py": "def target(): return 2\n", "x.py": "from a import target\ndef unrelated():\n from b import target\n return target()\ndef run(): return target()\n"},
+      "symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "global"}, {"module": "x.py", "scope": ["unrelated"], "name": "target", "expect": "imported"}],
+      "calls": [{"owner": "x.py::run", "line": 5, "status": "resolved", "targets": ["a.py::target"], "rule": "imported definition"}, {"owner": "x.py::unrelated", "line": 4, "status": "resolved", "targets": ["b.py::target"], "rule": "imported definition"}],
+      "absent": [["x.py::run", "b.py::target", "calls"]],
+      "traced": ["a.py::target", "b.py::target"]
+    },
+    {"name": "inheritance", "entry": {"module": "x", "call": "Child().run()"}, "sources": {"x.py": "class Base:\n def target(self): return 1\nclass Child(Base):\n def run(self): return self.target()\n"}, "calls": [{"owner": "x.py::Child::run", "line": 4, "status": "resolved", "targets": ["x.py::Base::target"], "rule": "inherited member"}], "traced": ["x.py::Base::target"]},
+    {"name": "recursive_call", "entry": {"module": "x", "call": "run(2)"}, "sources": {"x.py": "def run(n): return run(n-1) if n else 0\n"}, "calls": [{"owner": "x.py::run", "line": 1, "status": "resolved", "targets": ["x.py::run"], "rule": "module definition"}], "edges": [["x.py::run", "x.py::run", "calls", "resolved", "static"]], "traced": ["x.py::run"]},
+    {"name": "reexport", "entry": {"module": "x", "call": "run()"}, "sources": {"a.py": "def target(): return 1\n", "b.py": "from a import target\n", "x.py": "from b import target\ndef run(): return target()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["a.py::target"], "rule": "re-export"}], "traced": ["a.py::target"]},
+    {
+      "name": "dynamic_override",
+      "entry": {"module": "x", "call": "Base().run(); Child().run()"},
+      "sources": {"x.py": "class Base:\n def target(self): return 1\n def run(self): return self.target()\nclass Child(Base):\n def target(self): return 2\n"},
+      "calls": [{"owner": "x.py::Base::run", "line": 3, "status": "candidate", "targets": ["x.py::Base::target", "x.py::Child::target"], "rule": "class member, overrides as candidates"}],
+      "traced": ["x.py::Base::target", "x.py::Child::target"]
+    },
+    {"name": "plain_qualified_import", "entry": {"module": "x", "call": "run()"}, "sources": {"pkg/__init__.py": "", "pkg/sub.py": "def target(): return 1\n", "x.py": "import pkg.sub\ndef run(): return pkg.sub.target()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["pkg/sub.py::target"], "rule": "module attribute"}], "traced": ["pkg/sub.py::target"]},
+    {"name": "rebound_static", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "def a(): return 1\ndef b(): return 2\nf = a\nf = b\ndef run(): return f()\n"}, "calls": [{"owner": "x.py::run", "line": 5, "status": "candidate", "targets": ["x.py::a", "x.py::b"], "rule": "rebound to several definitions"}], "traced": ["x.py::b"]},
+    {"name": "rebound_dynamic", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "def a(): return 1\ndef make(): return a\nf = a\nf = make()\ndef run(): return f()\n"}, "calls": [{"owner": "x.py::run", "line": 5, "status": "unresolved", "reason": "rebound", "candidates": ["x.py::a"]}], "traced": ["x.py::a"], "missed_by_design": ["x.py::a"]},
+    {"name": "super_call", "entry": {"module": "x", "call": "B().m()"}, "sources": {"x.py": "class A:\n def m(self): return 1\nclass B(A):\n def m(self): return super().m() + 1\n"}, "calls": [{"owner": "x.py::B::m", "line": 4, "status": "resolved", "targets": ["x.py::A::m"], "rule": "super member"}], "traced": ["x.py::A::m", "x.py::B::m"], "unresolved_absent": [["x.py::B::m", "calls", 4]]},
+    {"name": "reexport_cycle", "entry": {"module": "x", "call": "run()"}, "sources": {"a.py": "from b import target\n", "b.py": "from a import target\n", "x.py": "from b import target\ndef run(): return target()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "unresolved", "reason": "reexport_cycle"}], "import_error": true},
+    {
+      "name": "alias_self_and_chain",
+      "entry": {"module": "m", "call": "run()"},
+      "sources": {"m.py": ["def f(): pass", "f = f", "f()", "def target(): pass", "a = target", "b = a", "c = b", "def run():", " f()", " return c()", ""]},
+      "calls": [{"owner": "m.py", "line": 3, "status": "resolved", "targets": ["m.py::f"], "rule": "module definition"}, {"owner": "m.py::run", "line": 9, "status": "resolved", "targets": ["m.py::f"], "rule": "module definition"}, {"owner": "m.py::run", "line": 10, "status": "resolved", "targets": ["m.py::target"], "rule": "module definition"}],
+      "traced": ["m.py::f", "m.py::run", "m.py::target"]
+    },
+    {"name": "alias_mutual_cycle", "entry": {"module": "x", "call": "x()"}, "sources": {"x.py": "x = y\ny = x\nx()\n", "other.py": "def helper(): return 1\ndef user(): return helper()\n"}, "calls": [{"owner": "x.py", "line": 3, "status": "unresolved", "reason": "alias_cycle"}, {"owner": "other.py::user", "line": 2, "status": "resolved", "targets": ["other.py::helper"], "rule": "module definition"}], "import_error": true},
+    {"name": "alias_depth_bound", "entry": {"module": "m", "call": "run()"}, "sources": {"m.py": ["def t(): pass", "a0 = t", "a1 = a0", "a2 = a1", "a3 = a2", "a4 = a3", "a5 = a4", "a6 = a5", "a7 = a6", "a8 = a7", "a9 = a8", "a10 = a9", "a11 = a10", "a12 = a11", "a13 = a12", "def run(): return a13()", ""]}, "calls": [{"owner": "m.py::run", "line": 16, "status": "unresolved", "reason": "alias_depth"}], "traced": ["m.py::run", "m.py::t"]},
+    {"name": "builtin_call", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "def run(): return len([1])\n"}, "symtable": [{"module": "x.py", "scope": ["run"], "name": "len", "expect": "global"}], "calls": [{"owner": "x.py::run", "line": 1, "status": "unresolved", "reason": "builtin"}]},
+    {"name": "stdlib_call", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "import os\ndef run(): return os.getcwd()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "unresolved", "reason": "stdlib"}]},
+    {"name": "shadowed_open", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "def open(path): return path\ndef run(): return open('data.txt')\n", "data.txt": "x\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["x.py::open"], "rule": "module definition"}], "traced": ["x.py::open"]},
+    {"name": "shadowed_shutil", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "class shutil:\n @staticmethod\n def copy(a, b): return b\ndef run(): return shutil.copy('data.txt', 'out.txt')\n", "data.txt": "x\n", "out.txt": "y\n"}, "calls": [{"owner": "x.py::run", "line": 4, "callee": "shutil.copy", "status": "resolved", "targets": ["x.py::shutil::copy"], "rule": "class member"}], "traced": ["x.py::shutil::copy"]},
+    {
+      "name": "path_api_lookalikes",
+      "entry": {"module": "x", "call": "run()"},
+      "sources": {"x.py": ["class Box:", " def read_text(self): return ''", " def write_text(self, text): return text", "def copyfile(a, b): return b", "def run():", " box = Box()", " box.write_text('data.txt')", " copyfile('data.txt', 'out.txt')", " return Box().read_text()", ""], "data.txt": "x\n", "out.txt": "y\n"},
+      "calls": [{"owner": "x.py::run", "line": 8, "status": "resolved", "targets": ["x.py::copyfile"], "rule": "module definition"}],
+      "traced": ["x.py::Box::read_text", "x.py::Box::write_text", "x.py::copyfile"]
+    },
+    {
+      "name": "attribute_of_call",
+      "entry": {"module": "x", "call": "run()"},
+      "sources": {"x.py": "def get():\n return Thing()\nclass Thing:\n def m(self): return 1\ndef run(): return get().m()\n"},
+      "calls": [{"owner": "x.py::run", "line": 5, "callee": "get", "status": "resolved", "targets": ["x.py::get"], "rule": "module definition"}, {"owner": "x.py::run", "line": 5, "callee": "get().m", "status": "unresolved", "reason": "attribute_of_call"}],
+      "traced": ["x.py::Thing::m", "x.py::get"],
+      "missed_by_design": ["x.py::Thing::m"]
+    },
+    {"name": "class_attribute_call", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "class C:\n def m(self): return 1\ndef run(): return C.m(None)\n"}, "calls": [{"owner": "x.py::run", "line": 3, "status": "resolved", "targets": ["x.py::C::m"], "rule": "class member"}], "traced": ["x.py::C::m"]},
+    {"name": "import_module_chain", "entry": {"module": "x", "call": "run()"}, "sources": {"pkg/__init__.py": "from . import sub\n", "pkg/sub.py": "def target(): return 1\n", "x.py": "import pkg\ndef run(): return pkg.sub.target()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["pkg/sub.py::target"], "rule": "module attribute"}], "traced": ["pkg/sub.py::target"]},
+    {"name": "star_import", "entry": {"module": "x", "call": "run()"}, "sources": {"a.py": "def target(): return 1\n", "x.py": "from a import *\ndef run(): return target()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["a.py::target"], "rule": "star import"}], "traced": ["a.py::target"]},
+    {"name": "comprehension_scope", "entry": {"module": "x", "call": "run([other])"}, "sources": {"x.py": "def target(): return 1\ndef other(): return 2\ndef run(fns): return [target() for target in fns]\n"}, "calls": [{"owner": "x.py::run", "line": 3, "status": "unresolved", "reason": "local"}], "absent": [["x.py::run", "x.py::target", "calls"]], "traced": ["x.py::other"], "not_traced": ["x.py::target"]},
+    {"name": "global_declaration", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "def target(): return 1\ndef run():\n global target\n return target()\n"}, "symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "global"}], "calls": [{"owner": "x.py::run", "line": 4, "status": "resolved", "targets": ["x.py::target"], "rule": "module definition"}], "traced": ["x.py::target"]},
+    {"name": "instance_variable_call", "entry": {"module": "x", "call": "run()"}, "sources": {"x.py": "class C:\n def m(self): return 1\ndef run():\n c = C()\n return c.m()\n"}, "calls": [{"owner": "x.py::run", "line": 4, "status": "resolved", "targets": ["x.py::C"], "rule": "module definition"}, {"owner": "x.py::run", "line": 5, "status": "unresolved", "reason": "attribute_of_unknown"}], "traced": ["x.py::C::m"], "missed_by_design": ["x.py::C::m"]},
+    {"name": "self_attribute_function", "entry": {"module": "x", "call": "C().run()"}, "sources": {"x.py": "def target(): return 1\nclass C:\n def __init__(self): self.f = target\n def run(self): return self.f()\n"}, "calls": [{"owner": "x.py::C::run", "line": 4, "status": "unresolved", "reason": "member_missing"}], "traced": ["x.py::target"], "missed_by_design": ["x.py::target"]},
+    {"name": "inherits_external", "entry": {"module": "x", "call": "C().run()"}, "sources": {"x.py": "class C(dict):\n def run(self): return self.get('a')\n"}, "calls": [{"owner": "x.py::C::run", "line": 2, "status": "unresolved", "reason": "ancestor_external"}]},
+    {"name": "test_import_flag", "sources": {"tests/test_x.py": "import x\ndef test_run(): assert x.run() == 1\n", "x.py": "def run(): return 1\n"}, "edges": [["tests/test_x.py::test_run", "x.py::run", "calls", "resolved", "static"]], "test_associated": {"tests/test_x.py": true, "x.py": false}},
+    {"name": "relative_import_package", "entry": {"module": "pkg.x", "call": "run()"}, "sources": {"pkg/__init__.py": "", "pkg/a.py": "def target(): return 1\n", "pkg/x.py": "from .a import target\ndef run(): return target()\n"}, "calls": [{"owner": "pkg/x.py::run", "line": 2, "status": "resolved", "targets": ["pkg/a.py::target"], "rule": "imported definition"}], "traced": ["pkg/a.py::target"]},
+    {"name": "dotted_submodule_alias", "entry": {"module": "x", "call": "run()"}, "sources": {"pkg/__init__.py": "", "pkg/sub.py": "def target(): return 1\n", "x.py": "import pkg.sub as s\ndef run(): return s.target()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["pkg/sub.py::target"], "rule": "module attribute"}], "traced": ["pkg/sub.py::target"]},
+    {
+      "name": "typescript_bindings",
+      "sources": {
+        "extension/tsconfig.json": "{\"compilerOptions\": {\"target\": \"ES2022\", \"module\": \"Node16\", \"moduleResolution\": \"Node16\", \"strict\": true, \"types\": [], \"skipLibCheck\": true}, \"include\": [\"src\"]}",
+        "extension/src/a.ts": "export function target(): number { return 1; }\nexport class Base { m(): number { return 1; } }\n",
+        "extension/src/x.ts": "import { target } from './a';\nimport { Base } from './a';\nexport function run(cb: () => number): number { return target() + cb(); }\nexport class Child extends Base { m(): number { return super.m() + 1; } run(): number { return this.m(); } }\nexport const arrow = (): number => run(() => 2);\nexport function dyn(o: any): number { return o.m(); }\n"
+      },
+      "typescript": true,
+      "calls": [
+        {"owner": "extension/src/x.ts::run", "line": 3, "callee": "target", "status": "resolved", "targets": ["extension/src/a.ts::target"], "rule": "compiler binding"},
+        {"owner": "extension/src/x.ts::run", "line": 3, "callee": "cb", "status": "unresolved", "reason": "parameter"},
+        {"owner": "extension/src/x.ts::Child::m", "line": 4, "callee": "super.m", "status": "resolved", "targets": ["extension/src/a.ts::Base::m"], "rule": "compiler binding"},
+        {"owner": "extension/src/x.ts::Child::run", "line": 4, "callee": "this.m", "status": "resolved", "targets": ["extension/src/x.ts::Child::m"], "rule": "compiler binding"},
+        {"owner": "extension/src/x.ts::arrow", "line": 5, "callee": "run", "status": "resolved", "targets": ["extension/src/x.ts::run"], "rule": "compiler binding"},
+        {"owner": "extension/src/x.ts::dyn", "line": 6, "callee": "o.m", "status": "unresolved", "reason": "unbound"}
+      ]
+    },
+    {
+      "name": "module_class_method",
+      "entry": {"module": "x", "call": "run()"},
+      "sources": {"pkg/__init__.py": "", "pkg/job.py": "class NamedJob:\n @staticmethod\n def create(name): return name\n", "x.py": "from pkg import job\ndef run(): return job.NamedJob.create('n')\n"},
+      "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["pkg/job.py::NamedJob::create"], "rule": "class member"}],
+      "traced": ["pkg/job.py::NamedJob::create", "x.py::run"]
+    },
+    {
+      "name": "mixin_sibling",
+      "entry": {"module": "x", "call": "Window().refresh()"},
+      "sources": {"x.py": "class Painting:\n def footer(self): return 'f'\nclass State:\n def refresh(self): return self.footer()\nclass Window(State, Painting):\n pass\nclass Lonely:\n def run(self): return self.nothing()\n"},
+      "calls": [{"owner": "x.py::State::refresh", "line": 4, "status": "candidate", "targets": ["x.py::Painting::footer"], "rule": "member of a subclass or a sibling base"}, {"owner": "x.py::Lonely::run", "line": 8, "status": "unresolved", "reason": "member_missing"}],
+      "traced": ["x.py::Painting::footer", "x.py::State::refresh"]
+    },
+    {
+      "name": "dotted_import_rebind",
+      "entry": {"module": "x", "call": "run()"},
+      "sources": {"pkg/__init__.py": "", "pkg/a.py": "def f(): return 1\n", "pkg/b.py": "def g(): return 2\n", "x.py": "import pkg.a\nimport pkg.b\nimport urllib.request\nimport urllib.error\ndef run(): return pkg.a.f() + pkg.b.g()\nclass H(urllib.request.HTTPRedirectHandler):\n pass\n"},
+      "calls": [{"owner": "x.py::run", "line": 5, "callee": "pkg.a.f", "status": "resolved", "targets": ["pkg/a.py::f"], "rule": "module attribute"}, {"owner": "x.py::run", "line": 5, "callee": "pkg.b.g", "status": "resolved", "targets": ["pkg/b.py::g"], "rule": "module attribute"}],
+      "traced": ["pkg/a.py::f", "pkg/b.py::g", "x.py::run"]
+    },
+    {
+      "name": "namespace_package",
+      "entry": {"module": "tests.fx.test_x", "call": "T().run()"},
+      "sources": {"tests/fx/helper.py": "class Base:\n def go(self): return 1\n", "tests/fx/test_x.py": "from tests.fx import helper as fixture\nclass T(fixture.Base):\n def run(self): return self.go()\n"},
+      "calls": [{"owner": "tests/fx/test_x.py::T::run", "line": 3, "status": "resolved", "targets": ["tests/fx/helper.py::Base::go"], "rule": "inherited member"}],
+      "traced": ["tests/fx/helper.py::Base::go", "tests/fx/test_x.py::T::run"],
+      "test_associated": {"tests/fx/test_x.py": true, "tests/fx/helper.py": true}
+    },
+    {
+      "name": "sibling_module",
+      "entry": {"module": "tests.test_y", "call": "T().run()"},
+      "sources": {"tests/helper_fixture.py": "class Fixture:\n def go(self): return 1\ndef make(): return 2\n", "tests/test_y.py": "import os\nimport sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom helper_fixture import Fixture, make\nclass T(Fixture):\n def run(self): return make() + self.go()\n"},
+      "calls": [{"owner": "tests/test_y.py::T::run", "line": 6, "callee": "make", "status": "candidate", "targets": ["tests/helper_fixture.py::make"], "rule": "imported definition via sibling module"}, {"owner": "tests/test_y.py::T::run", "line": 6, "callee": "self.go", "status": "candidate", "targets": ["tests/helper_fixture.py::Fixture::go"], "rule": "inherited member through a candidate base"}],
+      "traced": ["tests/helper_fixture.py::Fixture::go", "tests/helper_fixture.py::make", "tests/test_y.py::T::run"]
+    },
+    {
+      "name": "typescript_builtin_base",
+      "sources": {"extension/tsconfig.json": "{\"compilerOptions\": {\"target\": \"ES2022\", \"module\": \"Node16\", \"moduleResolution\": \"Node16\", \"strict\": true, \"types\": [], \"skipLibCheck\": true}, \"include\": [\"src\"]}", "extension/src/e.ts": "export class Failure extends Error {}\nexport class Sub extends Failure {}\nexport function raise(): never { throw new Sub(); }\n"},
+      "typescript": true,
+      "edges": [["extension/src/e.ts::raise", "extension/src/e.ts::Sub", "calls", "resolved", "static"]]
+    },
+    {"name": "package_reexport_import", "entry": {"module": "x", "call": "run()"}, "sources": {"pkg/__init__.py": "from . import core\n", "pkg/core.py": "def helper(): return 1\n", "x.py": "from pkg import core\ndef run(): return core.helper()\n"}, "calls": [{"owner": "x.py::run", "line": 2, "status": "resolved", "targets": ["pkg/core.py::helper"]}], "traced": ["pkg/core.py::helper"]},
+    {
+      "name": "swapped_callees",
+      "entry": {"module": "x", "call": "run()"},
+      "sources": {"x.py": ["def first(): return 1", "def second(): return 2", "def run():", " a = first()", " b = second()", " return a + b + first() * second()", "def never(): return second()", ""]},
+      "calls": [
+        {"owner": "x.py::run", "line": 4, "status": "resolved", "targets": ["x.py::first"], "rule": "module definition"},
+        {"owner": "x.py::run", "line": 5, "status": "resolved", "targets": ["x.py::second"], "rule": "module definition"},
+        {"owner": "x.py::run", "line": 6, "callee": "first", "status": "resolved", "targets": ["x.py::first"], "rule": "module definition"},
+        {"owner": "x.py::run", "line": 6, "callee": "second", "status": "resolved", "targets": ["x.py::second"], "rule": "module definition"},
+        {"owner": "x.py::never", "line": 7, "status": "resolved", "targets": ["x.py::second"], "rule": "module definition", "executed": false}
+      ],
+      "traced": ["x.py::first", "x.py::run", "x.py::second"],
+      "not_traced": ["x.py::never"]
+    },
+    {
+      "name": "mro_first_definer",
+      "entry": {"module": "x", "call": "caller()"},
+      "sources": {"x.py": "class A:\n    def f(self):\n        return \"A\"\n\nclass B(A):\n    pass\n\nclass C:\n    def f(self):\n        return \"C\"\n\nclass D(B, C):\n    pass\n\ndef caller():\n    return D.f(D())\n"},
+      "calls": [{"owner": "x.py::caller", "line": 16, "callee": "D.f", "status": "resolved", "targets": ["x.py::A::f"], "rule": "inherited member"}],
+      "traced": ["x.py::A::f", "x.py::caller"],
+      "not_traced": ["x.py::C::f"]
+    },
+    {
+      "name": "super_diamond",
+      "entry": {"module": "x", "call": "caller(); plain()"},
+      "sources": {"x.py": "class A:\n    def f(self):\n        return \"A\"\n\nclass B(A):\n    def f(self):\n        return \"B\" + super().f()\n\nclass C(A):\n    def f(self):\n        return \"C\" + super().f()\n\nclass D(B, C):\n    pass\n\ndef caller():\n    return D().f()\n\ndef plain():\n    return B().f()\n"},
+      "calls": [{"owner": "x.py::B::f", "line": 7, "callee": "super().f", "status": "candidate", "targets": ["x.py::A::f", "x.py::C::f"], "rule": "super member, subclass orders as candidates"}, {"owner": "x.py::C::f", "line": 11, "callee": "super().f", "status": "resolved", "targets": ["x.py::A::f"], "rule": "super member"}],
+      "unresolved_absent": [["x.py::B::f", "calls", 7], ["x.py::C::f", "calls", 11]],
+      "traced": ["x.py::A::f", "x.py::B::f", "x.py::C::f"]
+    },
+    {
+      "name": "unknown_base_candidate",
+      "entry": {"module": "x", "call": "caller()"},
+      "sources": {"x.py": "class A:\n    def f(self):\n        return \"A\"\n\ndef make():\n    class M:\n        pass\n    return M\n\nclass B(make(), A):\n    def run(self):\n        return self.f()\n\ndef caller():\n    return B().run()\n"},
+      "calls": [{"owner": "x.py::B::run", "line": 12, "callee": "self.f", "status": "candidate", "targets": ["x.py::A::f"], "rule": "inherited member, unresolved bases may precede it", "bases": [["x.py::B", "make()"]]}],
+      "traced": ["x.py::A::f", "x.py::B::run"]
+    },
+    {
+      "name": "parameter_base_candidate",
+      "entry": {"module": "x", "call": "plain(); special()"},
+      "sources": {"x.py": "class Base:\n    def m(self):\n        return \"Base\"\n\nclass Special(Base):\n    def m(self):\n        return \"Special\"\n\nclass Mixin(Base):\n    pass\n\ndef factory(base):\n    class X(Mixin, base):\n        def run(self):\n            return self.m()\n    return X\n\ndef plain():\n    return factory(object)().run()\n\ndef special():\n    return factory(Special)().run()\n"},
+      "calls": [{"owner": "x.py::factory::X::run", "line": 15, "callee": "self.m", "status": "candidate", "targets": ["x.py::Base::m"], "rule": "inherited member, unresolved bases may precede it", "bases": [["x.py::factory::X", "base"]], "through_bases": ["x.py::Special::m"]}],
+      "traced": ["x.py::Base::m", "x.py::Special::m", "x.py::factory::X::run"]
+    },
+    {
+      "name": "subclass_order_dispatch",
+      "entry": {"module": "x", "call": "plain(); mixed()"},
+      "sources": {"x.py": "class K:\n    def m(self):\n        return \"K\"\n\n    def run(self):\n        return self.m()\n\nclass Mixin:\n    def m(self):\n        return \"Mixin\"\n\nclass S(Mixin, K):\n    pass\n\ndef plain():\n    return K().run()\n\ndef mixed():\n    return S().run()\n"},
+      "calls": [{"owner": "x.py::K::run", "line": 6, "callee": "self.m", "status": "candidate", "targets": ["x.py::K::m", "x.py::Mixin::m"], "rule": "class member, overrides as candidates"}],
+      "traced": ["x.py::K::m", "x.py::Mixin::m"]
+    },
+    {
+      "name": "override_limit_truncated",
+      "entry": {"module": "x", "call": "plain(); first()"},
+      "sources": {
+        "x.py": [
+          "class Base:",
+          "    def m(self):",
+          "        return 0",
+          "",
+          "    def run(self):",
+          "        return self.m()",
+          "",
+          "class S01(Base):",
+          "    def m(self): return 1",
+          "class S02(Base):",
+          "    def m(self): return 2",
+          "class S03(Base):",
+          "    def m(self): return 3",
+          "class S04(Base):",
+          "    def m(self): return 4",
+          "class S05(Base):",
+          "    def m(self): return 5",
+          "class S06(Base):",
+          "    def m(self): return 6",
+          "class S07(Base):",
+          "    def m(self): return 7",
+          "class S08(Base):",
+          "    def m(self): return 8",
+          "class S09(Base):",
+          "    def m(self): return 9",
+          "class S10(Base):",
+          "    def m(self): return 10",
+          "class S11(Base):",
+          "    def m(self): return 11",
+          "class S12(Base):",
+          "    def m(self): return 12",
+          "class S13(Base):",
+          "    def m(self): return 13",
+          "class S14(Base):",
+          "    def m(self): return 14",
+          "class S15(Base):",
+          "    def m(self): return 15",
+          "class S16(Base):",
+          "    def m(self): return 16",
+          "class S17(Base):",
+          "    def m(self): return 17",
+          "class S18(Base):",
+          "    def m(self): return 18",
+          "class S19(Base):",
+          "    def m(self): return 19",
+          "class S20(Base):",
+          "    def m(self): return 20",
+          "class S21(Base):",
+          "    def m(self): return 21",
+          "class S22(Base):",
+          "    def m(self): return 22",
+          "class S23(Base):",
+          "    def m(self): return 23",
+          "class S24(Base):",
+          "    def m(self): return 24",
+          "class S25(Base):",
+          "    def m(self): return 25",
+          "class S26(Base):",
+          "    def m(self): return 26",
+          "",
+          "def plain():",
+          "    return Base().run()",
+          "",
+          "def first():",
+          "    return S01().run()",
+          ""
+        ]
+      },
+      "calls": [
+        {
+          "owner": "x.py::Base::run",
+          "line": 6,
+          "callee": "self.m",
+          "status": "candidate",
+          "targets": ["x.py::Base::m", "x.py::S01::m", "x.py::S02::m", "x.py::S03::m", "x.py::S04::m", "x.py::S05::m", "x.py::S06::m", "x.py::S07::m", "x.py::S08::m", "x.py::S09::m", "x.py::S10::m", "x.py::S11::m", "x.py::S12::m", "x.py::S13::m", "x.py::S14::m", "x.py::S15::m", "x.py::S16::m", "x.py::S17::m", "x.py::S18::m", "x.py::S19::m", "x.py::S20::m", "x.py::S21::m", "x.py::S22::m", "x.py::S23::m", "x.py::S24::m"],
+          "rule": "class member, overrides as candidates",
+          "truncated": ["candidate_limit"]
+        }
+      ],
+      "absent": [["x.py::Base::run", "x.py::S25::m", "calls"], ["x.py::Base::run", "x.py::S26::m", "calls"]],
+      "traced": ["x.py::Base::m", "x.py::S01::m"]
+    },
+    {
+      "name": "ancestor_depth_bound",
+      "entry": {"module": "x", "call": "caller()"},
+      "sources": {
+        "x.py": [
+          "class C00:",
+          "    def m(self): return 0",
+          "class C01(C00): pass",
+          "class C02(C01): pass",
+          "class C03(C02): pass",
+          "class C04(C03): pass",
+          "class C05(C04): pass",
+          "class C06(C05): pass",
+          "class C07(C06): pass",
+          "class C08(C07): pass",
+          "class C09(C08): pass",
+          "class C10(C09): pass",
+          "class C11(C10): pass",
+          "class C12(C11): pass",
+          "class C13(C12): pass",
+          "class C14(C13): pass",
+          "class C15(C14): pass",
+          "class C16(C15): pass",
+          "class C17(C16): pass",
+          "class C18(C17): pass",
+          "class C19(C18): pass",
+          "class C20(C19): pass",
+          "class C21(C20): pass",
+          "class C22(C21): pass",
+          "class C23(C22): pass",
+          "class C24(C23): pass",
+          "class C25(C24): pass",
+          "class C26(C25): pass",
+          "class C27(C26): pass",
+          "class C28(C27): pass",
+          "class C29(C28): pass",
+          "class C30(C29): pass",
+          "class C31(C30): pass",
+          "class C32(C31): pass",
+          "class C33(C32):",
+          "    def run(self): return self.m()",
+          "def caller():",
+          "    return C33().run()",
+          ""
+        ]
+      },
+      "calls": [{"owner": "x.py::C33::run", "line": 36, "callee": "self.m", "status": "unresolved", "reason": "ancestor_depth"}],
+      "traced": ["x.py::C00::m", "x.py::C33::run"]
+    },
+    {"name": "inconsistent_mro", "entry": {"module": "x", "call": "C().run()"}, "sources": {"x.py": "class A:\n    def m(self):\n        return \"A\"\n\nclass B(A):\n    pass\n\nclass C(A, B):\n    def run(self):\n        return self.m()\n"}, "calls": [{"owner": "x.py::C::run", "line": 10, "callee": "self.m", "status": "unresolved", "reason": "inconsistent_mro"}], "import_error": true},
+    {
+      "name": "star_import_shadows_open",
+      "entry": {"module": "main", "call": "[x.caller(), y.caller().read()]"},
+      "sources": {"helpers.py": "def open(path):\n    return path\n", "x.py": "from helpers import *\n\ndef caller():\n    return open(\"data.txt\")\n", "y.py": "def caller():\n    return open(\"data.txt\")\n", "main.py": "import x\nimport y\n", "data.txt": "data\n"},
+      "calls": [{"owner": "x.py::caller", "line": 4, "callee": "open", "status": "resolved", "targets": ["helpers.py::open"], "rule": "star import"}, {"owner": "y.py::caller", "line": 2, "callee": "open", "status": "unresolved", "reason": "builtin"}],
+      "traced": ["helpers.py::open", "x.py::caller", "y.py::caller"]
+    },
+    {
+      "name": "star_import_unknown_source",
+      "entry": {"module": "main", "call": "[x.caller(), y.caller().read()]"},
+      "sources": {"dyn.py": "NAMES = [\"open\"]\n__all__ = [name for name in NAMES]\n\ndef open(path):\n    return path\n", "x.py": "from dyn import *\n\ndef caller():\n    return open(\"data.txt\")\n", "y.py": "from os.path import *\n\ndef caller():\n    return open(\"data.txt\")\n", "main.py": "import x\nimport y\n", "data.txt": "data\n"},
+      "calls": [{"owner": "x.py::caller", "line": 4, "callee": "open", "status": "unresolved", "reason": "star_import"}, {"owner": "y.py::caller", "line": 4, "callee": "open", "status": "unresolved", "reason": "star_import"}],
+      "absent": [["x.py::caller", "dyn.py::open", "calls"]],
+      "traced": ["dyn.py::open"]
+    },
+    {
+      "name": "star_import_all_excludes",
+      "entry": {"module": "x", "call": "caller().read()"},
+      "sources": {"lib.py": "__all__ = [\"other\"]\n\ndef other():\n    return 1\n\ndef open(path):\n    return path\n", "x.py": "from lib import *\n\ndef caller():\n    return open(\"data.txt\")\n", "data.txt": "data\n"},
+      "calls": [{"owner": "x.py::caller", "line": 4, "callee": "open", "status": "unresolved", "reason": "builtin"}],
+      "absent": [["x.py::caller", "lib.py::open", "calls"]],
+      "not_traced": ["lib.py::open"]
+    },
+    {
+      "name": "star_import_chain_order",
+      "entry": {"module": "main", "call": "[x.caller(), x.use(), z.caller(), w.make()]"},
+      "sources": {
+        "core.py": "def open(path):\n    return path\n\nclass Tool:\n    def run(self):\n        return \"ran\"\n",
+        "mid.py": "from core import *\n",
+        "x.py": "from os.path import *\nfrom mid import *\n\ndef caller():\n    return open(\"data.txt\")\n\ndef use():\n    return Tool.run(Tool())\n",
+        "z.py": "from mid import *\nfrom os.path import *\n\ndef caller():\n    return open(\"data.txt\")\n",
+        "w.py": "from mid import Tool\n\ndef make():\n    return Tool().run()\n",
+        "main.py": "import w\nimport x\nimport z\n",
+        "data.txt": "data\n"
+      },
+      "calls": [
+        {"owner": "x.py::caller", "line": 5, "callee": "open", "status": "resolved", "targets": ["core.py::open"], "rule": "star import"},
+        {"owner": "x.py::use", "line": 8, "callee": "Tool.run", "status": "resolved", "targets": ["core.py::Tool::run"], "rule": "class member"},
+        {"owner": "x.py::use", "line": 8, "callee": "Tool", "status": "resolved", "targets": ["core.py::Tool"], "rule": "star import"},
+        {"owner": "z.py::caller", "line": 5, "callee": "open", "status": "unresolved", "reason": "star_import"},
+        {"owner": "w.py::make", "line": 4, "callee": "Tool", "status": "resolved", "targets": ["core.py::Tool"], "rule": "star import"}
+      ],
+      "absent": [["z.py::caller", "core.py::open", "calls"]],
+      "traced": ["core.py::open", "core.py::Tool::run"]
+    }
+  ]
+}

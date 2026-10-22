@@ -1,0 +1,57 @@
+schema_version = 1
+
+# Navigation clutter a documentation site left in a page, which conformance removes since the folder names, the file
+# name and the routers carry the same: heading anchor labels, top lines that repeat the path or the route, breadcrumbs
+# and a footer repeated at the ends of many pages. The lines an earlier staging step wrote are in staging_lines.toml.
+
+[words."common.document_clutter.anchor_markers"]
+description = "Words an anchor label holds beside the heading's words, one of which makes it an anchor label."
+values = ["section", "sections", "titled", "heading", "headings", "anchor", "anchors", "link", "permalink"]
+
+[words."common.document_clutter.filler_words"]
+description = "Beside the anchor markers, the words an anchor label may also hold."
+values = ["title", "for", "the", "a", "an", "to", "this", "of", "on", "named", "called", "is"]
+
+[words."common.document_clutter.label_only_words"]
+description = "Anchor words prose under a heading hardly uses, which mark a label without quotation marks."
+values = ["titled", "anchor", "anchors", "permalink"]
+
+[words."common.document_clutter.label_suffixes"]
+description = "A word that, alone after the heading's words, makes the line an anchor label, as in Permissions section."
+values = ["section"]
+
+[patterns."common.document_clutter.quoted"]
+expression = '“([^”]+)”|\"([^\"]+)\"|«([^»]+)»|‘([^’]+)’(?!\w)'
+flags = 32
+rationale = "Text in quotation marks, as an anchor label quotes the heading."
+
+[patterns."common.document_clutter.heading_colon"]
+expression = '\s*([^\W\d_]+):\s+(\S.*?)\s*'
+flags = 32
+rationale = "One word, a colon and the rest of the line, as in Heading: Permissions."
+
+[numbers."common.document_clutter.label_slack"]
+description = "An anchor label is the heading and at most this many more characters, never a sentence of its own."
+value = 64
+
+[maps."common.document_clutter.top_line_starts"]
+description = "The start of a top-of-file line that repeats the route or the path, and the removal kind it makes."
+values = { "Open when" = "open_when", "Context:" = "context" }
+
+[patterns."common.document_clutter.breadcrumb_text"]
+expression = '[^\s>›»/|·•:\\-]'
+flags = 32
+rationale = """\
+    What a breadcrumb holds besides its links is space and the separators between them; any other character is text."""
+
+[numbers."common.document_clutter.breadcrumb_links"]
+description = "A breadcrumb line holds at least this many links."
+value = 2
+
+[numbers."common.document_clutter.footer_sources"]
+description = "The fewest sources whose ends repeat a unit for it to be a site footer."
+value = 3
+
+[numbers."common.document_clutter.footer_units"]
+description = "The most end units of each source read for a site footer."
+value = 6

@@ -1,6 +1,6 @@
-"""Read-only tailnet probes (v8 M0).
+"""Read-only tailnet probes.
 
-Local ``tailscale status --json`` only -- no network round-trip beyond the local
+Local ``tailscale status --json`` only, no network round-trip beyond the local
 tailscaled socket. Absent binary, timeout, non-zero exit, or unparsable output
 all degrade to pure-local ``(False, None)``; these probes never raise.
 """
@@ -47,10 +47,10 @@ def tailnet_probe() -> tuple[bool, str | None]:
 
 
 def on_tailnet() -> bool:
-    """Fail-closed accessor for tuple[0]: True only when tailscaled BackendState=="Running" and a self DNSName exists; False on any probe failure. (low sev — module docstring + self-documenting name/signature largely cover it)."""
+    """Fail-closed accessor for tuple[0]: True only when tailscaled BackendState=="Running" and a self DNSName exists; False on any probe failure. (low sev: module docstring + self-documenting name/signature largely cover it)."""
     return tailnet_probe()[0]
 
 
 def tailnet_self() -> str | None:
-    """Accessor for tuple[1]: MagicDNS self name (trailing dot stripped) or None when off-tailnet/unavailable. (low sev — same mitigation)."""
+    """Accessor for tuple[1]: MagicDNS self name (trailing dot stripped) or None when off-tailnet/unavailable. (low sev: same mitigation)."""
     return tailnet_probe()[1]

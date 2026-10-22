@@ -31,14 +31,17 @@ from skill_package_prompt_base import (
     BACK,
     Path,
     QuitRequested,
-    REPO_ROOT,
+    TOOL_ROOT,
     SCRIPT_STEM,
     datetime,
     os,
     resolved_observation_method,
+    OrderedDict,
 )
 from skill_package_prompt_support import (
     SourceEntry,
+    RunEntry,
+    SessionEntry,
 )
 # ---- Run orchestration ------------------------------------------------------
 def ask_run(
@@ -165,10 +168,10 @@ def to_repo_relative_path(value: str) -> str:
     path = Path(raw)
     if path.is_absolute():
         try:
-            relative = path.resolve().relative_to(REPO_ROOT)
+            relative = path.resolve().relative_to(TOOL_ROOT)
         except ValueError:
             try:
-                relative = Path(os.path.relpath(path, REPO_ROOT))
+                relative = Path(os.path.relpath(path, TOOL_ROOT))
             except ValueError:
                 return path.as_posix()
     else:
@@ -213,7 +216,7 @@ def render_sources_block(sources: list, fetch_dir_abs: str = "") -> str:
     lines = []
     for index, src in enumerate(sources, start=1):
         lines.append(
-            f"{index}. {src.label} — type: {src.stype}; priority: {src.priority}; trust: {src.trust}\n"
+            f"{index}. {src.label}, type: {src.stype}; priority: {src.priority}; trust: {src.trust}\n"
             f"   location: {src.location}\n"
             f"   intended use: {src.intended_use or 'not specified'}\n"
             f"   content handling: {src.content_instruction(fetch_dir_abs)}"
@@ -230,7 +233,7 @@ def claude_adaptation_note(target_agents: str, slug: str) -> str:
     return (
         "\n## One copy, both agents (no mirror)\n"
         f"This skill is a single package. {skill_dir} (Codex) and {claude_dir} (Claude) are "
-        "**per-skill directory junctions to the same store copy** — build it once and both agents see it "
+        "**per-skill directory junctions to the same store copy**, so build it once and both agents see it "
         "automatically. Do NOT create a second copy or 'mirror'; if any runtime wording is agent-specific, "
         "edit the one copy.\n"
     )

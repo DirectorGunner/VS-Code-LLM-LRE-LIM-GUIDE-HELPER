@@ -1,0 +1,46 @@
+schema_version = 1
+
+[[rules]]
+id = "cpp.statements.terminated_call"
+revision = 1
+description = "Preserve semicolon-terminated function calls inside prose."
+rationale = "A C++ call statement is literal syntax regardless of the function or library."
+[rules.scope]
+containers = ["inline", "line", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*(?:(?:::|\.|->)[A-Za-z_][A-Za-z0-9_]*)*\((?![ \t]*\))(?:[^();\r\n]|\([^();\r\n]*\))+\)[ \t]*;'''
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.call_statement"
+reason = "The callee, arguments, and statement terminator are source syntax."
+[[rules.fixtures]]
+name = "qualified_call"
+input = "Run math::distance(a, b); before reading the result."
+protected = ["math::distance(a, b);"]
+rewrite = ["before reading the result."]
+[[rules.fixtures]]
+name = "nested_call"
+input = "Use dispatch(make_packet(value)); then await completion."
+protected = ["dispatch(make_packet(value));"]
+rewrite = ["then await completion."]
+[[rules.fixtures]]
+name = "member_call"
+input = "Use bag.Add(values); then read it."
+protected = ["bag.Add(values);"]
+rewrite = ["then read it."]
+[[rules.fixtures]]
+name = "narrative"
+input = "The function computes the distance between points."
+protected = []
+rewrite = ["The function computes the distance between points."]
+[[rules.fixtures]]
+name = "parenthetical"
+input = "Read the guide (including examples); then continue."
+protected = []
+rewrite = ["Read the guide (including examples); then continue."]
+[[rules.fixtures]]
+name = "empty_call_mentions"
+input = "Implement Apply() and Revert(); the latter undoes the operation."
+protected = []
+rewrite = ["Implement Apply() and Revert(); the latter undoes the operation."]

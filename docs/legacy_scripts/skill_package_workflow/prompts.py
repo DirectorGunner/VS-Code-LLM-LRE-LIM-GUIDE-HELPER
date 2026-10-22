@@ -21,7 +21,7 @@ from skill_package_prompt_base import (
     PASTE_CAP,
     PATH_SETTINGS,
     Path,
-    REPO_ROOT,
+    TOOL_ROOT,
     SETTING_KEYS,
     SKILL_CATEGORIES,
     SKILL_CATEGORY_VALUES,
@@ -134,7 +134,7 @@ def validate_path(value: str) -> tuple[bool, str]:
         return False, "  That folder path has invalid characters; please type a valid path."
     try:
         path = Path(raw)
-        resolved = (path if path.is_absolute() else REPO_ROOT / path).resolve()
+        resolved = (path if path.is_absolute() else TOOL_ROOT / path).resolve()
     except (OSError, ValueError, RuntimeError) as exc:
         return False, f"  That is not a usable path ({exc}); please type a valid folder path."
     if resolved.exists() and not resolved.is_dir():
@@ -298,7 +298,7 @@ def target_agents_menu(default: str, allow_back: bool = False):
     """Ask which agent(s) the skill targets: Codex, Claude, or both."""
     return prompt_menu(
         "Which agent(s) is this skill for?",
-        "Codex reads .agents/skills; Claude reads .claude/skills — both are per-skill junctions to one store copy.",
+        "Codex reads .agents/skills; Claude reads .claude/skills, and both are per-skill junctions to one store copy.",
         (
             ("Codex", ("x",), "tailor the build prompt to Codex"),
             ("Claude", ("c",), "tailor the build prompt to Claude"),

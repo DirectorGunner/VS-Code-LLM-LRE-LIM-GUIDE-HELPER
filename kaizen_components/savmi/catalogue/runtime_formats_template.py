@@ -1,0 +1,28 @@
+"""Explicit formatted consumers under the template.* runtime message keys."""
+
+TEMPLATE_FORMAT_KEYS = frozenset({
+    'template.authority.activation.baseline_bytes',
+    'template.authority.activation.changed',
+    'template.authority.activation.controllers',
+    'template.authority.activation.incomplete',
+    'template.authority.activation.snapshot_bytes',
+    'template.authority.authoring.ambiguous',
+    'template.authority.authoring.bound',
+    'template.authority.baseline.assignments',
+    'template.authority.baseline.coverage',
+    'template.authority.baseline.duplicate',
+    'template.authority.baseline.engine_changed',
+    'template.authority.baseline.hash',
+    'template.authority.baseline.identity',
+    'template.authority.baseline.migration',
+    'template.authority.comparison.fixtures',
+    'template.authority.label.baseline',
+    'template.authority.label.retained',
+    'template.authority.label.snapshot',
+    'template.authority.ownership.review',
+    'template.authority.retained.escape',
+    'template.authority.retained.profile',
+    'template.authority.snapshot.escape',
+    'template.authority.snapshot.identity',
+    'template.authority.snapshot.shape',
+})

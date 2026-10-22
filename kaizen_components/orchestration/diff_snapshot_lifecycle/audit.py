@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Sequence, TYPE_CHECKING
+
 from ..diff_snapshot_support import (
     DENIED_PARTIAL_APPLY,
     MAX_FILE_CHANGES,
@@ -10,8 +12,13 @@ from ..diff_snapshot_support import (
     _APPLY_EXTENTS,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.diff_snapshots_shared import DiffSnapshotManagerShared
+else:
+    DiffSnapshotManagerShared = object
 
-class DiffSnapshotAudit:
+
+class DiffSnapshotAudit(DiffSnapshotManagerShared):
 
     @staticmethod
     def _matches_side(
@@ -97,7 +104,7 @@ class DiffSnapshotAudit:
                         "actual_exists": True, "expected_sha256": None,
                         "actual_sha256": old_hash,
                     })
-        except Exception:  # noqa: BLE001 -- audit failure remains explicit bounded uncertainty
+        except Exception:  # noqa: BLE001 (audit failure remains explicit bounded uncertainty)
             # Earlier mismatch rows are only a partial scan prefix; this sentinel marks them incomplete.
             path_states.append((False, False, True))
             if len(mismatches) < MAX_FILE_CHANGES * 2:

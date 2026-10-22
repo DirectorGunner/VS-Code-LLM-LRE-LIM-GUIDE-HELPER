@@ -1,0 +1,1136 @@
+# kaizen-language-pack {"kind":"language_pack","language":"english","schema_version":1,"role":"messages"}
+bootstrap.cmd.another_location	Choose another location.
+bootstrap.cmd.argument_path	Using path from argument: "{0}"
+bootstrap.cmd.blank	DEVROOT cannot be blank.
+bootstrap.cmd.c	  2) C:\\dev
+bootstrap.cmd.cancel	  C) Cancel
+bootstrap.cmd.cancelled	Cancelled. DEVROOT left unchanged.
+bootstrap.cmd.choose	Choose where Agent Kaizen should keep repos, tools, and setup logs:
+bootstrap.cmd.cmd_example	  cmd         set "DEVROOT={0}"
+bootstrap.cmd.confirm_location	Use this location? Y/N: 
+bootstrap.cmd.current	Current persisted DEVROOT: "{0}"
+bootstrap.cmd.current_shell	To use it in THIS shell now (no restart):
+bootstrap.cmd.custom	  3) Custom path
+bootstrap.cmd.custom_blank	ERROR: custom DEVROOT cannot be blank.
+bootstrap.cmd.custom_prompt	Custom DEVROOT path: 
+bootstrap.cmd.d_missing	  1) D:\\dev  (D: drive not available)
+bootstrap.cmd.d_recommended	  1) D:\\dev  (recommended)
+bootstrap.cmd.d_unavailable	ERROR: D:\\ is not available in this Windows session.
+bootstrap.cmd.detected	  detected     : "{0}"
+bootstrap.cmd.detecting	Detecting devroot from this script's location:
+bootstrap.cmd.devroot_heading	=== Set DEVROOT ============================================================
+bootstrap.cmd.done	Done.
+bootstrap.cmd.drive_missing	DEVROOT drive/root does not exist: {0}\\
+bootstrap.cmd.drive_required	DEVROOT must include a drive, for example D:\\dev.
+bootstrap.cmd.error	ERROR: {0}
+bootstrap.cmd.error_prefix	ERROR: 
+bootstrap.cmd.explicit_path	Pass a path explicitly, e.g.  SetDevRoot.cmd X:\\your\\devroot /assumeyes
+bootstrap.cmd.failed_one	Agent Kaizen setup exited with errors. Review the elevated window and
+bootstrap.cmd.failed_two	the support logs in the project's setup\\logs folder, then rerun.
+bootstrap.cmd.folder_required	DEVROOT must be a folder path, not only a drive root.
+bootstrap.cmd.found	  [found]   {0}
+bootstrap.cmd.help_aliases	  help        show this help. Aliases: /?  /help  -h  --help
+bootstrap.cmd.help_codes	needed. Exit codes: 0 set/already-correct, 1 error, 2 declined.
+bootstrap.cmd.help_effects	Sets ONLY the DEVROOT user variable (via setx); never touches PATH. No admin
+bootstrap.cmd.help_example	             SetDevRoot.cmd X:\\your\\devroot
+bootstrap.cmd.help_help	  SetDevRoot.cmd /?
+bootstrap.cmd.help_invocation	  SetDevRoot.cmd [path] [/nopause] [/planonly] [/liststeps] [/no-user-env-writes] [/assumeyes] [/language-pack english|spanish]
+bootstrap.cmd.help_language	  /language-pack english|spanish selects presentation only; English aliases remain valid.
+bootstrap.cmd.help_menu	             1) D:\\dev  2) C:\\dev  3) Custom path
+bootstrap.cmd.help_never_c	             It never silently chooses C:\\dev.
+bootstrap.cmd.help_no_path	  (no path)  choose DEVROOT interactively:
+bootstrap.cmd.help_nopause	  /nopause   non-interactive: no prompts, no final pause (alias -q).
+bootstrap.cmd.help_path	  path       use that folder instead (skips the confirm prompt), e.g.
+bootstrap.cmd.help_plan	  /planonly  show what would be set; do not write HKCU\\Environment.
+bootstrap.cmd.help_requires_path	             Requires a path unless DEVROOT is already set.
+bootstrap.cmd.help_session	  /no-user-env-writes  update this cmd session only; skip persistent writes.
+bootstrap.cmd.help_steps	  /liststeps show the setup plan; do not write HKCU\\Environment.
+bootstrap.cmd.help_title	SetDevRoot.cmd: set the DEVROOT user environment variable
+bootstrap.cmd.help_usage	Usage:
+bootstrap.cmd.help_yes	  /assumeyes accept D:\\dev when D: exists or explicit paths without prompting.
+bootstrap.cmd.incomplete	Agent Kaizen setup bundle is incomplete:
+bootstrap.cmd.issues	Finished with issues (exit {0}).
+bootstrap.cmd.language_bundle	AK_LANGUAGE_BUNDLE: keep the complete setup folder and its languages folder together.
+bootstrap.cmd.language_name	AK_LANGUAGE_NAME: use -LanguagePack english or -LanguagePack spanish; SetDevRoot uses /language-pack.
+bootstrap.cmd.menu_prompt	DEVROOT [1/2/3/C]: 
+bootstrap.cmd.missing	  Missing "{0}"
+bootstrap.cmd.missing_sibling	  [missing] {0}
+bootstrap.cmd.new_terminals	This persists for NEW terminals and apps; already-open ones need a restart.
+bootstrap.cmd.no_d	ERROR: D:\\ is not available and /assumeyes will not silently choose C:\\dev.
+bootstrap.cmd.no_siblings	  WARNING: none of the expected siblings were found here; double-check this devroot.
+bootstrap.cmd.nothing_changed	Nothing was changed. Choose D:\\dev, C:\\dev, or pass a custom folder path.
+bootstrap.cmd.overwrite	Overwrite DEVROOT? [y/N] 
+bootstrap.cmd.path_example	Pass a path, e.g.  SetDevRoot.cmd D:\\dev /nopause
+bootstrap.cmd.pause	Press any key to continue . . .
+bootstrap.cmd.plan_only	Plan only: no user environment writes were made.
+bootstrap.cmd.preview	Plan-only: would set DEVROOT = "{0}" but no user environment write was made.
+bootstrap.cmd.previous	DEVROOT is currently: "{0}"
+bootstrap.cmd.proposed	New value would be:    "{0}"
+bootstrap.cmd.protected	DEVROOT must not be inside {0}.
+bootstrap.cmd.ps_example	  PowerShell  $env:DEVROOT='{0}'
+bootstrap.cmd.required	ERROR: DEVROOT is required in non-interactive mode.
+bootstrap.cmd.runtime	Windows PowerShell 5.1+ is required but was not found on PATH.
+bootstrap.cmd.selected	Selected DEVROOT: "{0}"
+bootstrap.cmd.session_only	No user environment write requested. This cmd session will use DEVROOT = "{0}"; HKCU\\Environment is unchanged.
+bootstrap.cmd.setting	Setting DEVROOT = "{0}"  (user scope, via setx) ...
+bootstrap.cmd.setup_folder	  setup folder : "{0}"
+bootstrap.cmd.setx_failed	ERROR: setx failed; DEVROOT was not changed.
+bootstrap.cmd.siblings	Expected siblings under "{0}":
+bootstrap.cmd.step_five	  5. Report expected sibling folders under DEVROOT.
+bootstrap.cmd.step_four	  4. Persist DEVROOT unless /planonly or /no-user-env-writes is set.
+bootstrap.cmd.step_one	  1. Choose DEVROOT from explicit path, current DEVROOT, D:\\dev, or the menu.
+bootstrap.cmd.step_three	  3. Validate the drive exists and the target is not a drive root or system path.
+bootstrap.cmd.step_two	  2. Read the currently persisted HKCU\\Environment\\DEVROOT value.
+bootstrap.cmd.steps	Planned SetDevRoot steps:
+bootstrap.cmd.title	Agent Kaizen Setup Launcher
+bootstrap.cmd.unchanged	DEVROOT is already set to "{0}".  No change needed.
+bootstrap.cmd.unset	Current persisted DEVROOT: (not set)
+bootstrap.cmd.verification_failed	ERROR: verification failed. Registry now reads "{0}".
+bootstrap.cmd.verified	Verified: HKCU\\Environment\\DEVROOT = "{0}"
+common.bash.download.artifact	artifact
+common.bash.download.cached_mismatch	cached SHA-256 mismatch (expected {0}, observed {1})
+common.bash.download.digest_mismatch	SHA-256 mismatch (expected {0}, observed {1})
+common.bash.download.removed	(removed)
+common.bash.download.shape_mismatch	downloaded artifact failed its {0} check
+common.bash.download.size	size
+common.bash.installer_common.command_required	ak_run called without a command
+common.bash.installer_common.message_001	ERROR: %s must be 0 or 1, got '%s'.\\n
+common.bash.installer_common.message_002	ERROR: %s\\n
+common.bash.installer_common.message_003	Skipped: %s\\n
+common.bash.installer_common.message_004	invalid empty setup step name for {0}
+common.bash.installer_common.message_005	  RepoRoot: %s\\n
+common.bash.installer_common.message_007	  Logs    : %s\\n\\n
+common.bash.installer_common.message_008	Planned setup steps:\\n
+common.bash.installer_common.message_018	Plan JSON written: %s\\n
+common.bash.installer_common.message_024	ERROR: unregistered setup step id: %s\\n
+common.bash.installer_common.message_025	Plan-only: step not executed.\\n
+common.bash.installer_common.message_026	Self-test: validating step shape only; no external actions.\\n
+common.bash.installer_common.message_027	External command blocked by installer safety mode: {0}
+common.bash.installer_common.message_028	Network request blocked by installer safety mode: {0}
+common.bash.installer_common.message_034	Command not started: working directory does not exist: %s. Log: %s\\n
+common.bash.installer_common.message_035	\\r[%s] step %d/%d elapsed %02d:%02d:%02d %s
+common.bash.installer_common.message_037	Command failed with exit code %s. Log: %s\\n
+common.bash.installer_common.message_038	    command completed successfully. Log: %s\\n
+common.bash.installer_common.message_039	REJECTED DOWNLOAD: %s\\n  reason: %s\\n
+common.bash.installer_common.message_040	REJECTED DOWNLOAD: removed %s\\n  reason: %s\\n
+common.bash.installer_common.message_044	WARNING: could not record the digest of %s; the next run re-fetches it.\\n
+common.bash.installer_common.message_045	ak_download: unknown option: {0}
+common.bash.installer_common.message_046	ak_download requires a URI and an output path.
+common.bash.installer_common.message_047	ak_download --min-bytes must be a whole number of bytes: {0}
+common.bash.installer_common.message_048	ak_download --sha256 must be 64 hexadecimal characters: {0}
+common.bash.installer_common.message_049	ak_download --sha256 must be 64 hexadecimal characters: {0}
+common.bash.installer_common.message_050	ak_download --shape must be zip or shell: {0}
+common.bash.installer_common.message_051	ak_download needs --sha256 <64-hex> or --shape <zip|shell> for {0}; an unverified artifact is never installed.
+common.bash.installer_common.message_052	No SHA-256 tool (sha256sum, shasum, or openssl) is available to verify {0}.
+common.bash.installer_common.message_053	Cached download SHA-256 mismatch for {0}: expected {1}, observed {2}. The cached artifact was quarantined at {3} and nothing was installed from it. Re-run to fetch {4} again, or correct the expected hash.
+common.bash.installer_common.message_054	%s already downloaded: %s\\n
+common.bash.installer_common.message_055	%s carries no recorded digest, so its shape alone does not qualify it for reuse; re-fetching %s.\\n
+common.bash.installer_common.message_056	Neither curl nor wget is available for download: {0}
+common.bash.installer_common.message_057	Download failed (exit %s); no partial artifact was promoted to %s.\\n
+common.bash.installer_common.message_058	Downloaded artifact from {0} is not a valid {1} of at least {2} bytes; the server most likely returned an error or redirect page. Nothing was promoted to {3} and the rejected download was retained at {4}.
+common.bash.installer_common.message_059	No SHA-256 tool (sha256sum, shasum, or openssl) is available to verify {0}.
+common.bash.installer_common.message_060	Download SHA-256 mismatch for {0}: expected {1}, observed {2}. Nothing was promoted to {3} and the rejected download was retained at {4}. Confirm the URL and the expected hash, then re-run.
+common.bash.installer_common.message_061	Could not promote the verified download to {0}.
+common.bash.installer_common.message_062	%s verified and cached: %s\\n  sha256: %s\\n
+common.bash.installer_common.message_063	%s verified and cached: %s\\n
+common.bash.installer_common.message_064	WARNING: no SHA-256 tool is available, so %s carries no recorded digest and the next run re-fetches it.\\n
+common.bash.installer_common.message_068	invalid persisted environment variable name: {0}
+common.bash.installer_common.message_073	invalid environment variable name: {0}
+common.bash.skip.reason_001	not selected; Turso installs from its prebuilt wheel
+common.bash.skip.reason_002	Turso already installed; Rust not needed
+common.bash.skip.reason_003	prebuilt Turso wheel present; Rust not needed
+common.bash.skip.reason_004	store URL present but network is disabled
+common.bash.skip.reason_005	link creation blocked by --no-external-actions
+common.bash.skip.reason_006	no skills found at {0}
+common.bash.skip.reason_007	no directories containing SKILL.md found under {0}
+common.bash.tooling.action.discovery	GitHub skill repository discovery
+common.bash.tooling.action.rust	Rust toolchain (rustup) download
+common.bash.tooling.message_001	Rust already available: %s\\n
+common.bash.tooling.message_002	skills: download blocked by safety mode; store left empty (run setup/link-skills.sh later).\\n
+common.bash.tooling.message_003	skills: git not found; skipping.\\n
+common.bash.tooling.message_004	skills: python not found; skipping.\\n
+common.bash.tooling.message_007	skills: none found (GitHub unreachable?); store left empty.\\n
+common.bash.tooling.message_008	\\nAgent Kaizen skills (skill-drafting is always installed):\\n
+common.bash.tooling.message_009	Enter numbers to add (comma-separated), 'all', or Enter for skill-drafting only: 
+common.bash.tooling.message_010	skills: non-interactive; installing skill-drafting only.\\n
+common.bash.tooling.message_011	  [warn] clone failed: %s\\n
+common.bash.tooling.message_012	%d skill(s) linked into .agents/skills and .claude/skills (store: %s).\\n
+common.bash.tooling.message_013	\\n%sAgent Kaizen setup failed.%s\\n
+common.bash.tooling.message_014	  Step  : %d/%d %s\\n
+common.bash.tooling.message_015	  Logs  : %s\\n
+common.bash.tooling.message_016	  State : %s\\n
+common.bash.tooling.message_017	  Nothing was force-overwritten. Fix the issue above and rerun; the installer is safe to repeat.\\n
+common.bytes_unknown	unknown
+common.confirm.answer	Please answer Y or N.
+common.confirm.default_no	[y/N]
+common.confirm.default_yes	[Y/n]
+common.confirm.prefix_lower	y
+common.confirm.prefix_upper	Y
+common.dashboard.active	ACTIVE {{0}} elapsed {{1}}: {{2}}
+common.dashboard.log	LOG: {{0}}
+common.dashboard.note	NOTE: {{0}}
+common.download.progress	{{0}}: {{1:n1}}/{{2:n1}} MB ({{3}}%) {{4:n1}} MB/s ETA {{5:hh\\:mm\\:ss}}
+common.download_prefix	down: 
+common.generated.venv_missing	Python venv not found. Run the setup script.
+common.help.comfyui	Guided installation of ComfyUI beside Agent Kaizen under DEVROOT. CPU torch is the default; Gpu selects CUDA. CudaIndex is used only with Gpu. The first clone uses the current unpinned default branch; reruns do not update it. A nondefault VenvPath does not set COMFYUI_VENV: set that variable manually to the same path so the runtime can find it.
+common.help.default	Default
+common.help.main	Agent Kaizen installer for Windows. DEVROOT contains managed tools, projects, environments and setup logs. Managed tools are the default; an external tool requires explicit selection. The normal interactive path opens the existing dedicated elevated Windows PowerShell window. Review the plan before installation. Safety and confirmation flags keep their existing meanings.
+common.help.ollama	Pull the selected Ollama models and print the process-scoped environment needed by Agent Kaizen. An already-running Ollama server retains its startup model-store path: restart it with OLLAMA_MODELS set before relying on relocation. This script has no confirmation prompt and does not persist user variables.
+common.help.options	Options (English spellings also remain valid):
+common.help.pytorch	Install the opt-in PyTorch extra for in-process sentence-transformers embeddings and semantic chunking. Use an explicit interpreter or the required shared Kaizen environment. CUDA is the default; Cpu selects CPU-only torch. The CUDA 12.1 index is a conservative compatibility default, not GPU detection; override CudaIndex when the driver/GPU needs a different wheel such as cu128. HF_HOME changes only in the current process; a declared DEVMODELS1 supplies the cache. This script has no confirmation prompt.
+common.help.skills	Optionally clone or update the sibling SKILLS store, then link each skill into .agents/skills and .claude/skills. Reruns repair dangling links but only add entries: removed store skills are not pruned. A populated non-Git store is never overwritten by a clone. The linker has no confirmation prompt and does not persist user variables.
+common.help.usage	Usage:
+common.help.value	VALUE
+common.help_option	Show selected-language help without installation effects.
+common.initializing	Initializing
+common.installer_common.extra_004	Agent Kaizen setup  {{0}}%  step {{1}}/{{2}}  {{3}}
+common.installer_common.extra_005	WATCH: command log size {{0}}, last write {{1}}
+common.installer_common.message_001	DEVROOT was not supplied and the repo parent is on the system drive. Pass -DevRoot explicitly.
+common.installer_common.message_002	  RepoRoot: {{0}}
+common.installer_common.message_003	  DEVROOT : {{0}}
+common.installer_common.message_004	  Logs    : {{0}}
+common.installer_common.message_005	Planned setup steps:
+common.installer_common.message_006	Plan JSON written: {{0}}
+common.installer_common.message_007	Setup-state save skipped: {{0}}
+common.installer_common.message_008	Plan-only: step not executed.
+common.installer_common.message_009	Self-test: validating step shape only; no external actions.
+common.installer_common.message_010	FAILED: {{0}}
+common.installer_common.message_011	External command blocked by installer safety mode: {0}
+common.installer_common.message_012	Network request blocked by installer safety mode: {0}
+common.installer_common.message_013	Recent command output:
+common.installer_common.message_014	Command failed with exit code {{0}}. Log: {{1}}
+common.installer_common.message_015	Command failed with exit code {0}: {1}
+common.installer_common.message_016	Shared Agent Kaizen venv Python not found: {0}. Run the core installer first or pass -PythonExe.
+common.installer_common.message_017	python not found on PATH and shared Agent Kaizen venv is missing.
+common.language_bundle	Setup language data is unavailable or invalid. Keep the complete setup/languages folder with the installer.
+common.language_help	Select presentation for this invocation; default: AK_LANGUAGE_PACK, then english. English options remain valid.
+common.language_name	Choose a setup language with LanguagePack/--language-pack: english or spanish.
+common.menu.all	all
+common.menu.none	none
+common.menu.separate	separate
+common.menu.shared	shared
+common.network.extra_002	Downloaded {{0}}, {{1}}/s, total size unknown
+common.network.message_001	The platform could not create a SHA-256 implementation.
+common.network.message_002	ExpectedSha256 must contain exactly 64 hexadecimal characters.
+common.network.message_003	Cached download length mismatch for {0}: expected {1}, observed {2}.
+common.network.message_004	Cached download SHA-256 mismatch for {0}.
+common.network.message_005	Already downloaded: {{0}}
+common.network.message_006	Download length mismatch for {0}: expected {1} bytes, received {2}.
+common.network.message_007	Download length mismatch for {0}: expected {1} bytes, received {2}.
+common.network.message_008	Download SHA-256 mismatch for {0}.
+common.setup.banner	== Agent Kaizen Setup 
+common.status.failed	FAILED
+common.status.ok	OK
+common.status.partial	PARTIAL
+common.status.plan	PLAN
+common.status.running	RUNNING
+common.status.selftest	SELFTEST
+common.status.skipped	SKIPPED
+common.status.starting	starting
+common.status.working	working
+common.step.counter	Step {0}/{1}
+common.unknown	Unknown
+common.waiting	  (waiting)
+windows.context_ui.message_001	Choose where Agent Kaizen should keep repos, tools, and setup logs:
+windows.context_ui.message_002	  1) D:\\dev  (recommended)
+windows.context_ui.message_003	  1) D:\\dev  (D: drive not available)
+windows.context_ui.message_005	  3) Custom path
+windows.context_ui.message_007	D:\\ is not available. Choose 2 for C:\\dev or 3 for a custom path.
+windows.context_ui.message_008	D:\\ is not available in this Windows session.
+windows.context_ui.message_009	Custom DEVROOT path
+windows.context_ui.message_010	Custom DEVROOT cannot be blank.
+windows.context_ui.message_011	Choose 1, 2, or 3.
+windows.context_ui.message_012	Selected DEVROOT: {{0}}
+windows.context_ui.message_013	Use this location? [Y/n]
+windows.context_ui.message_014	Please answer Y or N.
+windows.context_ui.message_015	DEVROOT is required in non-interactive mode. Pass DEVROOT explicitly, for example: Install-Agent-Kaizen.cmd D:\\dev -NoPrompt
+windows.context_ui.message_016	DEVROOT is required with -AssumeYes when D:\\ is unavailable. Pass DEVROOT explicitly, for example: Install-Agent-Kaizen.cmd X:\\dev -AssumeYes
+windows.context_ui.message_017	DEVROOT is required because input is not an interactive console. Pass DEVROOT and -NoPrompt explicitly.
+windows.context_ui.message_018	RepoName must use letters, digits, dot, dash, or underscore and cannot be a dot-only path: {0}
+windows.context_ui.message_019	NewVenv must use letters, digits, dot, dash, or underscore and cannot be a dot-only path: {0}
+windows.context_ui.message_020	Duplicate must use letters, digits, dot, dash, or underscore and cannot be a dot-only path: {0}
+windows.context_ui.message_021	Input is not an interactive console. Rerun with -NoPrompt (documented defaults) or -AssumeYes after supplying DEVROOT explicitly.
+windows.context_ui.message_022	Resolved repository path must be a strict child of DEVROOT: {0}
+windows.context_ui.message_023	External Git mode requires -GitPath <absolute-git.exe> in non-interactive and plan-only execution.
+windows.context_ui.message_024	External GitHub CLI mode requires -GhPath <absolute-gh.exe> in non-interactive and plan-only execution.
+windows.context_ui.message_025	-GitPath is valid only with -GitMode external. Remove the path or select external mode.
+windows.context_ui.message_026	-GhPath is valid only with -GhMode external. Remove the path or select external mode.
+windows.context_ui.message_027	-PyTursoWheelUrl requires -PyTursoWheelSha256 <64-hex-sha256> because a wheel contains executable native code.
+windows.context_ui.message_028	-PyTursoWheelSha256 requires -PyTursoWheelUrl.
+windows.context_ui.message_029	-NoDevTools conflicts with explicit -WithRust/-WithBuildTools/-WithDotNet/-WithCMake/-WithNode/-WithVSCode selections.
+windows.context_ui.message_030	Skipped: {0}
+windows.diagnostics.extra_013	<runtime installer path was not recorded>
+windows.diagnostics.extra_014	Windows reported an App Installer dependency failure.
+windows.diagnostics.extra_015	Required dependency: Microsoft.WindowsAppRuntime.1.8 >= 8000.616.304.0
+windows.diagnostics.extra_016	Runtime installer: {0}
+windows.diagnostics.extra_017	Manual retry: "{0}" --quiet
+windows.diagnostics.extra_018	Then rerun Install-Agent-Kaizen.cmd from a fresh terminal.
+windows.diagnostics.extra_020	Git and/or Python could not be installed automatically.
+windows.diagnostics.extra_021	Install them manually, then rerun the installer:
+windows.diagnostics.extra_022	  Git for Windows : https://git-scm.com/download/win
+windows.diagnostics.extra_023	  Python 3.12+    : https://www.python.org/downloads/  (tick "Add python.exe to PATH")
+windows.diagnostics.extra_024	If they were just installed, open a fresh terminal and rerun.
+windows.diagnostics.extra_026	If App Installer was installed or repaired, open a fresh terminal and rerun the installer.
+windows.diagnostics.extra_027	In Windows Sandbox, restart the sandbox session if a fresh terminal still cannot invoke winget.exe.
+windows.diagnostics.extra_028	Manual fallback: install Git for Windows and Python 3.12+, then rerun.
+windows.diagnostics.extra_029	Fix the issue above, review the saved state and logs, then rerun; validated work is reused, but earlier changes may remain.
+windows.diagnostics.message_001	      [ok] {0}
+windows.diagnostics.message_002	      [warn] {0}
+windows.diagnostics.message_003	Transcript log: {{0}}
+windows.diagnostics.message_004	Support bundle: {{0}}
+windows.diagnostics.message_005	Transcript could not start: {0}
+windows.diagnostics.message_006	Log mirror: {{0}}
+windows.diagnostics.message_007	Log mirror failed: {0}
+windows.diagnostics.message_008	 Agent Kaizen setup FAILED at step {{0}}/{{1}}: {{2}}
+windows.diagnostics.message_009	Reason: {{0}}
+windows.diagnostics.message_010	Last command log: {{0}}
+windows.diagnostics.message_011	Full transcript: {{0}}
+windows.diagnostics.message_012	Support bundle: {{0}}
+windows.diagnostics.message_013	Copy support bundle: type "{{0}}" | clip
+windows.diagnostics.message_014	Logs folder: {{0}}
+windows.diagnostics.message_015	Recovery hint:
+windows.diagnostics.message_016	DEVROOT cannot be blank. Choose D:\\dev, C:\\dev, or pass a custom folder path.
+windows.diagnostics.message_017	DEVROOT drive/root does not exist: {0}
+windows.diagnostics.message_018	DEVROOT must be a folder path, not only a drive root.
+windows.diagnostics.message_019	DEVROOT must not be inside a protected system folder: {0}
+windows.diagnostics.message_020	DEVROOT must not be the shared system-data root: {0}
+windows.duplication_apply.extra_001	New project folder name
+windows.duplication_apply.extra_002	Project folder name
+windows.duplication_apply.extra_005	Managed Agent Kaizen project validated: {0}
+windows.duplication_apply.extra_013	New Agent Kaizen project ready: {0}
+windows.duplication_apply.extra_016	Developer PowerShell launcher written: open-{0}-devshell.cmd
+windows.duplication_apply.extra_017	Workspace, launcher, and SKILLS folder are present.
+windows.duplication_apply.message_001	-Duplicate requires an existing git-backed Agent Kaizen project under DEVROOT; install the primary project first.
+windows.duplication_apply.message_002	An Agent Kaizen project already exists at: {0}
+windows.duplication_apply.message_003	Duplicate the framework into a new project? (shared engine + its own database)
+windows.duplication_apply.message_004	  1) New project - same shared venv (smaller; dependency changes are shared)
+windows.duplication_apply.message_005	  2) New project - a separate venv (isolated; installs another dependency environment)
+windows.duplication_apply.message_006	  3) No - skip duplication; do a normal Agent Kaizen install/update
+windows.duplication_apply.message_007	Choose [1/2/3] (default 3)
+windows.duplication_apply.message_008	  Please enter 1, 2, or 3.
+windows.duplication_apply.message_009	The project folder holds the Agent Kaizen source, its local database/work records, its setup
+windows.duplication_apply.message_010	logs, and its VS Code workspace. Managed Git, gh, Python, and wheels remain sibling resources
+windows.duplication_apply.message_011	under DEVROOT. Renaming this folder changes the project/workspace name, not DEVROOT.
+windows.duplication_apply.message_012	Duplication requires a project name.
+windows.duplication_apply.message_013	Invalid project name: {0}
+windows.duplication_apply.message_014	No source Agent Kaizen project to duplicate from.
+windows.duplication_apply.message_015	Duplication plan denied ({0}): {1}
+windows.duplication_apply.message_016	Duplicating {{0}} -> {{1}}
+windows.duplication_apply.message_017	  no-op   : managed project topology (customized files preserved)
+windows.duplication_apply.message_018	  Action : {{0}}
+windows.duplication_apply.message_019	  Other project files, wrapper, DB, skills, and workspace were not rewritten.
+windows.duplication_apply.message_020	  copy : {0}
+windows.duplication_apply.message_021	Invalid venv name: {0}
+windows.duplication_apply.message_022	Resolved venv path must be a strict child of the DEVROOT venv folder: {0}
+windows.duplication_apply.message_023	Python venv not found: {0}. Run a normal install first.
+windows.duplication_apply.message_024	  Engine : linked from {{0}} (shared codebase)
+windows.duplication_apply.message_025	Engine : mixed links and copies from {{0}}; copied entries will not track source replacements: {{1}}
+windows.duplication_apply.message_026	  Venv   : {{0}}
+windows.duplication_apply.message_027	  DB     : {{0}}\\db\\kaizen.db (its own)
+windows.duplication_apply.message_028	  Run    : {{0}} manage database reconcile --output_json
+windows.duplication_apply.message_029	  Open   : {{0}}
+windows.duplication_apply.message_030	Missing kaizen.py: {0}
+windows.duplication_apply.message_031	Press Enter to close
+windows.duplication_state.extra_001	Project folder name
+windows.duplication_state.extra_005	Target topology is non-empty but does not exactly match the selected source project.
+windows.duplication_state.extra_006	Existing extension is neither the exact master link nor an owned copied identity.
+windows.duplication_state.extra_007	Copied extension ID must be lowercase publisher.name (a-z0-9- segments).
+windows.duplication_state.extra_008	Copied extension ID must differ from the master extension ID.
+windows.duplication_state.extra_009	Copied extension display name must differ from the master extension display name.
+windows.duplication_state.extra_010	Copied extension display name must be printable and at most 100 characters.
+windows.duplication_state.extra_011	Extension identity collision is unprovable through reparse-point project root {0}
+windows.duplication_state.extra_012	Copied extension ID collides with {0}
+windows.duplication_state.extra_013	Copied extension display name collides with {0}
+windows.duplication_state.extra_014	Existing copied extension identity is {0}; warm reruns cannot rewrite it.
+windows.duplication_state.extra_015	Copy-to-link conversion is denied because it would discard project-owned customization.
+windows.duplication_state.message_001	Multiple eligible Agent Kaizen master projects exist under DEVROOT; pass -RepoName to select one explicitly.
+windows.duplication_state.message_002	  A name is required.
+windows.duplication_state.message_003	  Use letters, digits, dot, dash, underscore only; dot-only names are invalid.
+windows.duplication_state.message_004	The VS Code extension can either stay linked to the shared master (one maintained copy) or
+windows.duplication_state.message_005	be copied into this project for independent customization. A copy needs its own identity and
+windows.duplication_state.message_006	does not receive later master-source replacements automatically.
+windows.duplication_state.message_007	Extension source: 1) link shared master  2) copy for customization [1]
+windows.duplication_state.message_008	  Please enter 1 or 2.
+windows.duplication_state.message_009	Unique extension ID (publisher.name)
+windows.duplication_state.message_010	Unique extension display name
+windows.duplication_state.message_011	File link unavailable; copied instead and future source replacements will not propagate: {0}
+windows.duplication_state.message_012	Refusing extension-link quarantine outside an ordinary target project: {0}
+windows.duplication_state.message_013	Extension binding could not be quarantined exclusively; the current path was left untouched: {0}
+windows.duplication_state.message_014	RECOVERY REQUIRED: the quarantined extension binding was not the exact master link and could not be restored at {0}: {1}
+windows.duplication_state.message_015	Extension binding changed during quarantine; the moved object was restored and no object was deleted.
+windows.duplication_state.message_016	RECOVERY REQUIRED: the quarantined extension binding was not the exact master link and the original path is occupied; preserve and inspect {0}
+windows.duplication_state.message_017	RECOVERY REQUIRED: quarantined extension link is not bound to the expected master; preserve and inspect {0}
+windows.duplication_state.message_018	RECOVERY REQUIRED: extension destination is occupied; preserve the current object and exact master-link quarantine at {0}
+windows.duplication_state.message_019	RECOVERY REQUIRED: exact master-link quarantine could not be restored at {0}: {1}
+windows.duplication_state.message_020	RECOVERY REQUIRED: restored extension path no longer proves the exact master binding: {0}
+windows.duplication_state.message_021	Extension identity is not provable from {0}: {1}
+windows.duplication_state.message_022	Extension identity is not a lowercase publisher.name pair: {0}
+windows.duplication_state.message_023	Extension display name is missing or invalid: {0}
+windows.duplication_state.message_024	Master extension folder is missing: {0}
+windows.duplication_state.message_025	Refusing extension-stage cleanup through an absent or reparse-point project root: {0}
+windows.duplication_state.message_026	Refusing unsafe extension-stage cleanup: {0}
+windows.duplication_state.message_027	Refusing extension staging through reparse-point project root: {0}
+windows.duplication_state.message_028	Staged extension identity verification failed.
+windows.duplication_state.message_029	Extension stage and destination must share one parent.
+windows.duplication_state.message_030	Extension destination appeared before the exclusive rename: {0}
+windows.duplication_state.message_031	Duplication extension action denied ({0}): {1}
+windows.duplication_state.message_032	  no-op   : extension ({{0}})
+windows.duplication_state.message_033	Extension link creation did not bind to the exact master: {0}
+windows.duplication_state.message_034	  {{0,-8}}: extension
+windows.duplication_state.message_035	Extension binding changed while the copy was staged; the current path was left untouched.
+windows.duplication_state.message_036	Staged extension copy could not be committed; the exact master link was restored: {0}
+windows.duplication_state.message_037	Staged extension copy could not be committed: {0}
+windows.duplication_state.message_038	RECOVERY REQUIRED: committed extension copy is present but its retained master-link quarantine is no longer provable: {0}
+windows.duplication_state.message_039	  recovery: retained inactive exact master link for owner-controlled rollback at {{0}}
+windows.duplication_state.message_040	  copy    : extension (customizable copy)
+windows.install_agent_kaizen.extra_003	Could not start the elevated PowerShell installer: {{0}}
+windows.install_agent_kaizen.extra_004	The dedicated Windows PowerShell installer did not receive an administrator token.
+windows.install_agent_kaizen.extra_005	Agent Kaizen Setup - Windows PowerShell 5.1
+windows.install_agent_kaizen.extra_006	Administrator: Agent Kaizen Setup - Windows PowerShell 5.1
+windows.install_agent_kaizen.extra_009	Resolve DEVROOT and create setup folders
+windows.install_agent_kaizen.extra_010	Preflight Windows Sandbox, source, and safety mode
+windows.install_agent_kaizen.extra_011	Choose developer tools to install
+windows.install_agent_kaizen.extra_012	Detect winget (optional; Git/Python fall back to direct downloads)
+windows.install_agent_kaizen.extra_013	Install or validate the selected Git CLI
+windows.install_agent_kaizen.extra_014	Install, validate, or explicitly skip GitHub CLI (gh)
+windows.install_agent_kaizen.extra_015	Install or validate Python 3.12+
+windows.install_agent_kaizen.extra_016	Install Rust (needed to compile Turso)
+windows.install_agent_kaizen.extra_017	Install Visual Studio Build Tools (needed to compile Turso)
+windows.install_agent_kaizen.extra_018	Clone or update Agent Kaizen repository
+windows.install_agent_kaizen.extra_019	Create or refresh shared Python venv
+windows.install_agent_kaizen.extra_020	Install Agent Kaizen Python dependencies
+windows.install_agent_kaizen.extra_021	Generate workspace, launcher, and skills folder
+windows.install_agent_kaizen.extra_022	Select and install Agent Kaizen skills
+windows.install_agent_kaizen.extra_023	Initialize DB and run health checks
+windows.install_agent_kaizen.extra_024	Optional: install .NET SDKs (8 and 9)
+windows.install_agent_kaizen.extra_025	Optional: install CMake
+windows.install_agent_kaizen.extra_026	Optional: install Node.js
+windows.install_agent_kaizen.extra_027	Optional: install VS Code with Claude Code and Codex
+windows.install_agent_kaizen.extra_034	Plan-only complete; no install actions were run.
+windows.install_agent_kaizen.extra_035	Self-test complete; step shape validated without install actions.
+windows.install_agent_kaizen.extra_036	Previously reviewed tool ownership and developer-tool choices confirmed.
+windows.install_agent_kaizen.extra_037	Core ready; optional failures
+windows.install_agent_kaizen.help	Agent Kaizen installer for Windows. DEVROOT contains managed tools, projects, environments and setup logs. Managed tools are the default; an external tool requires explicit selection. The normal interactive path opens the existing dedicated elevated Windows PowerShell window. Review the plan before installation. Safety and confirmation flags keep their existing meanings.\n\nUsage:\n  setup\\install-agent-kaizen.ps1 [options]\n\nOptions (English spellings also remain valid):\n  -DevRoot VALUE  Parent directory for managed tools, projects and environments.\n  -RepoName VALUE  Repository folder and workspace name. (Default: agent-kaizen)\n  -RepoUrl VALUE  Git URL used when no repository source override is supplied. (Default: https://github.com/LevyBytes/agent-kaizen.git)\n  -RepoSource VALUE  Explicit local path or Git URL used as the repository source.\n  -Ref VALUE  Explicit Git revision or reference to check out.\n  -NoPersistDevRoot  Suppress the installer's DEVROOT/KAIZEN user-variable persistence step.\n  -NoPrompt  Disable interactive installer decisions.\n  -NoPause  Skip the closing prompt.\n  -PlanOnly  Show the plan without applying installation steps.\n  -ListSteps  List the steps without applying installation steps.\n  -EmitPlanJson VALUE  Path for the canonical JSON plan snapshot.\n  -SelfTest  Validate step shapes without executing external installation actions.\n  -NoProgressHeader  Suppress the live progress dashboard.\n  -NoNetwork  Block installer network actions, including package downloads.\n  -NoExternalActions  Block external actions through the existing installer safety gates.\n  -NoUserEnvWrites  Block user-environment persistence through the shared installer controls.\n  -AssumeYes  Use the existing explicit noninteractive confirmation behavior.\n  -WithRust  Select the Rust toolchain.\n  -WithBuildTools  Select Visual Studio Build Tools.\n  -WithDotNet  Select the managed .NET SDKs.\n  -WithCMake  Select managed CMake.\n  -WithNode  Select managed Node.js.\n  -WithVSCode  Select managed VS Code with Claude Code and Codex extensions.\n  -NoDevTools  Skip optional developer-tool selection; Turso then requires a compatible prebuilt wheel.\n  -PyTursoWheelUrl VALUE  Explicit URL of a compatible pyturso wheel; supply its SHA-256 too.\n  -PyTursoWheelSha256 VALUE  Exact 64-digit hexadecimal SHA-256 for the declared pyturso wheel.\n  -UpdateExisting  Explicitly request updates to existing repositories.\n  -ProjectName VALUE  Project folder/workspace name; takes precedence over -RepoName.\n  -Duplicate VALUE  Create a new project from an existing master, sharing its engine and giving it its own database.\n  -NewVenv VALUE  With duplication, name a separate Python environment instead of sharing the existing environment.\n  -ExtensionMode VALUE  Extension ownership: link or copy. Copy mode requires a distinct identity. (Default: link)\n  -ExtensionId VALUE  Unique lowercase publisher.name identity for an extension copy.\n  -ExtensionDisplayName VALUE  Unique printable display name for an extension copy, at most 100 characters.\n  -GitMode VALUE  Git ownership: managed or external. External mode requires an explicit path. (Default: managed)\n  -GitPath VALUE  Absolute path of an explicitly selected external git.exe.\n  -GhMode VALUE  GitHub CLI ownership: managed, external or skip. External mode requires an explicit path. (Default: managed)\n  -GhPath VALUE  Absolute path of an explicitly selected external gh.exe.\n  -LanguagePack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.\n  -Help  Show this help before installation effects.
+windows.install_agent_kaizen.message_001	Running in a dedicated elevated Windows PowerShell 5.1 window.
+windows.install_agent_kaizen.message_002	Agent Kaizen is a local SAVMI/Kaizen system for planning, verifying, recording, and improving AI coding-agent work.
+windows.install_agent_kaizen.message_003	DEVROOT is the parent folder for its managed tools, projects, environments, and setup logs.
+windows.install_agent_kaizen.message_004	Managed tools are used by default; detected external tools are used only when you explicitly select them.
+windows.install_agent_kaizen.message_005	Administrator approval is requested because some optional Windows prerequisites may require it.
+windows.install_agent_kaizen.message_006	=== Agent Kaizen installer self-test ===
+windows.install_agent_kaizen.message_007	No installers, downloads, repo actions, user environment writes, or GUI launches will run.
+windows.install_agent_kaizen.message_008	=== Agent Kaizen installer ===
+windows.install_agent_kaizen.message_010	Logs   : {{0}}
+windows.install_agent_kaizen.message_011	Agent Kaizen setup complete.
+windows.install_agent_kaizen.message_012	Repository : {{0}}
+windows.install_agent_kaizen.message_013	Venv       : {{0}}
+windows.install_agent_kaizen.message_014	Logs       : {{0}}
+windows.install_agent_kaizen.message_015	Transcript : {{0}}
+windows.install_agent_kaizen.message_016	Support    : {{0}}
+windows.install_agent_kaizen.message_017	Open VS Code with: {{0}}
+windows.install_agent_kaizen.message_018	Setup may have applied earlier validated changes before this failure. Review setup-state.json and the logs. Managed tool replacements retain rollback backups; correct the reported cause before rerunning.
+windows.optional_tools.extra_003	VS Build Tools not selected
+windows.optional_tools.extra_004	VS Build Tools available. Developer PowerShell: {0}
+windows.optional_tools.extra_005	VS Build Tools download
+windows.optional_tools.extra_006	VS Build Tools install
+windows.optional_tools.extra_007	VS Build Tools bootstrapper
+windows.optional_tools.extra_009	VS Build Tools installed. Developer PowerShell: {0}
+windows.optional_tools.extra_010	not selected
+windows.optional_tools.extra_012	VS Code already available and valid: {0}
+windows.optional_tools.extra_014	Managed VS Code already present and valid: {0}
+windows.optional_tools.extra_015	VS Code download
+windows.optional_tools.extra_016	VS Code install
+windows.optional_tools.extra_018	VS Code (archive)
+windows.optional_tools.extra_020	managed VS Code
+windows.optional_tools.extra_021	VS Code installed and validated: {0}
+windows.optional_tools.extra_024	VS Code extensions already installed: {{0}}
+windows.optional_tools.extra_027	VS Code extensions installed and validated: {{0}}
+windows.optional_tools.extra_028	not selected
+windows.optional_tools.extra_029	Managed .NET SDK channels 8.0 and 9.0 already present: {0}
+windows.optional_tools.extra_030	.NET SDK download
+windows.optional_tools.extra_031	.NET SDK install
+windows.optional_tools.extra_038	.NET SDKs installed and validated: {0}
+windows.optional_tools.extra_039	not selected
+windows.optional_tools.extra_041	Managed CMake already available and valid: {0}
+windows.optional_tools.extra_043	CMake already available and valid: {0}
+windows.optional_tools.extra_044	CMake download
+windows.optional_tools.extra_045	CMake install
+windows.optional_tools.extra_047	managed CMake
+windows.optional_tools.extra_048	CMake installed and validated: {0}
+windows.optional_tools.extra_049	not selected
+windows.optional_tools.extra_050	Managed Node.js already available: {0}
+windows.optional_tools.extra_052	Node.js already available and valid: {0}
+windows.optional_tools.extra_053	Node.js download
+windows.optional_tools.extra_054	Node.js install
+windows.optional_tools.extra_057	managed Node.js
+windows.optional_tools.extra_058	Node.js installed: {0}
+windows.optional_tools.extra_059	{0} already persisted for this user: {1}
+windows.optional_tools.extra_060	persist {0} user environment variable
+windows.optional_tools.extra_061	Persisted {0} for this user: {1}
+windows.optional_tools.extra_062	Setup logs: {0}
+windows.optional_tools.message_001	VS Build Tools were selected but are not installed, and -NoNetwork blocks installing them.
+windows.optional_tools.message_002	Installing VS Build Tools (VCTools + Windows 11 SDK). Multi-GB download; this can take several minutes...
+windows.optional_tools.message_003	VS Build Tools installer returned exit code {0}; revalidating on disk.
+windows.optional_tools.message_004	VS Build Tools installer returned an error (3010 = reboot pending); revalidating anyway: {0}
+windows.optional_tools.message_005	Bootstrapper returned; re-checking VS Build Tools install ({{0}}/3)...
+windows.optional_tools.message_006	VS Build Tools installed but did not validate (vswhere/VCTools not found). If a reboot was requested, reboot, then relaunch this installer: it re-checks Build Tools first and will not reinstall if they validate.
+windows.optional_tools.message_007	Detected VS Code did not validate; managed repair will be attempted: {0}
+windows.optional_tools.message_008	Managed VS Code did not validate; repair will be attempted: {0}
+windows.optional_tools.message_009	VS Code was selected but is not installed, and -NoNetwork blocks installing it.
+windows.optional_tools.message_010	VS Code archive did not produce bin\\code.cmd in its staging root.
+windows.optional_tools.message_011	VS Code could not list its extensions: {0}
+windows.optional_tools.message_012	VS Code could not list its extensions (exit code {0}).
+windows.optional_tools.message_013	VS Code extensions {0} are not installed, and -NoNetwork blocks installing them.
+windows.optional_tools.message_014	VS Code extension install finished, but {0} is not listed.
+windows.optional_tools.message_015	.NET SDK channels 8.0 and 9.0 were selected but are not both installed, and -NoNetwork blocks repair.
+windows.optional_tools.message_016	Could not persist DOTNET_ROOT for the current user: {0}
+windows.optional_tools.message_017	.NET install completed but dotnet.exe was not found under {0}.
+windows.optional_tools.message_018	.NET SDK channels 8.0 and 9.0 were selected but are not both present under {0}.
+windows.optional_tools.message_019	Managed CMake did not validate; repair will be attempted: {0}
+windows.optional_tools.message_020	Detected CMake did not validate; managed repair will be attempted: {0}
+windows.optional_tools.message_021	CMake was selected but is not installed, and -NoNetwork blocks installing it.
+windows.optional_tools.message_022	cmake.exe not found in the extracted CMake archive.
+windows.optional_tools.message_023	Unexpected Node.js version output: {0}
+windows.optional_tools.message_024	Detected Node.js did not validate; managed repair will be attempted: {0}
+windows.optional_tools.message_025	Node.js was selected but is not installed, and -NoNetwork blocks installing it.
+windows.optional_tools.message_026	Managed Node.js supports Windows x64 and arm64, not {0}.
+windows.optional_tools.message_027	node.exe not found in the extracted Node.js archive.
+windows.optional_tools.message_028	Managed node.exe/npm.cmd pair was not installed under {0}.
+windows.optional_tools.message_029	Skipping persisted {0} user environment write.
+windows.plan_steps.extra_001	not installed
+windows.plan_steps.extra_002	update/fetch requested
+windows.plan_steps.extra_003	validate and reuse without fetching
+windows.plan_steps.extra_005	VS Code with Claude Code and Codex
+windows.plan_steps.extra_016	Apply this installation plan?
+windows.plan_steps.extra_018	Plan JSON written: {0}
+windows.plan_steps.message_001	Agent Kaizen installer (Windows)
+windows.plan_steps.message_002	  Mode    : duplicate an existing Agent Kaizen project
+windows.plan_steps.message_003	  DEVROOT : {{0}}
+windows.plan_steps.message_004	  Source  : {{0}}
+windows.plan_steps.message_005	  Target  : {{0}}
+windows.plan_steps.message_006	  Venv    : {{0}} ({{1}})
+windows.plan_steps.message_007	  Extension: {{0}}
+windows.plan_steps.message_008	  Project state: {{0}}
+windows.plan_steps.message_009	  Extension state: {{0}}
+windows.plan_steps.message_010	  Action  : {{0}}
+windows.plan_steps.message_011	  Reason  : {{0}}
+windows.plan_steps.message_012	  Collision authority: {{0}}
+windows.plan_steps.message_013	  Logs    : {{0}}
+windows.plan_steps.message_014	Planned setup steps:
+windows.plan_steps.message_015	  1. Create only missing DEVROOT/setup-log folders and run preflight checks.
+windows.plan_steps.message_016	  2. Show and review the project-topology plan; apply only after explicit confirmation.
+windows.plan_steps.message_017	  3. Link shared engine files, copy customizable files, initialize the project DB, and write launchers.
+windows.plan_steps.message_018	  DEVROOT : {{0}}
+windows.plan_steps.message_019	  Repo    : {{0}}
+windows.plan_steps.message_020	  Venv    : {{0}}
+windows.plan_steps.message_021	  Logs    : {{0}}
+windows.plan_steps.message_022	  Git     : {{0}} ({{1}})
+windows.plan_steps.message_023	  gh      : {{0}} ({{1}})
+windows.plan_steps.message_024	  Existing repositories: {{0}}
+windows.plan_steps.message_025	  Optional tools: {{0}}
+windows.plan_steps.message_026	  Source  : {{0}}
+windows.plan_steps.message_027	  Ref     : {{0}}
+windows.plan_steps.message_028	Planned setup steps:
+windows.plan_steps.message_029	Duplication plan denied ({0}): {1}
+windows.plan_steps.message_030	Review the paths, ownership, downloads, and environment changes above before installation begins.
+windows.plan_steps.message_031	Installation cancelled before tool installation.
+windows.plan_steps.message_032	Non-interactive duplication apply requires explicit -AssumeYes; use -PlanOnly for a read-only preview.
+windows.plan_steps.message_033	Non-interactive selection accepted from explicit flags and documented defaults.
+windows.plan_steps.message_034	External action blocked by installer safety mode: {0}
+windows.plan_steps.message_035	Network action blocked by installer safety mode: {0}
+windows.plan_steps.message_036	User environment write blocked by installer safety mode: {0}
+windows.plan_steps.message_037	Plan-only: step not executed.
+windows.plan_steps.message_038	Self-test: validating step shape only; no external actions.
+windows.plan_steps.message_039	Selected optional step failed; continuing with independent steps: {{0}}: {{1}}
+windows.plan_steps.message_040	Agent Kaizen core setup is ready, but selected optional components failed:
+windows.plan_steps.message_041	Optional components explicitly skipped or not selected:
+windows.plan_steps.message_042	Final status: PARTIAL (exit code 1). Rerun after addressing the listed optional components.
+windows.processes.extra_006	Command completed. Log: {0}
+windows.processes.extra_015	Installer process tree completed. Log: {0}
+windows.processes.extra_018	SHA-256 mismatch for {0} (expected {1}, actual {2})
+windows.processes.extra_020	Downloaded file is not a valid {0} ({1} MB, expected at least {2} MB)
+windows.processes.extra_026	{{0}}: {{1:n1}} MB downloaded, total unknown, {{2:n1}} MB/s
+windows.processes.extra_032	{0} downloaded and validated: {1} (sha256 {2})
+windows.processes.message_001	Command failed with exit code {0}. Log: {1}
+windows.processes.message_002	Command failed with exit code {0}: {1}
+windows.processes.message_003	Waiting for installer process tree: {{0}}
+windows.processes.message_004	Installer exit code {0} (may still have succeeded; validating on disk). Log: {1}
+windows.processes.message_005	The platform could not create a SHA-256 implementation.
+windows.processes.message_006	{0} was not downloaded: {1}
+windows.processes.message_007	{0}. Rejected file retained at: {1}
+windows.processes.message_008	Could not record the digest of {{0}}; the next run re-fetches it.
+windows.processes.message_009	Download did not produce a file: {0} (from {1})
+windows.processes.message_010	{0}: {1}\r\nSource URL: {2}\r\nThe server likely returned an HTML or redirect page instead of the package. Rejected file retained at: {3}
+windows.processes.message_011	{{0}} carries no recorded digest, so its shape alone does not qualify it for reuse; re-fetching.
+windows.processes.message_012	{{0}} already downloaded: {{1}}
+windows.processes.message_013	HTTPS download redirected to an insecure URI: {0}
+windows.processes.message_014	Incomplete {0}: received {1} of {2} bytes from {3}.
+windows.processes.progress	\r[{{0}}] step {{1}}/{{2}} elapsed {{3:hh\\:mm\\:ss}} {{4,-78}}
+windows.python_tools.extra_002	Python download
+windows.python_tools.extra_003	Python install
+windows.python_tools.extra_014	Turso is already satisfied (compatible wheel, exact installed binding, or complete build toolchain), skipping the Rust + VS Build Tools prompt.
+windows.python_tools.extra_015	Install Rust + VS Build Tools to compile Turso?
+windows.python_tools.extra_016	  Install managed VS Code?
+windows.python_tools.extra_017	  Install managed .NET SDKs 8 + 9?
+windows.python_tools.extra_018	  Install managed CMake?
+windows.python_tools.extra_019	  Install managed Node.js?
+windows.python_tools.extra_020	Developer tools selected: {0}
+windows.python_tools.extra_023	Rust not selected
+windows.python_tools.extra_024	Rust already available: {0}
+windows.python_tools.extra_026	Rust toolchain download
+windows.python_tools.extra_027	Rust toolchain install
+windows.python_tools.message_001	Python installer reported reboot-pending (3010); validating on disk.
+windows.python_tools.message_002	Python installer exit code {{0}}; python.exe not found at {{1}}.
+windows.python_tools.message_003	Python install diagnostic log: {{0}}
+windows.python_tools.message_004	Python 3.12+ is not installed and -NoNetwork blocks installing it. Install Python 3.12+ (https://www.python.org/downloads/) and rerun.
+windows.python_tools.message_005	Python install did not complete: {0}
+windows.python_tools.message_006	Python 3.12+ could not be installed.
+windows.python_tools.message_007	Manual install: https://www.python.org/downloads/  (tick "Add python.exe to PATH", then rerun)
+windows.python_tools.message_008	If Python was just installed, open a fresh terminal and rerun.
+windows.python_tools.message_009	Python 3.12+ could not be installed.
+windows.python_tools.message_010	Please answer Y or N.
+windows.python_tools.message_011	Developer tool installs disabled (-NoDevTools). Turso then needs a prebuilt wheel.
+windows.python_tools.message_012	The pyturso distribution provides the turso import used by Agent Kaizen. A compatible
+windows.python_tools.message_013	prebuilt wheel avoids local compilation. Without one, pip builds pyturso from source,
+windows.python_tools.message_014	which requires Rust + Visual Studio Build Tools (a multi-GB download and several minutes).
+windows.python_tools.message_015	Use DEVROOT\\wheels or -PyTursoWheelUrl plus -PyTursoWheelSha256 for the no-Rust path.
+windows.python_tools.message_016	Optional developer tools (independent; a selected failure is reported as PARTIAL while later tools continue):
+windows.python_tools.message_017	  VS Code: editor archive under {{0}}, plus the Claude Code and Codex extensions; adds its bin folder to user PATH unless -NoUserEnvWrites.
+windows.python_tools.message_018	  .NET: SDK channels 8.0 and 9.0 under {{0}}; adds DOTNET_ROOT and PATH unless disabled.
+windows.python_tools.message_019	  CMake: native-build generator under {{0}}; skip if your work does not require CMake projects.
+windows.python_tools.message_020	  Node.js: JavaScript runtime under {{0}}; adds it and an npm global folder to user PATH unless -NoUserEnvWrites.
+windows.python_tools.message_021	Could not persist managed PATH entry '{0}' for the current user: {1}
+windows.python_tools.message_022	Could not persist the managed Rust environment roots: {0}
+windows.python_tools.message_023	Rust was selected but is not installed, and -NoNetwork blocks installing it.
+windows.python_tools.message_024	Could not persist the managed Rust environment roots: {0}
+windows.python_tools.message_025	winget install of Rust did not complete; falling back to rustup-init: {0}
+windows.python_tools.message_026	Rust was installed but cargo.exe is not available in this process. Open a fresh terminal and rerun.
+windows.repository.extra_006	repository already valid; update not requested (use -UpdateExisting to fetch and fast-forward)
+windows.repository.extra_014	repository valid; update requested but network access is disabled
+windows.repository.extra_023	Shared venv already exists: {0}
+windows.repository.extra_027	All exact Python dependency pins and runtime imports are already satisfied; skipping.
+windows.repository.extra_029	pyturso wheel
+windows.repository.extra_039	GitHub skill repo enumeration
+windows.repository.extra_045	skills download blocked by installer safety mode
+windows.repository.extra_052	skill linked: {{0}}
+windows.repository.extra_054	{{0}} skill(s) installed and linked into .agents\\skills and .claude\\skills.
+windows.repository.message_001	Installer source: {0}
+windows.repository.message_002	Windows Sandbox detected: {0}
+windows.repository.message_004	Smart App Control: {0}
+windows.repository.message_005	Smart App Control is {0}. It can block unsigned/low-reputation binaries and installer engines, so Git may show a "Bad Image" dialog and the Python install may not complete.
+windows.repository.message_006	There is no programmatic bypass. If a tool install fails under Smart App Control,
+windows.repository.message_007	turn it off in Windows Security > App & browser control > Smart App Control settings, then rerun this installer.
+windows.repository.message_008	RepoSource is marked read-only; installer will clone from it and write only under DEVROOT.
+windows.repository.message_009	DEVROOT must be a folder path, not only a drive root.
+windows.repository.message_010	Repository already exists: {0}
+windows.repository.message_011	-UpdateExisting was requested, but -NoNetwork blocks fetching the network repository. Remove one of those flags or provide an explicit local -RepoSource.
+windows.repository.message_012	Repository fetch is blocked by -NoNetwork; only already-local refs can be used.
+windows.repository.message_013	Local repository update source is unavailable: {0}
+windows.repository.message_014	Target repository folder exists but is not a git repository: {0}
+windows.repository.message_015	Could not resolve the default branch of the Agent Kaizen source: {0}
+windows.repository.message_016	Venv Python was not created: {0}
+windows.repository.message_017	Missing requirements file: {0}
+windows.repository.message_018	No compatible prebuilt pyturso wheel was found, so this run must compile from source,
+windows.repository.message_019	but a complete Rust + Visual Studio C++ build toolchain is not available.
+windows.repository.message_020	Rerun and install/repair Rust + Build Tools, or place a compatible prebuilt pyturso wheel in:
+windows.repository.message_021	(or pass -PyTursoWheelUrl <url> -PyTursoWheelSha256 <sha256>). See setup/SETUP.md.
+windows.repository.message_022	Cannot install pyturso: no compatible prebuilt wheel, no exact installed binding, and no complete build toolchain.
+windows.repository.message_023	Entering the Visual Studio Developer environment for the native build...
+windows.repository.message_024	Visual Studio Build Tools were found, but the Developer Shell environment could not be activated for the pyturso source build.
+windows.repository.message_025	pip completed, but one or more exact mandatory dependency pins or runtime imports failed validation.
+windows.repository.message_026	Could not cache the built pyturso wheel: {0}
+windows.repository.message_027	The pyturso distribution installed, but its turso import namespace failed to load.
+windows.repository.message_028	Smart App Control is {0} and may be blocking the native module (.pyd).
+windows.repository.message_029	The mirrored logs capture the exact error for follow-up.
+windows.repository.message_030	Skills download is blocked by installer safety mode; skipping (run setup/link-skills later).
+windows.repository.message_031	The selected Git provider is unavailable; skills cannot be installed.
+windows.repository.message_032	Could not list published skills from GitHub: {0}
+windows.repository.message_033	No published Agent Kaizen skills were returned by GitHub.
+windows.repository.message_034	The required skill-drafting package was not present in the published skill inventory.
+windows.repository.message_035	Agent Kaizen skills (skill-drafting is always installed):
+windows.repository.message_036	Skills are reusable agent instruction packages stored once under {{0}} and linked into this project.
+windows.repository.message_037	Choose only the domains you want agents to discover here; existing skills are validated and are updated only with -UpdateExisting.
+windows.repository.message_038	Enter numbers to add (comma-separated), 'all', or Enter for skill-drafting only
+windows.repository.message_039	Use 'all' or displayed skill numbers only.
+windows.repository.message_040	Non-interactive mode: installing skill-drafting only.
+windows.repository.message_041	Skill already present; validating without pulling: {{0}}
+windows.repository.message_042	The required skill-drafting package has no SKILL.md.
+windows.repository.message_043	Skill {{0}} has no SKILL.md; not linking.
+windows.repository.message_044	Skill {{0}} failed: {{1}}
+windows.source_tools.extra_001	system Git for Windows
+windows.source_tools.extra_002	32-bit system Git for Windows
+windows.source_tools.extra_003	user-installed Git for Windows
+windows.source_tools.extra_004	GitHub Desktop-bundled Git (Desktop-owned and update-coupled)
+windows.source_tools.extra_005	Git found on PATH
+windows.source_tools.extra_007	system GitHub CLI
+windows.source_tools.extra_009	user-installed GitHub CLI
+windows.source_tools.extra_010	GitHub CLI found on PATH
+windows.source_tools.extra_024	DEVROOT-managed PortableGit extraction
+windows.source_tools.extra_027	managed Git
+windows.source_tools.extra_030	Git provider: {{0}}; path: {{1}}; version: {{2}}
+windows.source_tools.extra_032	GitHub CLI explicitly skipped
+windows.source_tools.extra_037	GitHub CLI provider: external; path: {{0}}; version: {{1}}
+windows.source_tools.extra_038	DEVROOT-managed GitHub CLI extraction
+windows.source_tools.extra_041	managed GitHub CLI
+windows.source_tools.extra_044	GitHub CLI provider: managed; path: {{0}}; version: {{1}}; authentication is not changed.
+windows.source_tools.message_001	{0} external mode requires an explicit executable path.
+windows.source_tools.message_002	{0} path must be absolute: {1}
+windows.source_tools.message_003	{0} executable was not found: {1}
+windows.source_tools.message_004	Git is the required version-control CLI Agent Kaizen uses to clone and update repositories.
+windows.source_tools.message_005	The default is an Agent Kaizen-managed PortableGit copy under: {{0}}
+windows.source_tools.message_006	Managed Git is prepended to PATH. External copies remain owned and updated by their other application.
+windows.source_tools.message_007	  1) Install/use DEVROOT-managed Git [default]
+windows.source_tools.message_008	  {{0}}) Reuse {{1}}: {{2}}
+windows.source_tools.message_009	  C) Reuse a custom absolute git.exe path
+windows.source_tools.message_010	Git source
+windows.source_tools.message_011	Absolute git.exe path
+windows.source_tools.message_012	Choose 1, one of the displayed external numbers, or C.
+windows.source_tools.message_013	External Git was selected without a path. Pass -GitPath <absolute-git.exe>.
+windows.source_tools.message_014	GitHub CLI (gh) is separate from Git and GitHub Desktop. It supports GitHub authentication, pull requests, issues, Actions, and APIs.
+windows.source_tools.message_015	Installing gh does not sign you in. GitHub Desktop never satisfies this component.
+windows.source_tools.message_016	The default is an Agent Kaizen-managed copy under: {{0}}
+windows.source_tools.message_017	  1) Install/use DEVROOT-managed GitHub CLI [default]
+windows.source_tools.message_018	  2) Skip GitHub CLI
+windows.source_tools.message_019	  {{0}}) Reuse {{1}}: {{2}}
+windows.source_tools.message_020	  C) Reuse a custom absolute gh.exe path
+windows.source_tools.message_021	GitHub CLI source
+windows.source_tools.message_022	Absolute gh.exe path
+windows.source_tools.message_023	Choose 1, 2, one of the displayed external numbers, or C.
+windows.source_tools.message_024	External GitHub CLI was selected without a path. Pass -GhPath <absolute-gh.exe>.
+windows.source_tools.message_025	{0} staging root is outside the installer work root: {1}
+windows.source_tools.message_026	{0} destination is outside DEVROOT: {1}
+windows.source_tools.message_027	{0} promotion failed and rollback also failed. Promotion: {1}; rollback: {2}
+windows.source_tools.message_028	Managed Git supports Windows x64 and arm64, not {0}.
+windows.source_tools.message_029	PortableGit extraction failed with exit code {0}. Review: {1}
+windows.source_tools.message_030	PortableGit archive did not produce the expected executable: {0}
+windows.source_tools.message_031	Staged PortableGit does not report the pinned version {0}.
+windows.source_tools.message_032	The explicitly selected external Git executable is unavailable.
+windows.source_tools.message_033	The selected external executable does not identify itself as Git: {0}
+windows.source_tools.message_034	The selected external executable does not identify itself as GitHub CLI: {0}
+windows.source_tools.message_035	Managed GitHub CLI supports Windows x64 and arm64, not {0}.
+windows.source_tools.message_036	GitHub CLI archive did not produce bin\\gh.exe in any recognized layout under {0}. Top-level entries: {1}
+windows.source_tools.message_037	Staged GitHub CLI does not report the pinned version {0}.
+windows.windows_bootstrap.extra_012	register App Installer package alias
+windows.windows_bootstrap.extra_020	WinGet latest release lookup
+windows.windows_bootstrap.extra_023	direct App Installer package download
+windows.windows_bootstrap.extra_024	direct App Installer package install
+windows.windows_bootstrap.extra_031	winget available: {0}
+windows.windows_bootstrap.extra_032	winget available: {0}
+windows.windows_bootstrap.extra_033	winget available: {0}
+windows.windows_bootstrap.extra_034	winget available: {0}
+windows.windows_bootstrap.extra_035	winget available: {0}
+windows.windows_bootstrap.message_001	{0} was not downloaded: {1}
+windows.windows_bootstrap.message_002	{0} failed structural/AST validation. Rejected file retained at: {1}
+windows.windows_bootstrap.message_003	Windows App Runtime 1.8 already present; skipping.
+windows.windows_bootstrap.message_004	Installing the Windows App Runtime 1.8 framework the App Installer bundle depends on.
+windows.windows_bootstrap.message_005	Windows App Runtime installer failed with exit code {0}. Review: {1}
+windows.windows_bootstrap.message_006	Windows App Runtime 1.8 install did not complete (continuing; registration/bundle may still work): {0}
+windows.windows_bootstrap.message_007	Enabling winget by registering the App Installer package (works in a warm sandbox):
+windows.windows_bootstrap.message_009	App Installer registration by family name did not complete: {0}
+windows.windows_bootstrap.message_010	App Installer manifest registration did not complete: {0}
+windows.windows_bootstrap.message_011	Trying Microsoft.WinGet.Client Repair-WinGetPackageManager.
+windows.windows_bootstrap.message_012	Current-user repair failed; trying all-users repair: {0}
+windows.windows_bootstrap.message_013	Repair-WinGetPackageManager did not complete: {0}
+windows.windows_bootstrap.message_014	Could not query latest winget release: {0}
+windows.windows_bootstrap.message_015	Dependency already present: {{0}}
+windows.windows_bootstrap.message_016	Installing dependency: {0}
+windows.windows_bootstrap.message_017	Dependency install skipped or already satisfied: {0}
+windows.windows_bootstrap.message_018	App Installer bundle already present; registering only.
+windows.windows_bootstrap.message_019	Installing Microsoft Desktop App Installer / WinGet bundle...
+windows.windows_bootstrap.message_020	App Installer is installed, but winget.exe is not callable in this terminal yet.
+windows.windows_bootstrap.message_021	winget may work from a fresh terminal (or after a Windows Sandbox session restart).
+windows.windows_bootstrap.message_022	Continuing without winget. Git and Python will be installed by direct download if missing.
+windows.windows_bootstrap.message_023	winget is not available and bootstrapping is blocked by installer safety mode.
+windows.windows_bootstrap.message_024	winget not found; attempting App Installer bootstrap (optional; Git and Python have direct-download fallbacks).
+windows.windows_bootstrap.message_025	Windows Sandbox detected; skipping Repair-WinGetPackageManager (known 0x80070005 failure) and using direct packages.
+windows.windows_bootstrap.message_026	winget bootstrap did not complete: {0}
+posix.core.message_001	\\nAgent Kaizen installer (Linux/macOS)\\n
+posix.core.message_002	  Mode   : duplicate an existing Agent Kaizen project\\n
+posix.core.message_003	  Source : %s\\n
+posix.core.message_004	  Target : %s\\n
+posix.core.message_005	  Extension: %s\\n
+posix.core.message_006	  Project state: %s\\n
+posix.core.message_007	  Extension state: %s\\n
+posix.core.message_008	  Action : %s\\n
+posix.core.message_009	  Reason : %s\\n
+posix.core.message_010	  Collision authority: %s\\n
+posix.core.message_011	  DEVROOT: %s\\n
+posix.core.message_012	  Source : %s\\n
+posix.core.message_013	  Ref    : %s\\n
+posix.core.message_014	  Logs   : %s\\n\\n
+posix.core.message_015	Planned setup steps:\\n
+posix.core.message_029	Plan JSON written: %s\\n
+posix.core.message_031	External command blocked by installer safety mode: {0}
+posix.core.message_032	Network action blocked by installer safety mode: {0}
+posix.core.message_036	\\r[%s] step %d/%d elapsed %02d:%02d:%02d %s
+posix.core.message_038	Command failed with exit code %s. Log: %s\\n
+posix.core.message_039	    command completed successfully. Log: %s\\n
+posix.core.message_040	Plan-only: step not executed.\\n
+posix.core.message_041	Self-test: validating step shape only; no external actions.\\n
+posix.core.message_042	ERROR: could not auto-install prerequisites (%s).\\n
+posix.core.message_043	Install these, then run this installer again:\\n
+posix.core.message_044	  git    : https://git-scm.com/download\\n
+posix.core.message_045	  Python : https://www.python.org/downloads/   (3.12 or newer, with venv + pip)\\n
+posix.core.message_046	no sudo
+posix.core.message_047	no sudo
+posix.core.message_048	no sudo
+posix.core.message_049	no sudo
+posix.core.message_050	no sudo
+posix.core.message_051	no supported package manager
+posix.core.message_052	no supported package manager
+posix.core.message_053	  [note] On macOS the Xcode Command Line Tools provide the C toolchain (xcode-select --install).\\n
+posix.core.message_054	  [warn] unknown package manager; install a C toolchain + curl manually for the pyturso build.\\n
+posix.core.message_055	build  : C toolchain present (%s)\\n
+posix.core.message_056	  [warn] no supported package manager; install a C toolchain + curl manually for the pyturso build.\\n
+posix.core.message_057	Optional-dependency menu disabled (--no-dev-tools); installing the core only.\\n
+posix.core.message_058	\\nAgent Kaizen installs git, Python, a virtual environment, and Turso (from a prebuilt\\n
+posix.core.message_059	wheel) automatically. The items below are OPTIONAL: press Enter for the default (No):\\n
+posix.core.message_060	Optional selections: rust=%s node=%s cmake=%s\\n
+posix.core.message_061	No optional dev tools selected.\\n
+posix.core.message_062	  [warn] no package manager; cannot install optional tools: %s\\n
+posix.core.message_063	  [warn] optional dev tools failed to install (%s); continuing with the core install.\\n
+posix.core.prompt.cmake	  Install CMake?
+posix.core.prompt.node	  Install Node.js?
+posix.core.prompt.rust	  Install Rust + C build toolchain (only needed if no Turso wheel matches your platform)?
+posix.duplication_apply.message_001	  no-op: extension (%s)\\n
+posix.duplication_apply.message_002	extension link creation did not bind to the exact master: {0}
+posix.duplication_apply.message_003	  link : vscode_ext\\n
+posix.duplication_apply.message_004	extension binding changed while the copy was staged; the current path was left untouched
+posix.duplication_apply.message_005	staged extension copy could not be committed exclusively
+posix.duplication_apply.message_006	  copy : extension (%s)\\n
+posix.duplication_apply.message_007	extension binding changed while the copy was staged; the current path was left untouched
+posix.duplication_apply.message_008	staged extension copy could not be committed; the exact master link was restored
+posix.duplication_apply.message_009	RECOVERY REQUIRED: committed extension copy is present but its retained master-link quarantine is no longer provable: {0}
+posix.duplication_apply.message_010	  recovery: retained inactive exact master link for owner-controlled rollback at %s\\n
+posix.duplication_apply.message_011	  copy : extension (%s; converted from exact master link)\\n
+posix.duplication_apply.message_012	wrapper preserved on managed-project rerun\\n
+posix.duplication_apply.message_017	wrapper: %s (sets KAIZEN so the linked engine writes here)\\n
+posix.duplication_apply.message_018	DB preserved on managed-project rerun\\n
+posix.duplication_apply.message_019	skills preserved on managed-project rerun\\n
+posix.duplication_apply.message_020	\\nSkills ([*] = already in the shared store, links with no download):\\n
+posix.duplication_apply.message_021	Enter numbers to link (comma-separated), 'all', or Enter for none: 
+posix.duplication_apply.message_022	  linked: %s\\n
+posix.duplication_apply.message_023	%d skill(s) linked into the new project (shared store: %s).\\n
+posix.duplication_apply.message_024	workspace preserved on managed-project rerun\\n
+posix.duplication_apply.message_034	workspace: %s\\n
+posix.duplication_apply.message_037	launcher : %s\\n
+posix.duplication_apply.message_038	\\nNew Agent Kaizen project ready.\\n
+posix.duplication_apply.message_039	  Project : %s\\n
+posix.duplication_apply.message_040	  Engine  : linked from %s (shared codebase)\\n
+posix.duplication_apply.message_041	  Venv    : %s\\n
+posix.duplication_apply.message_042	  DB      : %s/db/kaizen.db (its own)\\n
+posix.duplication_apply.message_043	  Run     : bash "%s/kaizen.sh" manage database reconcile --output_json\\n
+posix.duplication_apply.message_044	  Open    : code -n "%s/_workspace/%s-tools.code-workspace"\\n
+posix.duplication_apply.message_045	  Preserve: copied docs/setup, wrapper, DB, skills, and workspace were not rewritten\\n
+posix.duplication_state.message_001	duplication plan denied ({0}): {1}
+posix.duplication_state.message_002	\\nReview the source, target, ownership state, action, and collision authority above before mutation.\\n
+posix.duplication_state.message_003	Duplication plan accepted by explicit --assume-yes.\\n
+posix.duplication_state.message_004	duplication apply requires interactive confirmation or explicit --assume-yes; use --plan-only for a read-only preview
+posix.duplication_state.message_005	duplication cancelled before mutation
+posix.duplication_state.message_007	Source : %s\\n
+posix.duplication_state.message_008	New    : %s\\n
+posix.duplication_state.message_009	no source agent-kaizen project found under {0}
+posix.duplication_state.message_010	  no-op: managed project topology (customized files preserved)\\n
+posix.duplication_state.message_011	  link : %s\\n
+posix.duplication_state.message_012	  copy : %s\\n
+posix.duplication_state.message_013	created: %s\\n
+posix.duplication_state.message_014	new venv already present: %s\\n
+posix.duplication_state.message_015	managed-project rerun will not create a new venv; expected existing interpreter at {0}/bin/python
+posix.duplication_state.message_016	shared kaizen venv not found at {0}; run a normal install first
+posix.duplication_state.message_017	venv (shared): %s\\n
+posix.duplication_state.message_018	refusing unsafe extension-stage cleanup: {0}
+posix.duplication_state.message_019	refusing extension-stage cleanup through an absent or reparse-point project root: {0}
+posix.duplication_state.message_020	refusing non-sibling extension-stage cleanup: {0}
+posix.duplication_state.message_021	refusing extension staging through an absent or reparse-point project root: {0}
+posix.duplication_state.message_022	extension staging path already exists: {0}
+posix.duplication_state.message_023	extension copy staging failed before the current extension was touched
+posix.duplication_state.message_024	extension staging cleanup failed before the current extension was touched
+posix.duplication_state.message_025	extension VSIX cleanup failed before the current extension was touched
+posix.duplication_state.message_026	extension identity rewrite failed before the current extension was touched
+posix.duplication_state.message_027	staged extension identity verification failed before the current extension was touched
+posix.duplication_state.message_028	staged extension display-name verification failed before the current extension was touched
+posix.duplication_state.python_001	invalid publisher
+posix.duplication_state.python_002	invalid name
+posix.duplication_state.python_003	invalid displayName
+posix.duplication_state.python_004	extension stage and destination must share one parent
+posix.duplication_state.python_005	exclusive same-parent directory rename is unavailable
+posix.duplication_state.reason_001	{0}/<direct-child>/vscode_ext/package.json (visible and dot-prefixed projects)
+posix.duplication_state.reason_002	master extension identity is missing or malformed: {0}/vscode_ext/package.json
+posix.duplication_state.reason_003	target topology is non-empty but does not exactly match the selected source project
+posix.duplication_state.reason_004	existing extension is neither the exact master link nor an owned copied identity
+posix.duplication_state.reason_005	copied extension ID must be lowercase publisher.name (a-z0-9- segments)
+posix.duplication_state.reason_006	copied extension ID must differ from the master extension ID
+posix.duplication_state.reason_007	copied extension display name must be printable, non-empty, and at most 100 characters
+posix.duplication_state.reason_008	copied extension display name must differ from the master extension display name
+posix.duplication_state.reason_009	extension identity collision is unprovable through reparse-point project root {0}
+posix.duplication_state.reason_010	extension identity collision is unprovable from {0}
+posix.duplication_state.reason_011	Copied extension ID collides with {0}
+posix.duplication_state.reason_012	Copied extension display name collides with {0}
+posix.duplication_state.reason_013	existing copied extension identity is {0}; warm reruns cannot rewrite it
+posix.duplication_state.reason_014	copy-to-link conversion is denied because it would discard project-owned customization
+posix.duplication_state.reason_015	extension binding could not be quarantined exclusively; no original-path object was deleted
+posix.duplication_state.reason_016	extension binding changed during quarantine; the moved object was restored and no object was deleted
+posix.duplication_state.reason_017	RECOVERY REQUIRED: quarantined extension binding was not the exact master link and the original path is occupied; preserve and inspect {0}
+posix.duplication_state.reason_018	RECOVERY REQUIRED: quarantined extension link is not bound to the expected master; preserve and inspect {0}
+posix.duplication_state.reason_019	RECOVERY REQUIRED: extension destination is occupied; preserve the current object and exact master-link quarantine at {0}
+posix.duplication_state.reason_020	RECOVERY REQUIRED: exact master-link quarantine could not be restored at {0}
+posix.entry.install_agent_kaizen.help	Agent Kaizen installer (Linux/macOS)\n\nUsage:\n  bash setup/install-agent-kaizen.sh [DEVROOT] [options]\n\nOptions (English spellings also remain valid):\n  --devroot VALUE  Parent directory for managed tools, projects and environments.\n  --ref VALUE  Explicit Git revision or reference to check out.\n  --repo-source VALUE  Explicit local path or Git URL used as the repository source.\n  --project-name VALUE  Project folder and workspace name (default: agent-kaizen).\n  --duplicate VALUE  Create a new project from an existing master, sharing its engine and giving it its own database.\n  --new-venv VALUE  With duplication, name a separate Python environment instead of sharing the existing environment.\n  --extension-mode VALUE  Extension ownership: link or copy. Copy mode requires a distinct identity.\n  --extension-id VALUE  Unique lowercase publisher.name identity for an extension copy.\n  --extension-display-name VALUE  Unique printable display name for an extension copy, at most 100 characters.\n  --list-steps  List the steps without applying installation steps.\n  --emit-plan-json VALUE  Path for the canonical JSON plan snapshot.\n  --plan-only  Show the plan without applying installation steps.\n  --self-test  Validate step shapes without executing external installation actions.\n  --no-progress  Suppress the live progress dashboard.\n  --no-network  Block installer network actions, including package downloads.\n  --no-external-actions  Block external actions through the existing installer safety gates.\n  --no-user-env-writes  Block user-environment persistence through the shared installer controls.\n  --assume-yes  Use the existing explicit noninteractive confirmation behavior.\n  --no-input  Disable interactive input through the shared installer contract.\n  --no-dev-tools  Skip optional developer-tool selection; Turso then requires a compatible prebuilt wheel.\n  --with-rust  Install Rust and the C build toolchain for building Turso.\n  --with-node  Select Node.js.\n  --with-cmake  Select CMake.\n  --help  Show this help before installation effects.\n  --language-pack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.\n\nDefaults: DEVROOT, then $HOME/dev; AK_REF, then main; AK_REPO_SOURCE, then the project GitHub source. Extension mode defaults to link.
+posix.entry.install_comfyui.help	install-comfyui.sh\n\nUsage:\n  bash setup/install-comfyui.sh [options]\n\nOptions (English spellings also remain valid):\n  --gpu  Select CUDA torch for ComfyUI; the CUDA wheel index must match the local driver/runtime.\n  --devroot VALUE  Parent directory for managed tools, projects and environments.\n  --python-exe VALUE  Explicit Python interpreter; the script's existing shared-environment resolution remains the default.\n  --cuda-index VALUE  CUDA wheel index; the conservative CUDA 12.1 default is not GPU auto-detection. Override it when your driver/GPU requires another wheel.\n  --repo VALUE  ComfyUI clone source; first installation uses the current unpinned default branch, and reruns do not update it.\n  --list-steps  List the steps without applying installation steps.\n  --emit-plan-json VALUE  Path for the canonical JSON plan snapshot.\n  --plan-only  Show the plan without applying installation steps.\n  --self-test  Validate step shapes without executing external installation actions.\n  --no-progress  Suppress the live progress dashboard.\n  --no-network  Block installer network actions, including package downloads.\n  --no-external-actions  Block external actions through the existing installer safety gates.\n  --no-user-env-writes  Block user-environment persistence through the shared installer controls.\n  --assume-yes  Use the existing explicit noninteractive confirmation behavior.\n  --no-input  Disable interactive input through the shared installer contract.\n  --help  Show this help before installation effects.\n  --language-pack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.
+posix.entry.install_ollama.help	install-ollama.sh\n\nUsage:\n  bash setup/install-ollama.sh [options]\n\nOptions (English spellings also remain valid):\n  --embed-model VALUE  Embedding-model identifier passed unchanged to ollama pull.\n  --chat-model VALUE  Chat-model identifier passed unchanged to ollama pull.\n  --devroot VALUE  Parent directory for managed tools, projects and environments.\n  --list-steps  List the steps without applying installation steps.\n  --emit-plan-json VALUE  Path for the canonical JSON plan snapshot.\n  --plan-only  Show the plan without applying installation steps.\n  --self-test  Validate step shapes without executing external installation actions.\n  --no-progress  Suppress the live progress dashboard.\n  --no-network  Block installer network actions, including package downloads.\n  --no-external-actions  Block external actions through the existing installer safety gates.\n  --no-user-env-writes  Block user-environment persistence through the shared installer controls.\n  --assume-yes  Use the existing explicit noninteractive confirmation behavior.\n  --no-input  Disable interactive input through the shared installer contract.\n  --help  Show this help before installation effects.\n  --language-pack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.
+posix.entry.install_pytorch.help	install-pytorch.sh\n\nUsage:\n  bash setup/install-pytorch.sh [options]\n\nOptions (English spellings also remain valid):\n  --cpu  Select CPU-only torch instead of the default CUDA installation.\n  --cuda-index VALUE  CUDA wheel index; the conservative CUDA 12.1 default is not GPU auto-detection. Override it when your driver/GPU requires another wheel.\n  --devroot VALUE  Parent directory for managed tools, projects and environments.\n  --python-exe VALUE  Explicit Python interpreter; the script's existing shared-environment resolution remains the default.\n  --list-steps  List the steps without applying installation steps.\n  --emit-plan-json VALUE  Path for the canonical JSON plan snapshot.\n  --plan-only  Show the plan without applying installation steps.\n  --self-test  Validate step shapes without executing external installation actions.\n  --no-progress  Suppress the live progress dashboard.\n  --no-network  Block installer network actions, including package downloads.\n  --no-external-actions  Block external actions through the existing installer safety gates.\n  --no-user-env-writes  Block user-environment persistence through the shared installer controls.\n  --assume-yes  Use the existing explicit noninteractive confirmation behavior.\n  --no-input  Disable interactive input through the shared installer contract.\n  --help  Show this help before installation effects.\n  --language-pack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.
+posix.entry.install_pytorch.required.cuda_index	--cuda-index requires a value
+posix.entry.install_pytorch.required.devroot	--devroot requires a value
+posix.entry.install_pytorch.required.emit_plan_json	--emit-plan-json requires a value
+posix.entry.install_pytorch.required.python_exe	--python-exe requires a value
+posix.entry.link_skills.help	link-skills.sh\n\nUsage:\n  bash setup/link-skills.sh [STORE_URL] [options]\n\nOptions (English spellings also remain valid):\n  --store-url VALUE  Optional Git URL for cloning or updating the shared skills store.\n  --devroot VALUE  Parent directory for managed tools, projects and environments.\n  --list-steps  List the steps without applying installation steps.\n  --emit-plan-json VALUE  Path for the canonical JSON plan snapshot.\n  --plan-only  Show the plan without applying installation steps.\n  --self-test  Validate step shapes without executing external installation actions.\n  --no-progress  Suppress the live progress dashboard.\n  --no-network  Block installer network actions, including package downloads.\n  --no-external-actions  Block external actions through the existing installer safety gates.\n  --no-user-env-writes  Block user-environment persistence through the shared installer controls.\n  --assume-yes  Use the existing explicit noninteractive confirmation behavior.\n  --no-input  Disable interactive input through the shared installer contract.\n  --help  Show this help before installation effects.\n  --language-pack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.
+posix.entry.link_skills.required.devroot	--devroot requires a value
+posix.entry.link_skills.required.emit_plan_json	--emit-plan-json requires a value
+posix.entry.link_skills.required.store_url	--store-url requires a value
+posix.entry.setup.help	Agent Kaizen repository setup (Linux/macOS)\n\nUsage:\n  bash setup/setup.sh [DEVROOT] [options]\n\nOptions (English spellings also remain valid):\n  --devroot VALUE  Parent directory for managed tools, projects and environments.\n  --list-steps  List the steps without applying installation steps.\n  --emit-plan-json VALUE  Path for the canonical JSON plan snapshot.\n  --plan-only  Show the plan without applying installation steps.\n  --self-test  Validate step shapes without executing external installation actions.\n  --no-progress  Suppress the live progress dashboard.\n  --no-network  Block installer network actions, including package downloads.\n  --no-external-actions  Block external actions through the existing installer safety gates.\n  --no-user-env-writes  Block user-environment persistence through the shared installer controls.\n  --assume-yes  Use the existing explicit noninteractive confirmation behavior.\n  --no-input  Disable interactive input through the shared installer contract.\n  --pyturso-wheel-url VALUE  Explicit URL of a compatible pyturso wheel; supply its SHA-256 too.\n  --pyturso-wheel-sha256 VALUE  Exact 64-digit hexadecimal SHA-256 for the declared pyturso wheel.\n  --help  Show this help before installation effects.\n  --language-pack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.
+posix.heading.comfyui	Agent Kaizen ComfyUI installer
+posix.heading.ollama	Agent Kaizen Ollama backend installer
+posix.heading.pytorch	Agent Kaizen PyTorch extra installer
+posix.heading.setup	Agent Kaizen setup (Linux/macOS)
+posix.heading.skills	Agent Kaizen skill linker
+posix.install_agent_kaizen.message_001	unknown arg: %s\\n
+posix.install_agent_kaizen.message_002	unexpected arg: %s\\n
+posix.install_agent_kaizen.message_003	refusing to use a protected system path as DEVROOT: {0}
+posix.install_agent_kaizen.message_004	DEVROOT not specified. Install under [%s]? Enter a path or press Enter to accept: 
+posix.install_agent_kaizen.message_005	DEVROOT not specified; defaulting to %s (pass --devroot to change).\\n
+posix.install_agent_kaizen.message_006	ERROR: %s\\n
+posix.install_agent_kaizen.message_007	invalid --project-name (letters, digits, '.', '-', '_' only): '{0}'
+posix.install_agent_kaizen.message_008	invalid name (letters, digits, '.', '-', '_' only): '{0}'
+posix.install_agent_kaizen.message_009	invalid --extension-mode (expected link or copy): '{0}'
+posix.install_agent_kaizen.message_010	\\nAgent Kaizen installer failed (exit %s).\\n
+posix.install_agent_kaizen.message_011	  Step : %d/%d %s\\n
+posix.install_agent_kaizen.message_012	  Logs : %s\\n
+posix.install_agent_kaizen.message_013	  Rerun is safe; completed steps are detected and reused.\\n
+posix.repository.message_002	Source : %s\\n
+posix.repository.message_003	Ref    : %s\\n
+posix.repository.message_006	no supported package manager
+posix.repository.message_008	python3 (3.12+ with venv)
+posix.repository.message_011	DEVROOT ready: %s\\n
+posix.repository.message_012	      [warn] could not checkout %s; leaving as-is.\\n
+posix.repository.message_013	      [warn] git pull did not fast-forward; leaving as-is.\\n
+posix.repository.message_014	clone already exists: %s\\n
+posix.repository.message_015	a non-git folder already occupies {0}; refusing to overwrite
+posix.repository.message_016	repo at: %s\\n
+posix.repository.message_017	could not start the Agent Kaizen repository in {0}; its partial .git folder was removed so a rerun starts over
+posix.repository.message_018	repo-local setup script not found: {0}/setup/setup.sh
+posix.repository.message_019	multiple eligible Agent Kaizen master projects exist under DEVROOT; pass --project-name to select one explicitly
+posix.repository.message_020	Extension source: 1) link shared master  2) copy for customization [1]: 
+posix.repository.message_021	  Please enter 1 or 2.\\n
+posix.repository.message_022	Unique extension ID (publisher.name): 
+posix.repository.message_023	Unique extension display name: 
+posix.repository.message_024	  Use letters, digits, dot, dash, underscore only.\\n
+posix.repository.message_025	\\nAn Agent Kaizen project already exists at %s.\\n
+posix.repository.message_026	\\nDuplicate the framework into a new project? (shared engine + its own database)\\n
+posix.repository.message_027	  1) New project - same shared venv\\n
+posix.repository.message_028	  2) New project - a separate venv\\n
+posix.repository.message_029	  3) No - skip duplication; do a normal Agent Kaizen install/update\\n
+posix.repository.message_030	Choose [1/2/3] (default 3): 
+posix.repository.message_031	  Please enter 1, 2, or 3.\\n
+posix.repository.prompt.new_project	New project folder name
+posix.repository.prompt.project	Project folder name
+posix.setup.action.dependencies	Agent Kaizen Python dependency installation
+posix.setup.action.pip	pip upgrade in the shared Agent Kaizen venv
+posix.setup.message_001	unknown arg: %s\\n
+posix.setup.message_002	unexpected arg: %s\\n
+posix.setup.message_003	ERROR: --pyturso-wheel-url requires --pyturso-wheel-sha256 <64-hex-sha256> (or AK_PYTURSO_WHEEL_SHA256) because a wheel contains executable native code.\\n
+posix.setup.message_004	ERROR: --pyturso-wheel-sha256 requires --pyturso-wheel-url (or AK_PYTURSO_WHEEL_URL).\\n
+posix.setup.message_005	AK_PROJECT_NAME/repository name must use only letters, digits, dot, underscore, or hyphen.
+posix.setup.message_006	git not found on PATH.
+posix.setup.message_007	python3 not found (Python 3.12+ required).
+posix.setup.message_008	Python 3.12 or newer required (found {0}).
+posix.setup.message_009	python venv module not available.
+posix.setup.message_010	repo    : %s\\n
+posix.setup.message_013	venv already present: %s\\n
+posix.setup.message_014	%s[warn]%s no C compiler (cc/gcc/clang) found; the pyturso build will likely fail.\\n
+posix.setup.message_015	       Install your distro build tools (e.g. apt: build-essential) and rerun.\\n
+posix.setup.message_016	Rust (cargo) is required to build pyturso and could not be installed. Install rustup, or provide a prebuilt wheel via AK_PYTURSO_WHEEL_URL / a pyturso-*.whl in {0}. See setup/SETUP.md.
+posix.setup.message_017	Python dependencies already satisfied (pyturso imports); skipping.\\n
+posix.setup.message_018	AK_PYTURSO_WHEEL_URL must name a .whl file.
+posix.setup.message_019	  [warn] could not download the pyturso wheel from AK_PYTURSO_WHEEL_URL\\n
+posix.setup.message_020	Turso must be compiled but cargo is not available (the 'rust' step should have installed it).
+posix.setup.message_021	pip install of Agent Kaizen dependencies failed (see the command log above).
+posix.setup.message_022	No prebuilt Turso wheel for your platform and the Rust build toolchain was not selected. Re-run and choose 'Install Rust + C build toolchain' (or pass --with-rust), or supply a wheel via AK_PYTURSO_WHEEL_URL / a pyturso-*.whl in {0}.
+posix.setup.message_023	Could not resolve the installed pyturso version for wheel caching.
+posix.setup.message_024	  [warn] could not cache the built Turso wheel\\n
+posix.setup.message_025	Turso installed but failed to import (see the setup command logs).
+posix.setup.message_035	workspace: %s\\n
+posix.setup.message_037	launcher : %s\\n
+posix.setup.message_038	\\nAgent Kaizen is ready.\\n
+posix.setup.message_040	  Repo    : %s\\n
+posix.setup.message_041	  Venv    : %s\\n
+posix.setup.message_042	  Open it : code "%s"\\n
+posix.setup.message_043	  Skills  : %s/SKILLS (add more later with setup/link-skills.sh)\\n
+posix.setup.turso_imported	turso import OK
+posix.step.comfyui.clone	Clone or validate ComfyUI repository
+posix.step.comfyui.deps	Install ComfyUI requirements
+posix.step.comfyui.preflight	Resolve DEVROOT, Python, Git, and target paths
+posix.step.comfyui.summary	Print start and verification commands
+posix.step.comfyui.torch	Install CPU or CUDA torch packages
+posix.step.comfyui.venv	Create ComfyUI virtual environment
+posix.step.duplicate.create	Create the new project (link engine, copy customizable files)
+posix.step.duplicate.db	Initialize the new project's Kaizen DB
+posix.step.duplicate.extension	Apply linked or copied extension ownership
+posix.step.duplicate.preflight	Resolve DEVROOT and source project
+posix.step.duplicate.prereqs	Validate git and Python 3.12+
+posix.step.duplicate.skills	Select and link skills
+posix.step.duplicate.summary	Print completion summary
+posix.step.duplicate.venv	Select or create the Python venv
+posix.step.duplicate.workspace	Generate VS Code workspace and launcher
+posix.step.duplicate.wrapper	Write the project wrapper
+posix.step.main.clone	Clone or update the Agent Kaizen repository
+posix.step.main.devroot	Create DEVROOT folder
+posix.step.main.devtools	Install selected optional dev tools
+posix.step.main.handoff	Run the repo-local setup engine
+posix.step.main.preflight	Resolve DEVROOT and installer mode
+posix.step.main.prereqs	Install or validate git and Python 3.12+
+posix.step.main.toolselect	Choose optional dependencies to install
+posix.step.ollama.chat	Pull chat model
+posix.step.ollama.embed	Pull embedding model
+posix.step.ollama.preflight	Resolve DEVROOT, model store, and ollama command
+posix.step.ollama.summary	Print backend environment and verification command
+posix.step.pytorch.extra	Install Agent Kaizen PyTorch extra
+posix.step.pytorch.preflight	Resolve DEVROOT, Python, and model cache
+posix.step.pytorch.summary	Print backend environment and verification command
+posix.step.pytorch.torch	Install or validate torch wheel
+posix.step.setup.db	Initialize local Kaizen DB
+posix.step.setup.deps	Install pinned Agent Kaizen dependencies
+posix.step.setup.preflight	Validate git, Python 3.12+, and setup roots
+posix.step.setup.rust	Ensure Rust toolchain for building pyturso
+posix.step.setup.skills	Select and install Agent Kaizen skills
+posix.step.setup.summary	Print completion summary
+posix.step.setup.venv	Create or validate shared Python venv
+posix.step.setup.workspace	Generate VS Code workspace
+posix.step.skills.links	Create .agents and .claude skill links
+posix.step.skills.preflight	Resolve store paths and validate inputs
+posix.step.skills.store	Clone or update optional skills store
+optional.bash.install_comfyui.action.pip	pip upgrade in ComfyUI venv
+optional.bash.install_comfyui.action.requirements	ComfyUI requirements installation
+optional.bash.install_comfyui.action.torch	torch package installation
+optional.bash.install_comfyui.message_001	unknown arg: %s\\n
+optional.bash.install_comfyui.message_002	python not found; run the core installer first or pass --python-exe
+optional.bash.install_comfyui.message_003	git not found on PATH
+optional.bash.install_comfyui.message_004	  ! NVIDIA GPU detected; re-run with --gpu for a CUDA torch wheel. Continuing with CPU torch.\\n
+optional.bash.install_comfyui.message_005	  ! CUDA torch requested, but nvidia-smi was not found; verify the NVIDIA driver before using ComfyUI.\\n
+optional.bash.install_comfyui.message_007	ComfyUI target: %s\\n
+optional.bash.install_comfyui.message_009	ComfyUI already present: %s\\n
+optional.bash.install_comfyui.message_010	ComfyUI venv already exists: %s\\n
+optional.bash.install_comfyui.message_011	ComfyUI requirements file not found: {0}/requirements.txt
+optional.bash.install_comfyui.message_012	\\nComfyUI installed.\\n
+optional.bash.install_comfyui.message_013	  Models:    place checkpoints under %s/models/checkpoints/\\n
+optional.bash.install_comfyui.message_014	  Start:     "%s" "%s/main.py"\\n
+optional.bash.install_comfyui.message_015	  URL:       http://127.0.0.1:8188  (override with KAIZEN_COMFYUI_URL)\\n
+optional.bash.install_comfyui.message_016	  Verify:    python kaizen.py manage workflow reconcile --output_json\\n
+optional.bash.install_ollama.action.store	create model store {0}
+optional.bash.install_ollama.message_001	unknown arg: %s\\n
+optional.bash.install_ollama.message_002	Ollama is not on PATH. Install it from https://ollama.com/download, then re-run this script.
+optional.bash.install_ollama.message_003	Model store: %s\\n
+optional.bash.install_ollama.message_005	\\nOllama backend ready. Current-shell settings:\\n
+optional.bash.install_ollama.message_009	  Model-store relocation applies to pulls only when this process starts the server; restart an existing server with OLLAMA_MODELS set.\\n
+optional.bash.install_ollama.message_010	  Verify: python kaizen.py manage model probe --output_json\\n
+optional.bash.install_pytorch.action.cache	create model cache {0}
+optional.bash.install_pytorch.action.requirements	PyTorch extra requirements installation
+optional.bash.install_pytorch.action.torch	torch package installation
+optional.bash.install_pytorch.message_001	unknown arg: %s\\n
+optional.bash.install_pytorch.message_002	DEVMODELS1 is not declared. Run: python setup/declare_model_roots.py <directory> --apply\\n
+optional.bash.install_pytorch.message_003	shared kaizen venv not found at {0}; run the core installer first or pass --python-exe
+optional.bash.install_pytorch.message_004	Installing into: %s\\n
+optional.bash.install_pytorch.message_005	HF weight cache: %s\\n
+optional.bash.install_pytorch.message_006	requirements file not found: {0}/requirements-pytorch.txt
+optional.bash.install_pytorch.message_007	\\nPyTorch embedding backend installed. Recommended current-shell exports (HF_HOME already applied):\\n
+optional.bash.install_pytorch.message_011	  Verify: "%s" "%s/kaizen.py" manage model probe --output_json\\n
+optional.bash.link_skills.message_001	unknown arg: %s\\n
+optional.bash.link_skills.message_002	unexpected arg: %s\\n
+optional.bash.link_skills.message_004	RepoRoot: %s\\n
+optional.bash.link_skills.message_005	Store   : %s\\n
+optional.bash.link_skills.message_006	No skills found at {0}. Pass a store URL or populate the store first.
+optional.bash.link_skills.message_007	No store URL supplied; using the existing local store.\\n
+optional.bash.link_skills.message_008	git not found on PATH.
+optional.bash.link_skills.message_009	SKILLS already has content at {0}; manage it manually instead of cloning over it.
+optional.bash.link_skills.message_010	linked: %s\\n
+optional.bash.link_skills.message_011	%d skill(s) linked into .agents/skills and .claude/skills.\\n
+optional.install_comfyui.extra_002	Resolve DEVROOT, Python, Git, and target paths
+optional.install_comfyui.extra_003	Clone or validate ComfyUI repository
+optional.install_comfyui.extra_004	Create ComfyUI virtual environment
+optional.install_comfyui.extra_005	Install CPU or CUDA torch packages
+optional.install_comfyui.extra_006	Install ComfyUI requirements
+optional.install_comfyui.extra_007	Print start and verification commands
+optional.install_comfyui.extra_008	Agent Kaizen ComfyUI installer
+optional.install_comfyui.extra_011	Git is cloning ComfyUI repository data; network speed controls the duration.
+optional.install_comfyui.extra_013	Creating the ComfyUI Python virtual environment.
+optional.install_comfyui.extra_014	pip upgrade in ComfyUI venv
+optional.install_comfyui.extra_015	Upgrading pip inside the ComfyUI venv.
+optional.install_comfyui.extra_017	torch package installation
+optional.install_comfyui.extra_019	Installing CUDA torch packages from {{0}}.
+optional.install_comfyui.extra_020	Installing CPU torch packages.
+optional.install_comfyui.extra_022	ComfyUI requirements installation
+optional.install_comfyui.extra_023	Installing ComfyUI requirements; pip output is logged and tailed while this runs.
+optional.install_comfyui.help	Guided installation of ComfyUI beside Agent Kaizen under DEVROOT. CPU torch is the default; Gpu selects CUDA. CudaIndex is used only with Gpu. The first clone uses the current unpinned default branch; reruns do not update it. A nondefault VenvPath does not set COMFYUI_VENV: set that variable manually to the same path so the runtime can find it.\n\nUsage:\n  setup\\install-comfyui.ps1 [options]\n\nOptions (English spellings also remain valid):\n  -DevRoot VALUE  Parent directory for managed tools, projects and environments.\n  -PythonExe VALUE  Explicit Python interpreter; the script's existing shared-environment resolution remains the default.\n  -VenvPath VALUE  ComfyUI environment path; set COMFYUI_VENV yourself to this same path when moving it.\n  -Gpu  Select CUDA torch for ComfyUI; the CUDA wheel index must match the local driver/runtime.\n  -CudaIndex VALUE  CUDA wheel index; the conservative CUDA 12.1 default is not GPU auto-detection. Override it when your driver/GPU requires another wheel. (Default: https://download.pytorch.org/whl/cu121)\n  -Repo VALUE  ComfyUI clone source; first installation uses the current unpinned default branch, and reruns do not update it. (Default: https://github.com/comfyanonymous/ComfyUI.git)\n  -PlanOnly  Show the plan without applying installation steps.\n  -ListSteps  List the steps without applying installation steps.\n  -EmitPlanJson VALUE  Path for the canonical JSON plan snapshot.\n  -SelfTest  Validate step shapes without executing external installation actions.\n  -NoProgressHeader  Suppress the live progress dashboard.\n  -NoNetwork  Block installer network actions, including package downloads.\n  -NoExternalActions  Block external actions through the existing installer safety gates.\n  -NoUserEnvWrites  Block user-environment persistence through the shared installer controls.\n  -AssumeYes  Use the existing explicit noninteractive confirmation behavior.\n  -NoInput  Disable interactive input through the shared installer contract.\n  -LanguagePack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.\n  -Help  Show this help before installation effects.
+optional.install_comfyui.message_001	git not found on PATH.
+optional.install_comfyui.message_002	NVIDIA GPU detected. Re-run with -Gpu for a CUDA torch wheel; continuing with CPU torch.
+optional.install_comfyui.message_003	CUDA torch requested, but nvidia-smi was not found; verify the NVIDIA driver before using ComfyUI.
+optional.install_comfyui.message_005	ComfyUI target: {{0}}
+optional.install_comfyui.message_007	ComfyUI already present: {{0}}
+optional.install_comfyui.message_008	ComfyUI venv already exists: {{0}}
+optional.install_comfyui.message_009	ComfyUI requirements file not found: {0}
+optional.install_comfyui.message_010	ComfyUI installed.
+optional.install_comfyui.message_011	  Models:    place checkpoints under {{0}}
+optional.install_comfyui.message_012	  Start:     & '{{0}}' '{{1}}'
+optional.install_comfyui.message_013	  URL:       http://127.0.0.1:8188  (override with KAIZEN_COMFYUI_URL)
+optional.install_comfyui.message_014	  Verify:    python kaizen.py manage workflow reconcile --output_json
+optional.install_ollama.extra_003	Resolve DEVROOT, model store, and ollama command
+optional.install_ollama.extra_004	Pull embedding model
+optional.install_ollama.extra_005	Pull chat model
+optional.install_ollama.extra_006	Print backend environment and verification command
+optional.install_ollama.extra_007	Agent Kaizen Ollama backend installer
+optional.install_ollama.extra_009	create model store {0}
+optional.install_ollama.extra_011	Ollama is downloading/verifying model data for {{0}}; progress comes from ollama output when available.
+optional.install_ollama.extra_013	Ollama is downloading/verifying model data for {{0}}; progress comes from ollama output when available.
+optional.install_ollama.help	Pull the selected Ollama models and print the process-scoped environment needed by Agent Kaizen. An already-running Ollama server retains its startup model-store path: restart it with OLLAMA_MODELS set before relying on relocation. This script has no confirmation prompt and does not persist user variables.\n\nUsage:\n  setup\\install-ollama.ps1 [options]\n\nOptions (English spellings also remain valid):\n  -DevRoot VALUE  Parent directory for managed tools, projects and environments.\n  -EmbedModel VALUE  Embedding-model identifier passed unchanged to ollama pull. (Default: hf.co/mradermacher/KaLM-embedding-multilingual-mini-instruct-v2.5-GGUF:Q8_0)\n  -ChatModel VALUE  Chat-model identifier passed unchanged to ollama pull. (Default: hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M)\n  -PlanOnly  Show the plan without applying installation steps.\n  -ListSteps  List the steps without applying installation steps.\n  -EmitPlanJson VALUE  Path for the canonical JSON plan snapshot.\n  -SelfTest  Validate step shapes without executing external installation actions.\n  -NoProgressHeader  Suppress the live progress dashboard.\n  -NoNetwork  Block installer network actions, including package downloads.\n  -NoExternalActions  Block external actions through the existing installer safety gates.\n  -NoUserEnvWrites  Block user-environment persistence through the shared installer controls.\n  -AssumeYes  Use the existing explicit noninteractive confirmation behavior.\n  -NoInput  Disable interactive input through the shared installer contract.\n  -LanguagePack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.\n  -Help  Show this help before installation effects.
+optional.install_ollama.message_001	Ollama is not on PATH. Install it from https://ollama.com/download, then re-run this script.
+optional.install_ollama.message_002	Ollama is already running; restart that server with OLLAMA_MODELS set before expecting the DEVROOT model store.
+optional.install_ollama.message_003	Model store: {{0}}
+optional.install_ollama.message_005	Ollama backend ready. Recommended settings (only OLLAMA_MODELS was applied to this process):
+optional.install_ollama.message_009	  Model-store relocation applies to pulls only when this process starts the server; restart an existing server with OLLAMA_MODELS set.
+optional.install_ollama.message_010	  Remote OpenAI-compatible endpoint: set KAIZEN_EMBED_BASE_URL / KAIZEN_LLM_BASE_URL and API keys in env only.
+optional.install_ollama.message_011	  Verify: python kaizen.py manage model probe --output_json
+optional.install_pytorch.extra_002	Resolve DEVROOT, Python, and model cache
+optional.install_pytorch.extra_003	Install or validate torch wheel
+optional.install_pytorch.extra_004	Install Agent Kaizen PyTorch extra
+optional.install_pytorch.extra_005	Print backend environment and verification command
+optional.install_pytorch.extra_006	Agent Kaizen PyTorch extra installer
+optional.install_pytorch.extra_008	create model cache {0}
+optional.install_pytorch.extra_010	torch package installation
+optional.install_pytorch.extra_011	Installing CPU-only torch (selected via -Cpu; default is GPU/CUDA); pip output is logged and tailed while this runs.
+optional.install_pytorch.extra_013	Installing CUDA torch (GPU-first default) from {{0}}; pip will report package download progress when available.
+optional.install_pytorch.extra_016	PyTorch extra requirements installation
+optional.install_pytorch.extra_017	Installing sentence-transformers and pinned PyTorch extra dependencies.
+optional.install_pytorch.help	Install the opt-in PyTorch extra for in-process sentence-transformers embeddings and semantic chunking. Use an explicit interpreter or the required shared Kaizen environment. CUDA is the default; Cpu selects CPU-only torch. The CUDA 12.1 index is a conservative compatibility default, not GPU detection; override CudaIndex when the driver/GPU needs a different wheel such as cu128. HF_HOME changes only in the current process; a declared DEVMODELS1 supplies the cache. This script has no confirmation prompt.\n\nUsage:\n  setup\\install-pytorch.ps1 [options]\n\nOptions (English spellings also remain valid):\n  -DevRoot VALUE  Parent directory for managed tools, projects and environments.\n  -PythonExe VALUE  Explicit Python interpreter; the script's existing shared-environment resolution remains the default.\n  -Cpu  Select CPU-only torch instead of the default CUDA installation.\n  -CudaIndex VALUE  CUDA wheel index; the conservative CUDA 12.1 default is not GPU auto-detection. Override it when your driver/GPU requires another wheel. (Default: https://download.pytorch.org/whl/cu121)\n  -PlanOnly  Show the plan without applying installation steps.\n  -ListSteps  List the steps without applying installation steps.\n  -EmitPlanJson VALUE  Path for the canonical JSON plan snapshot.\n  -SelfTest  Validate step shapes without executing external installation actions.\n  -NoProgressHeader  Suppress the live progress dashboard.\n  -NoNetwork  Block installer network actions, including package downloads.\n  -NoExternalActions  Block external actions through the existing installer safety gates.\n  -NoUserEnvWrites  Block user-environment persistence through the shared installer controls.\n  -AssumeYes  Use the existing explicit noninteractive confirmation behavior.\n  -NoInput  Disable interactive input through the shared installer contract.\n  -LanguagePack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.\n  -Help  Show this help before installation effects.
+optional.install_pytorch.message_001	DEVMODELS1 is not declared. Run: python setup/declare_model_roots.py <directory> --apply
+optional.install_pytorch.message_002	Installing into: {{0}}
+optional.install_pytorch.message_003	HF weight cache: {{0}}
+optional.install_pytorch.message_004	requirements file not found: {0}
+optional.install_pytorch.message_005	PyTorch embedding backend installed. Recommended session settings (HF_HOME already applied):
+optional.install_pytorch.message_009	  Verify: & '{{0}}' '{{1}}' manage model probe --output_json
+optional.link_skills.extra_002	No skills found at {0}. Pass -StoreUrl <git-url> or populate the store first.
+optional.link_skills.extra_003	Resolve store paths and validate inputs
+optional.link_skills.extra_004	Clone or update optional skills store
+optional.link_skills.extra_005	Create .agents and .claude skill junctions
+optional.link_skills.extra_006	Agent Kaizen skill linker
+optional.link_skills.extra_010	Updating the existing skills store with git pull --ff-only.
+optional.link_skills.extra_011	Cloning the selected skills store.
+optional.link_skills.extra_013	skill junction creation
+optional.link_skills.help	Optionally clone or update the sibling SKILLS store, then link each skill into .agents/skills and .claude/skills. Reruns repair dangling links but only add entries: removed store skills are not pruned. A populated non-Git store is never overwritten by a clone. The linker has no confirmation prompt and does not persist user variables.\n\nUsage:\n  setup\\link-skills.ps1 [options]\n\nOptions (English spellings also remain valid):\n  -StoreUrl VALUE  Optional Git URL for cloning or updating the shared skills store.\n  -DevRoot VALUE  Parent directory for managed tools, projects and environments.\n  -RepoRoot VALUE  Project receiving .agents and .claude skill directory links.\n  -PlanOnly  Show the plan without applying installation steps.\n  -ListSteps  List the steps without applying installation steps.\n  -EmitPlanJson VALUE  Path for the canonical JSON plan snapshot.\n  -SelfTest  Validate step shapes without executing external installation actions.\n  -NoProgressHeader  Suppress the live progress dashboard.\n  -NoNetwork  Block installer network actions, including package downloads.\n  -NoExternalActions  Block external actions through the existing installer safety gates.\n  -NoUserEnvWrites  Block user-environment persistence through the shared installer controls.\n  -AssumeYes  Use the existing explicit noninteractive confirmation behavior.\n  -NoInput  Disable interactive input through the shared installer contract.\n  -NoPause  Skip the closing prompt.\n  -LanguagePack VALUE  Presentation for this invocation: english or spanish. Default: AK_LANGUAGE_PACK, then english. Does not persist CLI configuration.\n  -Help  Show this help before installation effects.
+optional.link_skills.message_001	Press Enter to close
+optional.link_skills.message_002	DEVROOT : {{0}}
+optional.link_skills.message_003	RepoRoot: {{0}}
+optional.link_skills.message_004	Store   : {{0}}
+optional.link_skills.message_005	No store URL supplied; using the existing local store.
+optional.link_skills.message_006	git not found on PATH.
+optional.link_skills.message_007	SKILLS already has content at {0}; pull or manage it manually instead of cloning over it.
+optional.link_skills.message_008	linked: {{0}} -> {{1}}
+optional.link_skills.message_009	link failed: {{0}}: {{1}}
+optional.link_skills.message_010	{{0}} eligible skill(s); {{1}} junction(s) created; {{2}} link failure(s).
+optional.link_skills.message_011	FAILED: {{0}}

@@ -1,8 +1,8 @@
-"""ARC-068 durable request receipts for ``session/start`` and ``session/turn``.
+"""Durable request receipts for ``session/start`` and ``session/turn``.
 
 One module owns every statement against ``session_request_receipts``. The point of the table is that a
 client which loses the transport can discover whether its request took effect, and that a retry can
-never produce a second effect -- so the claim has to be *inside* the same control transaction as the
+never produce a second effect, so the claim has to be *inside* the same control transaction as the
 initial authoritative record effects, not beside it.
 
 :func:`claim` is therefore written around an ``effect`` callable rather than around a payload. The
@@ -18,12 +18,12 @@ starting a second effect.
 
 State is ``claimed`` -> ``accepted`` | ``terminal``. ``claimed`` means the record effects are durable
 and the request is still in flight; a crashed daemon leaves exactly that, and a replay of it returns
-the identifiers rather than restarting anything -- which is what ARC-068 requires of an in-progress
-replay and is also the honest answer for a stale claim.
+the identifiers rather than restarting anything, which is what an in-progress replay owes
+its caller and is also the honest answer for a stale claim.
 
 The claim is nevertheless TWO-PHASE, because one site cannot claim first and is honest about why: a
-resumed conversation's authoritative record is a new linked T5 that does not exist until the
-conversation has been rebuilt around an already-open Codex child. Phase one -- :func:`open_intent` --
+resumed conversation's authoritative record is a new linked run that does not exist until the
+conversation has been rebuilt around an already-open Codex child. Phase one, :func:`open_intent`,
 writes identity only, into ``session_request_intents``, before that child is opened; phase two is
 :func:`claim` unchanged, which removes the intent in the same transaction it commits the receipt in.
 An intent with no receipt therefore means exactly one thing: a child may be running for a request
@@ -32,23 +32,23 @@ that with, and the refusal they leave is a terminal receipt carrying no identifi
 
 Deliberately NOT stored: prompt text, model reply, credential, absolute path, or any duplicate of the
 request. ``request_sha256`` is a digest of the authority-relevant request; ``response_code`` is a
-bounded status token. ``assert_redacted`` cannot be relied on for the absolute-path half -- its
+bounded status token. ``assert_redacted`` cannot be relied on for the absolute-path half, its
 ``user_home_path`` / ``posix_home_path`` patterns match HOME paths only, so a workspace root under
-``D:\\dev`` passes its scanner cleanly -- so the rule is enforced by storing no free text at all.
+``D:\\dev`` passes its scanner cleanly, so the rule is enforced by storing no free text at all.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import secrets
 from typing import Any, Callable, Mapping
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..db import fetch_all, fetch_one, now, write_tx
 from ..denials import KaizenDenied
-from ..legacy_test_rows import reject_legacy_test_write
 
-TABLE = "session_request_receipts"
+TABLE = "operation_receipt"
 INTENT_TABLE = "session_request_intents"
 OPERATIONS = ("session/start", "session/turn")
 STATES = ("claimed", "accepted", "terminal")
@@ -59,19 +59,51 @@ TERMINAL_STATES = ("accepted", "terminal")
 #: an outcome that does not exist.
 ORPHANED_EFFECT_CODE = "ERROR_SESSION_ORPHANED_EFFECT"
 
+# Session receipts live in the unified operation_receipt. The module keeps its
+# own receipt vocabulary; the aliases map it onto the unified columns (request_id,
+# payload_hash, created_model_execution_id).
 _COLUMNS = (
-    "client_request_id, operation, request_sha256, state, session_id, agent_run_id, response_code, "
-    "created_at, updated_at"
+    "request_id AS client_request_id, operation, payload_hash AS request_sha256, state, "
+    "session_id, turn_id, created_model_execution_id AS model_execution_id, "
+    "response_code, created_at, updated_at"
 )
 
 _INTENT_COLUMNS = (
     "intent_id, client_request_id, operation, request_sha256, daemon_nonce, vendor_runtime_key, "
-    "child_pid, is_test"
+    "child_pid"
 )
 
 #: The effect signature: given the claim's own write connection, perform the initial authoritative
-#: record effects and return ``(session_id, agent_run_id)``.
-Effect = Callable[[Any], "tuple[str | None, str | None]"]
+#: record effects and return typed receipt identity. ``model_execution_id`` is nullable because a
+#: turn may own multiple invocations and a receipt links one only when the request created that exact
+#: invocation.
+Effect = Callable[[Any], "tuple[str | None, str | None, str | None]"]
+
+
+def _typed_identity(effect_result: tuple[Any, ...]) -> tuple[str | None, str | None, str | None]:
+    """Validate the structural relationship among the three bounded receipt pointers."""
+
+    try:
+        session_id, turn_id, model_execution_id = effect_result
+    except (TypeError, ValueError) as error:
+        raise KaizenDenied(
+            "DENIED_CLIENT_REQUEST_IDENTITY_INVALID",
+            {"required_action": word('runtime.orchestration.required_action.return_session_turn_optional')},
+            exit_code=2,
+        ) from error
+    if (turn_id is not None and session_id is None) or (
+        model_execution_id is not None and turn_id is None
+    ):
+        raise KaizenDenied(
+            "DENIED_CLIENT_REQUEST_IDENTITY_INVALID",
+            {
+                "required_action": (
+                    word('runtime.orchestration.required_action.link_execution_through_owning')
+                )
+            },
+            exit_code=2,
+        )
+    return session_id, turn_id, model_execution_id
 
 
 def canonical_request_sha256(operation: str, fields: dict[str, Any]) -> str:
@@ -81,48 +113,46 @@ def canonical_request_sha256(operation: str, fields: dict[str, Any]) -> str:
     gets stored; the fields never are.
     """
 
-    material = json.dumps(
-        {"operation": operation, "fields": fields}, sort_keys=True, ensure_ascii=True, default=str,
-    )
+    material = json_text({"operation": operation, "fields": fields}, sort_keys=True, default=str)
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def turn_request_sha256(requested_agent_run_id: str, prompt: str) -> str:
+def turn_request_sha256(requested_session_id: str, prompt: str) -> str:
     """The ``session/turn`` digest, defined once so every site agrees.
 
-    Keyed on the run id the CLIENT asked for, never on a run the daemon minted in response: a
-    restart-orphaned conversation resumes onto a new linked T5, and digesting that would make the
-    client's own retry look like a changed request.
+    Keyed on the stable session id the client asked to continue.  Runtime processes and individual
+    model invocations may change while the conversation remains the same, so neither belongs in the
+    replay identity.
     """
 
     return canonical_request_sha256(
-        "session/turn", {"agent_run_id": requested_agent_run_id, "prompt": prompt},
+        "session/turn", {"session_id": requested_session_id, "prompt": prompt},
     )
 
 
 def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "client_request_id": row[0], "operation": row[1], "request_sha256": row[2], "state": row[3],
-        "session_id": row[4], "agent_run_id": row[5], "response_code": row[6],
-        "created_at": row[7], "updated_at": row[8],
+        "session_id": row[4], "turn_id": row[5], "model_execution_id": row[6],
+        "response_code": row[7], "created_at": row[8], "updated_at": row[9],
     }
 
 
 def _read_conn(conn: Any, client_request_id: str) -> dict[str, Any] | None:
     row = conn.execute(
-        f"SELECT {_COLUMNS} FROM {TABLE} WHERE client_request_id = ? AND is_test = 0", (client_request_id,),
+        f"SELECT {_COLUMNS} FROM {TABLE} WHERE request_id = ?", (client_request_id,),
     ).fetchone()
     return _row_to_dict(row) if row else None
 
 
 def _replay_denial(stored: dict[str, Any], request_sha256: str) -> KaizenDenied | None:
-    """The refusals ARC-068 names, or None when the stored row is an exact replay.
+    """The named refusals, or None when the stored row is an exact replay.
 
     Three, not two: a request whose external effect was reconciled after a crash settles terminal
-    with no ``session_id`` and no ``agent_run_id``, and replay's whole contract is to hand back the
+    with no ``session_id`` and no ``turn_id``, and replay's whole contract is to hand back the
     identifiers instead of restarting anything. With no identifiers there is nothing to hand back, so
-    answering OK would claim an outcome that never happened. That shape is unique to reconciliation --
-    every ordinary settle carries both identifiers from the effect that produced them.
+    answering OK would claim an outcome that never happened. That shape is unique to reconciliation:
+    every ordinary settle carries the stable session identity from the effect that produced it.
     """
 
     if stored["request_sha256"] != request_sha256:
@@ -133,13 +163,12 @@ def _replay_denial(stored: dict[str, Any], request_sha256: str) -> KaizenDenied 
                 "operation": stored["operation"],
                 "state": stored["state"],
                 "required_action": (
-                    "this client request id already recorded a different request; "
-                    "submit the changed message under a new client_request_id"
+                    word('runtime.orchestration.required_action.client_request_id_already')
                 ),
             },
             exit_code=2,
         )
-    if stored["state"] in TERMINAL_STATES and not stored["session_id"] and not stored["agent_run_id"]:
+    if stored["state"] in TERMINAL_STATES and not stored["session_id"]:
         return KaizenDenied(
             "DENIED_CLIENT_REQUEST_UNRECOVERABLE",
             {
@@ -148,8 +177,7 @@ def _replay_denial(stored: dict[str, Any], request_sha256: str) -> KaizenDenied 
                 "state": stored["state"],
                 "response_code": stored["response_code"],
                 "required_action": (
-                    "this request opened an external effect that never committed a record and has "
-                    "been reconciled; submit it again under a new client_request_id"
+                    word('runtime.orchestration.required_action.request_opened_external_effect')
                 ),
             },
             exit_code=2,
@@ -161,10 +189,10 @@ def _replay_denial(stored: dict[str, Any], request_sha256: str) -> KaizenDenied 
                 "client_request_id": stored["client_request_id"],
                 "operation": stored["operation"],
                 "session_id": stored["session_id"],
-                "agent_run_id": stored["agent_run_id"],
+                "turn_id": stored["turn_id"],
+                "model_execution_id": stored["model_execution_id"],
                 "required_action": (
-                    "this request is already durable and in progress; "
-                    "resume the returned session and run rather than resubmitting"
+                    word('runtime.orchestration.required_action.request_already_durable_progress')
                 ),
             },
             exit_code=2,
@@ -178,12 +206,11 @@ def claim(
     client_request_id: str | None,
     request_sha256: str,
     effect: Effect,
-    is_test: bool = False,
     intent_id: str | None = None,
 ) -> dict[str, Any]:
     """Claim ``client_request_id`` and run ``effect`` on the SAME connection, in ONE transaction.
 
-    Returns ``{"disposition": "claimed", "session_id", "agent_run_id"}`` for a first request, or
+    Returns typed session/turn identity for a first request, or
     ``{"disposition": "replay", ...stored row}`` when an already-settled receipt matches exactly.
     Raises ``DENIED_CLIENT_REQUEST_REPLAY_MISMATCH`` for a changed request under the same id and
     ``DENIED_CLIENT_REQUEST_IN_PROGRESS`` (carrying the durable identifiers) for an in-flight one.
@@ -194,24 +221,26 @@ def claim(
     ``intent_id`` closes phase two of the two-phase claim: the caller's :func:`open_intent` row is
     removed in this SAME transaction, so the receipt and the intent can never both be absent (the
     request would look untried while its child was running) and can never both be present. It is
-    cleared only on the ``claimed`` disposition -- a replay or a refusal did not supersede the intent,
+    cleared only on the ``claimed`` disposition, a replay or a refusal did not supersede the intent,
     and the caller still owes its child a proven teardown before :func:`discard_intent`.
     """
 
-    test_flag = reject_legacy_test_write(is_test)
     if operation not in OPERATIONS:
         raise KaizenDenied(
             "DENIED_CLIENT_REQUEST_OPERATION_INVALID",
             {"operation": operation, "allowed": list(OPERATIONS),
-             "required_action": "receipts cover session/start and session/turn only"},
+             "required_action": word('runtime.orchestration.required_action.receipts_cover_session_start')},
             exit_code=2,
         )
 
     def op(conn: Any, _attempt: int) -> dict[str, Any]:
         if client_request_id is None:
-            session_id, agent_run_id = effect(conn)
+            session_id, turn_id, model_execution_id = _typed_identity(effect(conn))
             _clear_intent(conn, intent_id)
-            return {"disposition": "claimed", "session_id": session_id, "agent_run_id": agent_run_id}
+            return {
+                "disposition": "claimed", "session_id": session_id, "turn_id": turn_id,
+                "model_execution_id": model_execution_id,
+            }
         stored = _read_conn(conn, client_request_id)
         if stored is not None:
             denial = _replay_denial(stored, request_sha256)
@@ -220,18 +249,21 @@ def claim(
             return {"disposition": "replay", **stored}
         stamped = now()
         conn.execute(
-            f"INSERT INTO {TABLE} (client_request_id, operation, request_sha256, state, created_at, "
-            "updated_at, is_test) VALUES (?, ?, ?, 'claimed', ?, ?, ?)",
-            (client_request_id, operation, request_sha256, stamped, stamped, test_flag),
+            f"INSERT INTO {TABLE} (request_id, operation, payload_hash, state, created_at, "
+            "updated_at) VALUES (?, ?, ?, 'claimed', ?, ?)",
+            (client_request_id, operation, request_sha256, stamped, stamped),
         )
-        session_id, agent_run_id = effect(conn)
+        session_id, turn_id, model_execution_id = _typed_identity(effect(conn))
         conn.execute(
-            f"UPDATE {TABLE} SET session_id = ?, agent_run_id = ?, updated_at = ? "
-            "WHERE client_request_id = ? AND is_test = 0",
-            (session_id, agent_run_id, now(), client_request_id),
+            f"UPDATE {TABLE} SET session_id = ?, turn_id = ?, created_model_execution_id = ?, "
+            "updated_at = ? WHERE request_id = ?",
+            (session_id, turn_id, model_execution_id, now(), client_request_id),
         )
         _clear_intent(conn, intent_id)
-        return {"disposition": "claimed", "session_id": session_id, "agent_run_id": agent_run_id}
+        return {
+            "disposition": "claimed", "session_id": session_id, "turn_id": turn_id,
+            "model_execution_id": model_execution_id,
+        }
 
     return write_tx(op)
 
@@ -243,7 +275,7 @@ def _intent_row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "intent_id": row[0], "client_request_id": row[1], "operation": row[2],
         "request_sha256": row[3], "daemon_nonce": row[4], "vendor_runtime_key": row[5],
-        "child_pid": row[6], "is_test": row[7],
+        "child_pid": row[6],
     }
 
 
@@ -251,7 +283,7 @@ def _clear_intent(conn: Any, intent_id: str | None) -> None:
     """Remove one intent on the caller's own connection, so it rides that caller's transaction."""
 
     if intent_id:
-        conn.execute(f"DELETE FROM {INTENT_TABLE} WHERE intent_id = ? AND is_test = 0", (intent_id,))
+        conn.execute(f"DELETE FROM {INTENT_TABLE} WHERE intent_id = ?", (intent_id,))
 
 
 def open_intent(
@@ -260,7 +292,6 @@ def open_intent(
     client_request_id: str | None,
     request_sha256: str,
     daemon_nonce: str,
-    is_test: bool = False,
 ) -> str:
     """Record that this exact request is about to produce an external effect. Returns the intent id.
 
@@ -270,22 +301,21 @@ def open_intent(
     identity and nothing else, so the window between the spawn and the claim stops being invisible.
 
     A second request under a live intent's correlation id is refused with the same in-progress code
-    the receipt uses -- read then insert under ``BEGIN IMMEDIATE``, with the UNIQUE index behind it.
+    the receipt uses, read then insert under ``BEGIN IMMEDIATE``, with the UNIQUE index behind it.
     """
 
-    test_flag = reject_legacy_test_write(is_test)
     if operation not in OPERATIONS:
         raise KaizenDenied(
             "DENIED_CLIENT_REQUEST_OPERATION_INVALID",
             {"operation": operation, "allowed": list(OPERATIONS),
-             "required_action": "receipts cover session/start and session/turn only"},
+             "required_action": word('runtime.orchestration.required_action.receipts_cover_session_start')},
             exit_code=2,
         )
 
     def op(conn: Any, _attempt: int) -> str:
         if client_request_id is not None:
             row = conn.execute(
-                f"SELECT intent_id FROM {INTENT_TABLE} WHERE client_request_id = ? AND is_test = 0",
+                f"SELECT intent_id FROM {INTENT_TABLE} WHERE client_request_id = ?",
                 (client_request_id,),
             ).fetchone()
             if row is not None:
@@ -295,8 +325,7 @@ def open_intent(
                         "client_request_id": client_request_id,
                         "operation": operation,
                         "required_action": (
-                            "this request has already opened a provider child and has not settled; "
-                            "wait for it rather than resubmitting"
+                            word('runtime.orchestration.required_action.request_already_opened_provider')
                         ),
                     },
                     exit_code=2,
@@ -305,9 +334,9 @@ def open_intent(
         stamped = now()
         conn.execute(
             f"INSERT INTO {INTENT_TABLE} (intent_id, client_request_id, operation, request_sha256, "
-            "daemon_nonce, created_at, updated_at, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "daemon_nonce, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (intent_id, client_request_id, operation, request_sha256, daemon_nonce, stamped,
-             stamped, test_flag),
+             stamped),
         )
         return intent_id
 
@@ -324,7 +353,7 @@ def bind_intent_child(
 
     Deliberately a second write rather than a wider first one: neither value exists until the child
     does, and the intent has to be durable BEFORE that. Mirrors the writer lease's own
-    ``begin_spawn`` / ``track_spawned_child`` split, and carries the same meaning -- an intent with no
+    ``begin_spawn`` / ``track_spawned_child`` split, and carries the same meaning, an intent with no
     ``child_pid`` is a spawn whose outcome is unknown, not a spawn that did not happen.
     """
 
@@ -334,7 +363,7 @@ def bind_intent_child(
     def op(conn: Any, _attempt: int) -> bool:
         conn.execute(
             f"UPDATE {INTENT_TABLE} SET vendor_runtime_key = COALESCE(?, vendor_runtime_key), "
-            "child_pid = COALESCE(?, child_pid), updated_at = ? WHERE intent_id = ? AND is_test = 0",
+            "child_pid = COALESCE(?, child_pid), updated_at = ? WHERE intent_id = ?",
             (vendor_runtime_key, child_pid, now(), intent_id),
         )
         return True
@@ -354,7 +383,7 @@ def discard_intent(intent_id: str | None) -> bool:
         return False
 
     def op(conn: Any, _attempt: int) -> bool:
-        conn.execute(f"DELETE FROM {INTENT_TABLE} WHERE intent_id = ? AND is_test = 0", (intent_id,))
+        conn.execute(f"DELETE FROM {INTENT_TABLE} WHERE intent_id = ?", (intent_id,))
         return True
 
     return bool(write_tx(op))
@@ -364,12 +393,12 @@ def orphaned_intents(daemon_nonce: str) -> list[dict[str, Any]]:
     """Every intent no live daemon owns, oldest first.
 
     Boot claims single-instance before this runs, so any nonce other than this process's belonged to
-    a daemon that is gone -- the same pid+nonce discipline the orphan sweep uses, minus the pid,
+    a daemon that is gone, the same pid+nonce discipline the orphan sweep uses, minus the pid,
     because the nonce alone already settles ownership once the lifetime lock is held.
     """
 
     rows = fetch_all(
-        f"SELECT {_INTENT_COLUMNS} FROM {INTENT_TABLE} WHERE daemon_nonce <> ? AND is_test = 0 "
+        f"SELECT {_INTENT_COLUMNS} FROM {INTENT_TABLE} WHERE daemon_nonce <> ? "
         "ORDER BY created_at, intent_id",
         (daemon_nonce,),
     )
@@ -382,11 +411,10 @@ def reconcile_intent(intent: Mapping[str, Any]) -> bool:
     The request opened an external effect and never committed an authoritative record, so there is no
     outcome to replay: the honest terminal state is a receipt carrying no identifiers, which
     :func:`_replay_denial` refuses. A request that carried no correlation id has nothing that could
-    replay it, so its intent is simply dropped. A receipt that already exists always wins -- that is
+    replay it, so its intent is simply dropped. A receipt that already exists always wins, that is
     the claim's own commit, and overwriting it would replace a real outcome with a refusal.
     """
 
-    reject_legacy_test_write(intent.get("is_test", False))
     intent_id = str(intent["intent_id"])
     client_request_id = intent.get("client_request_id")
 
@@ -394,11 +422,11 @@ def reconcile_intent(intent: Mapping[str, Any]) -> bool:
         if client_request_id and _read_conn(conn, str(client_request_id)) is None:
             stamped = now()
             conn.execute(
-                f"INSERT INTO {TABLE} (client_request_id, operation, request_sha256, state, "
-                "response_code, created_at, updated_at, is_test) "
-                "VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?)",
+                f"INSERT INTO {TABLE} (request_id, operation, payload_hash, state, "
+                "response_code, created_at, updated_at) "
+                "VALUES (?, ?, ?, 'terminal', ?, ?, ?)",
                 (client_request_id, intent["operation"], intent["request_sha256"],
-                 ORPHANED_EFFECT_CODE, stamped, stamped, 0),
+                 ORPHANED_EFFECT_CODE, stamped, stamped),
             )
         _clear_intent(conn, intent_id)
         return True
@@ -411,13 +439,14 @@ def settle(
     *,
     state: str,
     session_id: str | None = None,
-    agent_run_id: str | None = None,
+    turn_id: str | None = None,
+    model_execution_id: str | None = None,
     response_code: str | None = None,
 ) -> bool:
     """Move a claimed receipt to its terminal state in a second, short transaction.
 
     Deliberately separate from :func:`claim`: the outcome is only known after the vendor work the claim
-    exists to protect. First-settlement-wins -- an already-settled row is never rewritten, so a late
+    exists to protect. First-settlement-wins, an already-settled row is never rewritten, so a late
     compensation cannot overwrite the acceptance a client already read.
     """
 
@@ -427,20 +456,24 @@ def settle(
         raise KaizenDenied(
             "DENIED_CLIENT_REQUEST_STATE_INVALID",
             {"state": state, "allowed": list(TERMINAL_STATES),
-             "required_action": "settle a receipt as accepted or terminal"},
+             "required_action": word('runtime.orchestration.required_action.settle_receipt_accepted_terminal')},
             exit_code=2,
         )
 
     def op(conn: Any, _attempt: int) -> bool:
         conn.execute(
             f"UPDATE {TABLE} SET state = ?, updated_at = ?, "
-            "session_id = COALESCE(?, session_id), agent_run_id = COALESCE(?, agent_run_id), "
+            "session_id = COALESCE(?, session_id), turn_id = COALESCE(?, turn_id), "
+            "created_model_execution_id = COALESCE(?, created_model_execution_id), "
             "response_code = COALESCE(?, response_code) "
-            "WHERE client_request_id = ? AND state = 'claimed' AND is_test = 0",
-            (state, now(), session_id, agent_run_id, response_code, client_request_id),
+            "WHERE request_id = ? AND state = 'claimed'",
+            (
+                state, now(), session_id, turn_id, model_execution_id, response_code,
+                client_request_id,
+            ),
         )
         row = conn.execute(
-            f"SELECT state FROM {TABLE} WHERE client_request_id = ? AND is_test = 0", (client_request_id,),
+            f"SELECT state FROM {TABLE} WHERE request_id = ?", (client_request_id,),
         ).fetchone()
         return bool(row and row[0] == state)
 
@@ -450,7 +483,7 @@ def settle(
 def read_through(reader: Callable[..., Any], client_request_id: str | None) -> dict[str, Any] | None:
     """One receipt row through a caller-supplied ``fetch_one``; the statement still lives only here.
 
-    C7 projects the session list through an injected ``db`` seam so the CLI and the loopback handler
+    The session list read projects through an injected ``db`` seam so the CLI and the loopback handler
     read the same way. Passing that seam in keeps the injection honest without giving the receipt table
     a second SQL site.
     """
@@ -458,13 +491,13 @@ def read_through(reader: Callable[..., Any], client_request_id: str | None) -> d
     if not client_request_id:
         return None
     row = reader(
-        f"SELECT {_COLUMNS} FROM {TABLE} WHERE client_request_id = ? AND is_test = 0", (client_request_id,),
+        f"SELECT {_COLUMNS} FROM {TABLE} WHERE request_id = ?", (client_request_id,),
     )
     return _row_to_dict(row) if row else None
 
 
 def read(client_request_id: str | None) -> dict[str, Any] | None:
-    """One receipt row, or None. The zero-process C7 read path (ARC-023) uses this."""
+    """One receipt row, or None. The zero-process session list read uses this."""
 
     return read_through(fetch_one, client_request_id)
 
@@ -472,7 +505,7 @@ def read(client_request_id: str | None) -> dict[str, Any] | None:
 def replay_outcome(client_request_id: str | None, request_sha256: str) -> dict[str, Any] | None:
     """Cheap pre-transaction check: the stored disposition for this id, or None when it is new.
 
-    An optimisation, never the guarantee -- a racer can pass this and still lose the claim inside
+    An optimisation, never the guarantee, a racer can pass this and still lose the claim inside
     :func:`claim`, which is where exactly-once is actually enforced. Returns a denial payload dict for
     a refused replay and a ``{"disposition": "replay", ...}`` dict for a settled one.
     """

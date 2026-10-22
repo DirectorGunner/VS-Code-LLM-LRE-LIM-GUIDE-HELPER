@@ -1,0 +1,131 @@
+schema_version = 1
+
+[[rules]]
+id = "common.markup.declaration"
+revision = 1
+description = "Preserve an XML declaration, processing instruction, doctype or character data section."
+rationale = "An angle bracket opened by a question or exclamation mark starts markup syntax, not narrative."
+[rules.scope]
+containers = ["inline", "line", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+<\?[A-Za-z][\w.:-]*(?:[ \t][^?\r\n]*)?\?>
+|<!(?i:doctype)[ \t][^<>\r\n]*>
+|<!\[CDATA\[(?:[^\]<\r\n]|<(?!!\[)|\](?!\]>))*+\]\]>
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "markup.declaration"
+reason = "The declaration, instruction or character data must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = 'Start the file with <?xml version="1.0" encoding="utf-8"?> on the first line.'
+protected = ['<?xml version="1.0" encoding="utf-8"?>']
+rewrite = ["Start the file with", "on the first line."]
+[[rules.fixtures]]
+name = "doctype"
+input = "<!DOCTYPE html>"
+protected = ["<!DOCTYPE html>"]
+[[rules.fixtures]]
+name = "character_data"
+input = "Wrap it as <![CDATA[a < b]]> to keep the operator."
+protected = ["<![CDATA[a < b]]>"]
+rewrite = ["Wrap it as", "to keep the operator."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Ask <? the reviewer ?> later."
+protected = []
+rewrite = ["Ask <? the reviewer ?> later."]
+
+[[rules]]
+id = "common.markup.element_line"
+revision = 1
+description = "Preserve a whole line that is one element with its content, unless the element is an HTML text tag."
+rationale = "An opening tag, content and the matching closing tag on one line are data, unless the tag formats prose."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*<
+(?!(?i:a|abbr|address|article|aside|b|bdi|bdo|big|blockquote|body|br|button|caption|center|cite|code|dd|del
+   |details|dfn|dialog|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|head|header|html|i|ins|kbd|label
+   |legend|li|main|mark|nav|ol|option|p|pre|q|rp|rt|ruby|s|samp|section|small|span|strike|strong|sub|summary
+   |sup|table|tbody|td|tfoot|th|thead|time|title|tr|tt|u|ul|var)(?![\w.:-]))
+([A-Za-z_][\w.:-]*)(?:[ \t][^<>\r\n]*)?>
+(?:[^<\r\n]|<(?!/\1[ \t]*>)[^<>\r\n]*>)*+
+</\1[ \t]*>[ \t]*
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "markup.element"
+reason = "The element's tags, attributes and content must remain exact."
+[[rules.fixtures]]
+name = "attribute"
+input = '<timeout unit="seconds">30</timeout>'
+protected = ['<timeout unit="seconds">30</timeout>']
+[[rules.fixtures]]
+name = "namespaced"
+input = "  <app:title>Main window</app:title>"
+protected = ["  <app:title>Main window</app:title>"]
+[[rules.fixtures]]
+name = "nested"
+input = "<item><key>speed</key><value>4</value></item>"
+protected = ["<item><key>speed</key><value>4</value></item>"]
+[[rules.fixtures]]
+name = "text_tag"
+input = "<p>Read the guide before you start.</p>"
+protected = []
+rewrite = ["Read the guide before you start."]
+[[rules.fixtures]]
+name = "mixed"
+input = "<timeout>30</timeout> sets the wait"
+protected = []
+rewrite = ["sets the wait"]
+
+[[rules]]
+id = "common.markup.data_element"
+revision = 1
+description = "Preserve an element holding one token inside prose, unless the element is an HTML text tag."
+rationale = "An opening tag, a single datum and the matching closing tag are markup data, whatever the vocabulary."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+<
+(?!(?i:a|abbr|address|article|aside|b|bdi|bdo|big|blockquote|body|br|button|caption|center|cite|code|dd|del
+   |details|dfn|dialog|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|head|header|html|i|ins|kbd|label
+   |legend|li|main|mark|nav|ol|option|p|pre|q|rp|rt|ruby|s|samp|section|small|span|strike|strong|sub|summary
+   |sup|table|tbody|td|tfoot|th|thead|time|title|tr|tt|u|ul|var)(?![\w.:-]))
+([A-Za-z_][\w.:-]*)(?:[ \t][^<>\r\n]*)?>[^<>\s]++</\1[ \t]*>
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "markup.element"
+reason = "The element's tags, attributes and datum must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = "Set <timeout>30</timeout> to wait longer."
+protected = ["<timeout>30</timeout>"]
+rewrite = ["Set", "to wait longer."]
+[[rules.fixtures]]
+name = "attribute"
+input = 'The <mode type="enum">fast</mode> value skips checks.'
+protected = ['<mode type="enum">fast</mode>']
+rewrite = ["The", "value skips checks."]
+[[rules.fixtures]]
+name = "text_tag"
+input = "Use <b>bold</b> text sparingly."
+protected = []
+rewrite = ["Use", "text sparingly."]
+[[rules.fixtures]]
+name = "spaced"
+input = "Name it <name>first value</name> here."
+protected = []
+rewrite = ["Name it", "here."]

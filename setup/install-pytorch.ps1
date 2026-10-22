@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
 Install the opt-in PyTorch extra for in-process sentence-transformers embeddings and semantic chunking.
@@ -27,7 +27,7 @@ Block pip package installation.
 .PARAMETER NoExternalActions
 Block directory creation and native commands.
 .PARAMETER NoUserEnvWrites
-Shared installer selector; this script sets HF_HOME only in the current process and never persists user variables.
+Shared installer selector; this script sets HF_HOME only in the current process and never persists user variables. It takes the cache from DEVMODELS1 when that is declared.
 .PARAMETER AssumeYes
 Shared non-interactive installer selector; this script has no prompt.
 .PARAMETER NoInput
@@ -37,33 +37,51 @@ setup\install-pytorch.ps1 -PlanOnly -NoNetwork -NoExternalActions -NoUserEnvWrit
 #>
 [CmdletBinding()]
 param(
-    [string]$DevRoot,
-    [string]$PythonExe,
+    [Alias('RaizDesarrollo')] [string]$DevRoot,
+    [Alias('EjecutablePython')] [string]$PythonExe,
     [switch]$Cpu,
-    [string]$CudaIndex = 'https://download.pytorch.org/whl/cu121',
-    [switch]$PlanOnly,
-    [switch]$ListSteps,
-    [string]$EmitPlanJson,
-    [switch]$SelfTest,
-    [switch]$NoProgressHeader,
-    [switch]$NoNetwork,
-    [switch]$NoExternalActions,
-    [switch]$NoUserEnvWrites,
-    [switch]$AssumeYes,
-    [switch]$NoInput
+    [Alias('IndiceCuda')] [string]$CudaIndex = 'https://download.pytorch.org/whl/cu121',
+    [Alias('SoloPlan')] [switch]$PlanOnly,
+    [Alias('ListarPasos')] [switch]$ListSteps,
+    [Alias('EmitirPlanJson')] [string]$EmitPlanJson,
+    [Alias('Autoprueba')] [switch]$SelfTest,
+    [Alias('SinCabeceraProgreso')] [switch]$NoProgressHeader,
+    [Alias('SinRed')] [switch]$NoNetwork,
+    [Alias('SinAccionesExternas')] [switch]$NoExternalActions,
+    [Alias('SinEscriturasEntornoUsuario')] [switch]$NoUserEnvWrites,
+    [Alias('AsumirSi')] [switch]$AssumeYes,
+    [Alias('SinEntrada')] [switch]$NoInput,
+    [Alias('Idioma')] [string]$LanguagePack,
+    [Alias('Ayuda')] [switch]$Help
 )
+$akLanguagePreviousErrorAction = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Stop'
+    $akLanguageLoader = Join-Path $PSScriptRoot 'installer-language.ps1'
+    $akLanguageLoaderItem = Get-Item -LiteralPath $akLanguageLoader -Force -ErrorAction Stop
+    if ($akLanguageLoaderItem.PSIsContainer -or ($akLanguageLoaderItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'AK_LANGUAGE_PATH' }
+    . $akLanguageLoader
+    Initialize-AkLanguage -LanguagePack $LanguagePack
+} catch {
+    $_.ErrorDetails = New-Object System.Management.Automation.ErrorDetails(('Setup language data is unavailable or invalid. Keep the complete setup/languages folder with the installer. / Los datos de idioma de instalación no están disponibles o no son válidos. Conserve la carpeta setup/languages completa junto al instalador.' + "`n" + $_.Exception.Message))
+    throw
+} finally {
+    $ErrorActionPreference = $akLanguagePreviousErrorAction
+}
+if ($Help) { Write-Host (Get-AkWord -Key 'optional.install_pytorch.help'); return }
+
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'installer-common.ps1')
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $resolvedDevRoot = Resolve-AkDevRoot -DevRoot $DevRoot -RepoRoot $repoRoot -NoInput:$NoInput
 $steps = @(
-    [pscustomobject]@{ Id='preflight'; Name='Resolve DEVROOT, Python, and model cache' },
-    [pscustomobject]@{ Id='torch'; Name='Install or validate torch wheel' },
-    [pscustomobject]@{ Id='extra'; Name='Install Agent Kaizen PyTorch extra' },
-    [pscustomobject]@{ Id='summary'; Name='Print backend environment and verification command' }
+    [pscustomobject]@{ Id='preflight'; Name='Resolve DEVROOT, Python, and model cache'; DisplayKey = 'optional.install_pytorch.extra_002' },
+    [pscustomobject]@{ Id='torch'; Name='Install or validate torch wheel'; DisplayKey = 'optional.install_pytorch.extra_003' },
+    [pscustomobject]@{ Id='extra'; Name='Install Agent Kaizen PyTorch extra'; DisplayKey = 'optional.install_pytorch.extra_004' },
+    [pscustomobject]@{ Id='summary'; Name='Print backend environment and verification command'; DisplayKey = 'optional.install_pytorch.extra_005' }
 )
-Initialize-AkInstaller -Name 'Agent Kaizen PyTorch extra installer' -RepoRoot $repoRoot -DevRoot $resolvedDevRoot -Steps $steps -PlanOnly:($PlanOnly -or $ListSteps) -NoProgressHeader:$NoProgressHeader -NoNetwork:$NoNetwork -NoExternalActions:$NoExternalActions -NoUserEnvWrites:$NoUserEnvWrites -AssumeYes:$AssumeYes -NoInput:$NoInput -SelfTest:$SelfTest
+Initialize-AkInstaller -Name 'Agent Kaizen PyTorch extra installer' -NameKey 'optional.install_pytorch.extra_006' -RepoRoot $repoRoot -DevRoot $resolvedDevRoot -Steps $steps -PlanOnly:($PlanOnly -or $ListSteps) -NoProgressHeader:$NoProgressHeader -NoNetwork:$NoNetwork -NoExternalActions:$NoExternalActions -NoUserEnvWrites:$NoUserEnvWrites -AssumeYes:$AssumeYes -NoInput:$NoInput -SelfTest:$SelfTest
 
 if ($ListSteps -or $PlanOnly) {
     Show-AkPlan
@@ -76,38 +94,39 @@ if ($SelfTest) {
 }
 
 $script:AkPython = ''
-$script:AkCache = Join-Path $resolvedDevRoot 'models'
+$script:AkCache = $env:DEVMODELS1
 
 Invoke-AkStep -Id 'preflight' -Name 'Resolve DEVROOT, Python, and model cache' -ScriptBlock {
     $script:AkPython = Resolve-AkPythonExe -PythonExe $PythonExe -DevRoot $resolvedDevRoot -RequireShared
-    if (-not (Test-Path -LiteralPath $script:AkCache)) { Assert-AkExternalAllowed ("create model cache {0}" -f $script:AkCache) }
+    if (-not $script:AkCache) { throw (New-AkLanguageError -Key 'optional.install_pytorch.message_001') }
+    if (-not (Test-Path -LiteralPath $script:AkCache)) { Assert-AkExternalAllowed (New-AkLanguageText -Key 'optional.install_pytorch.extra_008' -Values @($script:AkCache)) }
     New-AkDirectory $script:AkCache
     $env:HF_HOME = $script:AkCache
-    Write-Host ("Installing into: {0}" -f $script:AkPython) -ForegroundColor Cyan
-    Write-Host ("HF weight cache: {0}" -f $script:AkCache) -ForegroundColor Cyan
+    Write-Host ((Get-AkWord -Key 'optional.install_pytorch.message_002') -f $script:AkPython) -ForegroundColor Cyan
+    Write-Host ((Get-AkWord -Key 'optional.install_pytorch.message_003') -f $script:AkCache) -ForegroundColor Cyan
 }
 
 Invoke-AkStep -Id 'torch' -Name 'Install or validate torch wheel' -ScriptBlock {
-    Assert-AkNetworkAllowed 'torch package installation'
+    Assert-AkNetworkAllowed (New-AkLanguageText -Key 'optional.install_pytorch.extra_010')
     if ($Cpu) {
-        Invoke-AkNative -Exe $script:AkPython -Arguments @('-m','pip','install','torch') -ActivityNote 'Installing CPU-only torch (selected via -Cpu; default is GPU/CUDA); pip output is logged and tailed while this runs.' | Out-Null
+        Invoke-AkNative -Exe $script:AkPython -Arguments @('-m','pip','install','torch') -ActivityNote (Get-AkWord -Key 'optional.install_pytorch.extra_011') | Out-Null
     } else {
-        Invoke-AkNative -Exe $script:AkPython -Arguments @('-m','pip','install','torch','--index-url',$CudaIndex) -ActivityNote ('Installing CUDA torch (GPU-first default) from {0}; pip will report package download progress when available.' -f $CudaIndex) | Out-Null
+        Invoke-AkNative -Exe $script:AkPython -Arguments @('-m','pip','install','torch','--index-url',$CudaIndex) -ActivityNote ((Get-AkWord -Key 'optional.install_pytorch.extra_013') -f $CudaIndex) | Out-Null
     }
 }
 
 Invoke-AkStep -Id 'extra' -Name 'Install Agent Kaizen PyTorch extra' -ScriptBlock {
     $req = Join-Path $repoRoot 'requirements-pytorch.txt'
-    if (-not (Test-Path -LiteralPath $req)) { throw "requirements file not found: $req" }
-    Assert-AkNetworkAllowed 'PyTorch extra requirements installation'
-    Invoke-AkNative -Exe $script:AkPython -Arguments @('-m','pip','install','-r',$req) -ActivityNote 'Installing sentence-transformers and pinned PyTorch extra dependencies.' | Out-Null
+    if (-not (Test-Path -LiteralPath $req)) { throw (New-AkLanguageError -Key 'optional.install_pytorch.message_004' -Values @("$req")) }
+    Assert-AkNetworkAllowed (New-AkLanguageText -Key 'optional.install_pytorch.extra_016')
+    Invoke-AkNative -Exe $script:AkPython -Arguments @('-m','pip','install','-r',$req) -ActivityNote (Get-AkWord -Key 'optional.install_pytorch.extra_017') | Out-Null
 }
 
 Invoke-AkStep -Id 'summary' -Name 'Print backend environment and verification command' -ScriptBlock {
     Write-Host ''
-    Write-Host 'PyTorch embedding backend installed. Recommended session settings (HF_HOME already applied):' -ForegroundColor Green
+    Write-Host (Get-AkWord -Key 'optional.install_pytorch.message_005') -ForegroundColor Green
     Write-Host ("  `$env:HF_HOME              = '{0}'" -f $script:AkCache)
     Write-Host "  `$env:KAIZEN_EMBED_BACKEND = 'sentence-transformers'"
     Write-Host "  `$env:KAIZEN_EMBED_MODEL   = 'codefuse-ai/F2LLM-v2-1.7B'"
-    Write-Host ("  Verify: & '{0}' '{1}' B1 --json" -f $script:AkPython, (Join-Path $repoRoot 'kaizen.py'))
+    Write-Host ((Get-AkWord -Key 'optional.install_pytorch.message_009') -f $script:AkPython, (Join-Path $repoRoot 'kaizen.py'))
 }

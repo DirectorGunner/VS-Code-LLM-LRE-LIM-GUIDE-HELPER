@@ -2,8 +2,8 @@ name: tests
 
 # One authoritative control per present risk. Do NOT add Socket, CodeQL, Bandit, OSV,
 # zizmor, Dependency Review, or a Dependabot bot lane to this workflow: those are deferred
-# controls, each enabled only for a named gap after its own review (see the v5 PR-standards
-# plan). Actions are pinned to full commit SHAs; review each update before replacing a pin.
+# controls, each enabled only for a named gap after its own review. Actions are pinned to full
+# commit SHAs; review each update before replacing a pin.
 
 on:
   push:
@@ -21,11 +21,6 @@ on:
         required: true
         type: boolean
         default: false
-      run_slow:
-        description: Run the manual slow lane on Windows and on Linux when run_linux is also selected
-        required: true
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -39,6 +34,8 @@ jobs:
     name: windows current (core + platform)
     runs-on: windows-latest
     timeout-minutes: 15
+    env:
+      KAIZEN: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
@@ -51,28 +48,13 @@ jobs:
       - name: Run required bounded lanes
         run: python tests/run_tests.py --lane core --lane platform
 
-  windows-slow:
-    name: windows slow (manual)
-    if: github.event_name == 'workflow_dispatch' && inputs.run_slow
-    runs-on: windows-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: "3.12"
-      - name: Install pinned dependencies
-        run: python -m pip install -r requirements-kaizen.txt
-      - name: Run explicitly requested slow lane
-        run: python tests/run_tests.py --lane slow
-
   linux-development:
     name: linux development (core + platform)
     if: github.event_name == 'workflow_dispatch' && inputs.run_linux
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      KAIZEN: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
@@ -85,33 +67,18 @@ jobs:
       - name: Run explicitly selected Linux development lanes
         run: python tests/run_tests.py --lane core --lane platform
 
-  linux-slow-development:
-    name: linux slow development (manual)
-    if: github.event_name == 'workflow_dispatch' && inputs.run_linux && inputs.run_slow
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: "3.12"
-      - name: Install pinned dependencies
-        run: python -m pip install -r requirements-kaizen.txt
-      - name: Run explicitly selected Linux slow lane
-        run: python tests/run_tests.py --lane slow
-
   node-extension-development:
     # The VS Code extension foundation remains in-tree for active development. This job is manual and
     # intentionally stays outside the current Windows release gate until the owner promotes the extension.
-    # `npm test` runs tests/extension/run-tests.mjs, which recompiles both TypeScript projects before the Node
+    # `npm test` runs tests/vscode_ext/run-tests.mjs, which recompiles both TypeScript projects before the Node
     # tests, so a separate `npm run compile` step would repeat that work rather than add a signal.
     # setup-python is present because the runner also executes the VSIX packaging tests through a shared interpreter.
     name: extension development (manual, Windows)
     if: github.event_name == 'workflow_dispatch' && inputs.run_extension
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      KAIZEN: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
@@ -124,10 +91,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked extension dependencies
-        working-directory: extension
+        working-directory: vscode_ext
         run: npm ci
       - name: Compile and test the extension
-        working-directory: extension
+        working-directory: vscode_ext
         run: npm test
 
   audit:
@@ -143,7 +110,7 @@ jobs:
       - name: Audit declared dependencies for known advisories
         run: |
           python -m pip install pip-audit==2.10.1
-          pip-audit -r requirements-kaizen.txt -r requirements-docs.txt -r requirements-pytorch.txt
+          pip-audit -r requirements-kaizen.txt -r requirements-pytorch.txt
 
   dco:
     # Developer Certificate of Origin gate: every non-bot PR commit needs a Signed-off-by trailer.
@@ -172,4 +139,4 @@ jobs:
       - name: Validate DCO sign-off
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python .dco-base/security/validate_dco.py --event-file "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" --json
+        run: python .dco-base/security/validate_dco.py --event-file "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" --output_json

@@ -1,37 +1,38 @@
-"""Offline resilience + cross-machine orphan recovery (v8 M15, plan §B.6, deps M10b+M12).
+"""Offline resilience + cross-machine orphan recovery.
 
-Availability paramount (§B.6). A partition PAUSES only NEW cross-host-authoritative mutations --
-``DENIED_LEASE_HUB_UNREACHABLE`` already landed at M10b (an authoritative grant/renew on a synced store
+Availability paramount. A partition PAUSES only NEW cross-host-authoritative mutations:
+``DENIED_LEASE_HUB_UNREACHABLE`` covers that (an authoritative grant/renew on a synced store
 whose pull fails refuses); LOCAL work continues on held scopes and fresh ``kz/<task>/<node>/iso``
 branches under the ``iso:`` epoch, with policy-gated local WIP checkpoint commits preserving work at zero
-network. This module is the RECONNECT + ORPHAN-RECOVERY leg the plan calls ``D9 reconcile``: it PULLS the
+network. This module is the RECONNECT + ORPHAN-RECOVERY leg behind ``manage fleet reconcile``:
+it PULLS the
 coord ledger, optionally FETCHes git, DETECTS scope overlap, and either AUTO-ADOPTs (no overlap) or
 surfaces-and-refuses (``DENIED_ISO_CONFLICT``); and it SWEEPs heartbeat-stale nodes, reclaiming their
 leases + canceling their non-terminal dispatches over the immutable event history.
 
-It COMPOSES the existing engine -- it introduces ZERO new coord kinds/markers and ZERO DDL:
+It COMPOSES the existing engine, it introduces ZERO new coord kinds/markers and ZERO DDL:
 
-- :mod:`fleet.coordination` -- ``_iso_sentinel`` (the §B.3 node-tagged iso marker), ``request_lease``
+- :mod:`fleet.coordination`: ``_iso_sentinel`` (the node-tagged iso marker), ``request_lease``
   (the adoption request), ``current_leases`` (fresh expiry-aware projection), and the exact
   ``lease/expired`` event shape ``sweep_expired`` emits (so the reducer frees a reclaimed scope
-  identically), plus ``DEFAULT_TTL_S``. The iso-scope PRODUCER is the shipped D4 ``{"iso": true}``
-  claim → D5 self-grant flow: ``grant_lease``/``renew_lease`` stamp {iso, iso_sentinel} on a SELF-grant
-  under an iso coordinator (M15 audit closure), which is exactly what :func:`_my_iso_scopes` discovers.
-- :mod:`fleet.mirror` -- ``node_branch`` (the branch-per-node name, sanitized), ``fetch_with_fallback``
+  identically), plus ``DEFAULT_TTL_S``. The iso-scope PRODUCER is the shipped
+  coordinator ``{"iso": true}`` claim → self-granted lease flow: ``grant_lease``/``renew_lease`` stamp {iso, iso_sentinel} on a SELF-grant
+  under an iso coordinator, which is exactly what :func:`_my_iso_scopes` discovers.
+- :mod:`fleet.mirror`: ``node_branch`` (the branch-per-node name, sanitized), ``fetch_with_fallback``
   (hub->peer git fetch, transport-checked), ``record_fork_decision`` (the surface-and-confirm menu the
-  §B.6 "surface-and-confirm fan-in" reuses), ``assert_remote_transport_safe`` (via fetch_with_fallback).
-- :mod:`fleet.dispatch_remote` -- ``cancel_dispatch`` (any-side truthful abort, M14) + ``current_dispatches``.
-- :mod:`fleet.reducers` -- ``reduce_nodes`` (retired / last_heartbeat), ``reduce_lease`` (expiry-aware),
+  "surface-and-confirm fan-in" reuses), ``assert_remote_transport_safe`` (via fetch_with_fallback).
+- :mod:`fleet.dispatch_remote`: ``cancel_dispatch`` (any-side truthful abort) + ``current_dispatches``.
+- :mod:`fleet.reducers`: ``reduce_nodes`` (retired / last_heartbeat), ``reduce_lease`` (expiry-aware),
   ``reduce_coordinator``, ``max_epoch``.
 
-House patterns held: record-then-refuse (every conflict is APPENDED before the raise -- append-only
+House patterns held: record-then-refuse (every conflict is APPENDED before the raise, append-only
 commits immediately, so the audit survives); NEVER auto-merge (the tree is untouched on conflict);
 publish stays behind the HandoffEngine's ``allow_push`` discipline ("published" means an ls-remote sha
-CONFIRM); redaction pass-path (only scopes/shas/short reasons/node ids enter a synced payload -- the
+CONFIRM); redaction pass-path (only scopes/shas/short reasons/node ids enter a synced payload, the
 HandoffEngine basename-only precedent).
 
 **kaizen.db BOUNDARY (structural).** The survivor finalizes LEDGER-visible state ONLY. A dead node's
-``agent_runs`` live in ITS ``kaizen.db`` (un-synced by construction, §3.2) -- structurally out of reach.
+``agent_runs`` live in ITS ``kaizen.db`` (un-synced by construction), structurally out of reach.
 Neither :func:`reconcile` nor :func:`sweep_stale_nodes` ever opens or touches any kaizen.db for another
 node; a stale node's runs are its own immutable history, and the survivor only reclaims the SHARED
 (fleet.db) coordination state (its leases, its in-flight dispatches, its coordinator role divergence).
@@ -39,12 +40,15 @@ node; a stale node's runs are its own immutable history, and the survivor only r
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+
 from typing import Any
+from collections.abc import Callable
 
 from ..denials import KaizenDenied
 from . import coordination, dispatch_remote, mirror, reducers
 
-# The heartbeat-staleness threshold (§9 row 10). An orphan sweep reclaims a node's leases only when its
+# The heartbeat-staleness threshold. An orphan sweep reclaims a node's leases only when its
 # freshest heartbeat is older than STALE + SKEW: the skew margin is the clock-skew tolerance that keeps a
 # transiently-disconnected node (age inside the margin) from being falsely orphaned. Both are overridable
 # per-call so a lab can compress the window.
@@ -55,7 +59,7 @@ DEFAULT_SKEW_MARGIN_S = 120.0
 # --- iso naming + scope discovery ---------------------------------------------------------------
 
 def iso_branch(task: str, node_id: str, worktree: int | None = None) -> str:
-    """The §B.6 isolated-work branch ``kz/<task>/<node>[/w<n>]/iso`` -- :func:`mirror.node_branch`
+    """The isolated-work branch ``kz/<task>/<node>[/w<n>]/iso``, :func:`mirror.node_branch`
     (sanitized; a bad task refuses ``DENIED_MIRROR_BRANCH_INVALID``) with the ``/iso`` suffix that marks
     a branch minted under the ``iso:`` epoch (fresh, no hub reconciliation). Reconcile publishes THIS
     branch (policy-gated) after adopting its scope."""
@@ -63,7 +67,7 @@ def iso_branch(task: str, node_id: str, worktree: int | None = None) -> str:
 
 
 def _my_iso_sentinel(store: Any) -> str:
-    """This node's §B.3 iso sentinel (``iso:<last6 of node_id>``) -- the exact marker
+    """This node's iso sentinel (``iso:<last6 of node_id>``), the exact marker
     :func:`coordination._iso_sentinel` stamps, so a scope this node claimed isolated is matched by its
     own sentinel and NOT by another node's (node-tagged: two isolated nodes' sentinels differ)."""
     return coordination._iso_sentinel(store)
@@ -77,7 +81,7 @@ def _my_iso_scopes(store: Any) -> list[str]:
     my = _my_iso_sentinel(store)
     scopes: set[str] = set()
     for event in store.coord_events():
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         if payload.get("iso_sentinel") != my:
             continue
         scope = event.get("scope_key")
@@ -91,15 +95,15 @@ def _my_iso_scopes(store: Any) -> list[str]:
 def offline_status(store: Any) -> dict[str, Any]:
     """Read the existing isolation posture without pulling, writing, or starting anything.
 
-    - ``synced`` -- the store has a hub session attached (``store.hub_attached``; CP-4 star exchange).
+    - ``synced``: the store has a hub session attached (``store.hub_attached``; hub star exchange).
       A local/lab store is pure-local: it CANNOT be isolated (there is no hub to lose), so
       ``isolated`` is False and ``authoritative_blocked`` is False regardless of connectivity.
-    - ``isolated`` -- None while a hub session is attached because status performs no connectivity
+    - ``isolated``: None while a hub session is attached because status performs no connectivity
       probe. Use the explicit reconcile action when a fresh pull and isolation decision are required.
-    - ``can_work_local`` -- ALWAYS True (§B.6 availability paramount: local work never stops; only NEW
+    - ``can_work_local``: ALWAYS True (availability paramount: local work never stops; only NEW
       cross-host-authoritative mutations pause under partition).
-    - ``authoritative_blocked`` -- None with unprobed hub connectivity; False for a pure-local store.
-    - ``iso_scopes`` -- the scopes this node holds under the iso: epoch (:func:`_my_iso_scopes`)."""
+    - ``authoritative_blocked``: None with unprobed hub connectivity; False for a pure-local store.
+    - ``iso_scopes``: the scopes this node holds under the iso: epoch (:func:`_my_iso_scopes`)."""
     synced = bool(getattr(store, "hub_attached", False))
     isolated = None if synced else False
     return {
@@ -124,7 +128,7 @@ def _iso_claim_info(store: Any, scope_key: str) -> tuple[str, int | None]:
     for event in store.coord_events():
         if event.get("scope_key") != scope_key:
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         if payload.get("iso_sentinel") != my:
             continue
         stamps.append(str(event.get("created_at") or ""))
@@ -135,17 +139,17 @@ def _iso_claim_info(store: Any, scope_key: str) -> tuple[str, int | None]:
 def _detect_overlap(store: Any, scope_key: str, *, now: str | None = None) -> dict[str, Any] | None:
     """Detect overlap on one iso scope against the FRESH post-pull ledger. Overlap ⇔ ANY of:
 
-    - (a) a DIFFERENT node is the reduced winning holder of this scope -- someone took it and their
+    - (a) a DIFFERENT node is the reduced winning holder of this scope, someone took it and their
       grant out-ranks the iso hold;
-    - (a2/a3) ANY other-node ``lease/granted`` on this scope minted DURING-OR-AFTER the iso era -- by
+    - (b) ANY other-node ``lease/granted`` on this scope minted DURING-OR-AFTER the iso era, by
       clock (created after the iso claim) or by fence (epoch at-or-above the iso hold's epoch, including
       the legacy epoch-zero boundary, which was
-      minted above everything this node could see) -- REGARDLESS of reduction rank or current state. An
+      minted above everything this node could see), REGARDLESS of reduction rank or current state. An
       iso grant that OUT-RANKS the other side must still surface (leg (a) alone would silently absorb
       the other node's work), and a concurrent grant later released was still concurrent work;
-    - (b) another node appended a handoff/dispatch event on this scope AFTER this node's iso claim.
+    - (c) another node appended a handoff/dispatch event on this scope AFTER this node's iso claim.
 
-    Deliberate boundary: an other-node grant BOTH pre-claim by clock AND below the iso epoch is M10a
+    Deliberate boundary: an other-node grant BOTH pre-claim by clock AND below the iso epoch is
     advisory coexistence (branch-per-node; it was visible before the iso claim), never flagged here.
 
     Returns ``{other_node, kind, detail...}`` describing the first overlap found, else None. Read-only
@@ -170,10 +174,10 @@ def _detect_overlap(store: Any, scope_key: str, *, now: str | None = None) -> di
             continue
         kind = event.get("event_kind")
         created = str(event.get("created_at") or "")
-        # (a2)/(a3) rank-blind concurrent grant by another node (holder axis, not appender: the
+        # (b) rank-blind concurrent grant by another node (holder axis, not appender: the
         # grantor appends on behalf of the holder).
         if kind == "lease" and event.get("marker") == "granted":
-            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            payload = carried if isinstance(carried := event.get("payload"), dict) else {}
             other = payload.get("holder") or event.get("node_id")
             if other in (None, my):
                 continue
@@ -187,7 +191,7 @@ def _detect_overlap(store: Any, scope_key: str, *, now: str | None = None) -> di
                     "scope_key": scope_key,
                 }
             continue
-        # (b) a handoff/dispatch by another node created AFTER this node's iso claim.
+        # (c) a handoff/dispatch by another node created AFTER this node's iso claim.
         if kind not in ("handoff", "dispatch"):
             continue
         other = event.get("node_id")
@@ -211,7 +215,7 @@ def _open_iso_conflicts(store: Any) -> dict[tuple[str, str, str], str]:
     for event in events:
         if event.get("event_kind") != "conflict":
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         if event.get("marker") == "resolved" and payload.get("source_conflict_id"):
             resolved.add(str(payload["source_conflict_id"]))
         elif event.get("marker") == "detected" and payload.get("iso") and event.get("id"):
@@ -221,7 +225,7 @@ def _open_iso_conflicts(store: Any) -> dict[tuple[str, str, str], str]:
         event_id = str(event["id"])
         if event_id in resolved:
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         signature = (
             str(event.get("scope_key") or ""),
             str(payload.get("other_node") or ""),
@@ -231,7 +235,7 @@ def _open_iso_conflicts(store: Any) -> dict[tuple[str, str, str], str]:
     return open_by_signature
 
 
-# --- reconcile (the §B.6 mermaid: pull -> fetch -> overlap -> adopt/FF or DENIED_ISO_CONFLICT) ----
+# --- reconcile (the mermaid: pull -> fetch -> overlap -> adopt/FF or DENIED_ISO_CONFLICT) --------
 
 def reconcile(
     store: Any,
@@ -242,10 +246,10 @@ def reconcile(
     allow_publish: bool = False,
     now: str | None = None,
 ) -> dict[str, Any]:
-    """Reconnect + reconcile isolated work (§B.6). The mermaid, step by step:
+    """Reconnect + reconcile isolated work. The mermaid, step by step:
 
-    a. **PULL** the coord ledger (``store.pull_and_reduce()``). A pull EXCEPTION is a truthful STOP --
-       reconcile without a fresh ledger is not reconcile -- ⇒ ``{status: "BLOCKED", pulled: False,
+    a. **PULL** the coord ledger (``store.pull_and_reduce()``). A pull EXCEPTION is a truthful STOP (reconcile without a fresh ledger is not reconcile)
+       ⇒ ``{status: "BLOCKED", pulled: False,
        reason}``, NOTHING appended. An UNSYNCED store pulls nothing (pure-local lab reconciling its own
        ledger) ⇒ ``pulled: "local"`` (a structured no-op) and continues.
     b. **FETCH** (optional): when ``hub_remote`` AND ``git_runner`` are given, ``mirror.fetch_with_fallback``
@@ -267,14 +271,14 @@ def reconcile(
     ``git_runner`` follows the injected-runner discipline of :mod:`fleet.mirror`: the public CLI passes
     None unless the operator explicitly provides a hub_remote, so this never defaults git operations onto
     the real repo. Fetch/publish target the explicit operator-provided remote only."""
-    # (a) PULL -- a fresh ledger is a precondition; a pull failure is a truthful stop.
+    # (a) PULL, a fresh ledger is a precondition; a pull failure is a truthful stop.
     try:
         store.pull_and_reduce()
         pulled: Any = True if bool(getattr(store, "hub_attached", False)) else "local"
     except KaizenDenied as denied:
         # A structured pull refusal (e.g. DENIED_EPOCH_REGRESSION) is surfaced as the BLOCKED reason.
         return {"status": "BLOCKED", "pulled": False, "reason": denied.code, "fetched": None, "adopted": [], "conflicts": [], "published": [], "would_publish": []}
-    except Exception as error:  # noqa: BLE001 -- any transport failure blocks reconcile
+    except Exception as error:  # noqa: BLE001 (any transport failure blocks reconcile)
         return {"status": "BLOCKED", "pulled": False, "reason": type(error).__name__, "fetched": None, "adopted": [], "conflicts": [], "published": [], "would_publish": []}
 
     # (b) FETCH (optional; ledger-only reconcile when no hub_remote).
@@ -284,13 +288,13 @@ def reconcile(
         fetched = {"fetched": fetch.get("fetched"), "source": fetch.get("source")}
 
     # Idempotency: iso events persist forever in the append-only ledger, so a scope ALREADY adopted by a
-    # prior reconcile (a resolution/recorded {iso_adopted} for this node's sentinel) is not re-adopted --
+    # prior reconcile (a resolution/recorded {iso_adopted} for this node's sentinel) is not re-adopted:
     # a second reconcile appends nothing new for it (and a post-adoption holder is a REAL overlap only
     # for scopes still awaiting adoption).
     already_adopted = _adopted_scopes(store)
     iso_scopes = [s for s in _my_iso_scopes(store) if s not in already_adopted]
 
-    # (c) OVERLAP DETECTION -- detect ALL first, record a conflict per overlap, then refuse once.
+    # (c) OVERLAP DETECTION, detect ALL first, record a conflict per overlap, then refuse once.
     overlaps: list[dict[str, Any]] = []
     for scope_key in iso_scopes:
         overlap = _detect_overlap(store, scope_key, now=now)
@@ -321,9 +325,7 @@ def reconcile(
                 "scopes": conflict_scopes,
                 "conflict_event_ids": conflict_ids,
                 "required_action": (
-                    "iso work overlaps another node's authoritative hold; resolve the surfaced fork "
-                    f"({'/'.join(mirror.FORK_OPTIONS)}, recommend {mirror.FORK_RECOMMENDATION}) -- "
-                    "the tree was NOT merged"
+                    word('runtime.manage.fleet_messages.reconcile.overlap', options='/'.join(mirror.FORK_OPTIONS), recommendation=mirror.FORK_RECOMMENDATION)
                 ),
             },
             exit_code=2,
@@ -351,7 +353,7 @@ def reconcile(
         "conflicts": [],
     }
 
-    # (e) PUBLISH (policy-gated) -- only with a runner + hub, and only for iso branches that exist.
+    # (e) PUBLISH (policy-gated), only with a runner + hub, and only for iso branches that exist.
     if git_runner is not None and hub_remote:
         published, would_publish = _publish_iso_branches(
             git_runner, hub_remote, adopted, allow_publish=allow_publish
@@ -364,14 +366,14 @@ def reconcile(
 
 
 def _adopted_scopes(store: Any) -> set[str]:
-    """Scopes THIS node already adopted (a ``resolution/recorded`` {iso_adopted, iso_sentinel=mine})
-    -- the reconcile idempotency set: an adopted scope is never re-adopted by a later reconcile."""
+    """Scopes THIS node already adopted (a ``resolution/recorded`` {iso_adopted, iso_sentinel=mine}),,
+    the reconcile idempotency set: an adopted scope is never re-adopted by a later reconcile."""
     my = _my_iso_sentinel(store)
     adopted: set[str] = set()
     for event in store.coord_events():
         if event.get("event_kind") != "resolution" or event.get("marker") != "recorded":
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         if payload.get("iso_adopted") and payload.get("iso_sentinel") == my and payload.get("scope_key"):
             adopted.add(payload["scope_key"])
     return adopted
@@ -404,7 +406,7 @@ def _publish_iso_branches(
     push. ``allow_publish=True`` pushes each + confirms the pushed sha via ``git ls-remote``; a
     push/confirm failure lands the branch in ``would_publish`` with a ``push_failed`` note. Non-existent
     branches are skipped (nothing to publish). ``branches`` here are the adopted scope keys' branch names
-    passed straight through -- the caller decides the branch name mapping."""
+    passed straight through, the caller decides the branch name mapping."""
     published: list[str] = []
     would_publish: list[dict[str, Any]] = []
     for scope in branches:
@@ -416,7 +418,7 @@ def _publish_iso_branches(
         if branch is None:
             continue
         if not allow_publish:
-            would_publish.append({"branch": branch, "reason": "publish not enabled (owner-gated)"})
+            would_publish.append({"branch": branch, "reason": word('runtime.fleet.answer.publish_enabled_owner_gated')})
             continue
         sha = _push_and_confirm(git_runner, hub_remote, branch)
         if sha is not None:
@@ -452,15 +454,15 @@ def _push_and_confirm(git_runner: Any, hub_remote: str, branch: str) -> str | No
 def _node_last_heartbeat(store: Any, node_id: str, reduced: dict[str, Any]) -> str | None:
     """The freshest heartbeat evidence for ``node_id``: the later of the nodes-table ``last_heartbeat``
     (``store._read_all``) and the reduced ``last_heartbeat`` (``reduce_nodes`` over coord events). None
-    when NEITHER exists (no heartbeat evidence at all -- unknown, never swept)."""
+    when NEITHER exists (no heartbeat evidence at all, unknown, never swept)."""
     table_hb: str | None = None
-    reader = getattr(store, "_read_all", None)
+    reader: Callable[..., list[tuple[Any, ...]]] | None = getattr(store, "_read_all", None)
     if callable(reader):
         try:
             rows = reader("SELECT last_heartbeat FROM nodes WHERE node_id = ?", (node_id,))
             if rows and rows[0] and rows[0][0]:
                 table_hb = rows[0][0]
-        except Exception:  # noqa: BLE001 -- a DB-free FakeStore has no nodes table; reduced-only is fine
+        except Exception:  # noqa: BLE001 (a DB-free FakeStore has no nodes table; reduced-only is fine)
             table_hb = None
     reduced_hb = reduced.get("last_heartbeat")
     candidates = [hb for hb in (table_hb, reduced_hb) if hb]
@@ -491,11 +493,11 @@ def sweep_stale_nodes(
     skew_margin_s: float = DEFAULT_SKEW_MARGIN_S,
     include_self: bool = False,
 ) -> dict[str, Any]:
-    """Cross-machine orphan recovery (§B.6 / §9 row 10): reclaim a heartbeat-stale node's LEDGER-visible
+    """Cross-machine orphan recovery: reclaim a heartbeat-stale node's LEDGER-visible
     coordination state so the fleet is not blocked on a dead node.
 
     **Staleness.** Per node, take the freshest heartbeat evidence (:func:`_node_last_heartbeat`). STALE
-    ⇔ ``age_s > stale_after_s + skew_margin_s`` -- the skew margin (§9 row 10) is the clock-skew
+    ⇔ ``age_s > stale_after_s + skew_margin_s``, the skew margin is the clock-skew
     tolerance: an age INSIDE the margin is NOT stale (a transient disconnect must not be falsely
     orphaned).
 
@@ -505,12 +507,12 @@ def sweep_stale_nodes(
     **Per stale node:**
     - (i) every lease it HOLDS (fresh ``current_leases``, state held) ⇒ append a ``lease/expired``
       carrying ``{scope_key, epoch, payload{grant_seq, reclaimed_from, reason: "heartbeat-stale",
-      age_s}}`` -- REUSING ``sweep_expired``'s event shape (same grant_seq-scoped payload) so the reducer
+      age_s}}``, REUSING ``sweep_expired``'s event shape (same grant_seq-scoped payload) so the reducer
       frees the scope IDENTICALLY;
     - (ii) every NON-terminal dispatch TARGETING it (fresh ``current_dispatches``, state in
-      requested|accepted|started) ⇒ ``dispatch_remote.cancel_dispatch`` (any-side truthful abort, M14);
+      requested|accepted|started) ⇒ ``dispatch_remote.cancel_dispatch`` (any-side truthful abort);
     - (iii) if it is the reduced COORDINATOR ⇒ append a ``divergence/detected`` {would_block:
-      "STALE_COORDINATOR", node, age_s} -- RECORD ONLY, NEVER auto-seize the role (claiming coordinator
+      "STALE_COORDINATOR", node, age_s}: RECORD ONLY, NEVER auto-seize the role (claiming coordinator
       is a deliberate operator act, not an automatic reclamation).
 
     **Idempotent.** A second sweep appends nothing new: a freed lease reduces ``free`` (not ``held``) so
@@ -596,7 +598,7 @@ def _reclaim_leases(store: Any, node_id: str, leases: dict[str, dict[str, Any]],
 
 def _cancel_targeted_dispatches(store: Any, node_id: str, dispatches: dict[str, dict[str, Any]]) -> list[str]:
     """Cancel every NON-terminal dispatch TARGETING the stale ``node_id`` (state in
-    requested|accepted|started) via ``dispatch_remote.cancel_dispatch`` (any-side truthful abort, M14).
+    requested|accepted|started) via ``dispatch_remote.cancel_dispatch`` (any-side truthful abort).
     Idempotent: a canceled dispatch is terminal, so a re-sweep finds nothing non-terminal. Returns the
     canceled dispatch ids."""
     canceled: list[str] = []
@@ -606,14 +608,14 @@ def _cancel_targeted_dispatches(store: Any, node_id: str, dispatches: dict[str, 
             continue
         if projection.get("state") not in non_terminal:
             continue
-        dispatch_remote.cancel_dispatch(store, dispatch_id, reason="target heartbeat-stale")
+        dispatch_remote.cancel_dispatch(store, dispatch_id, reason=word('runtime.fleet.answer.target_heartbeat_stale'))
         canceled.append(dispatch_id)
     return canceled
 
 
 def _record_stale_coordinator(store: Any, node_id: str, coordinator: dict[str, Any], age_s: float) -> bool:
     """When the stale ``node_id`` is the reduced COORDINATOR, append a ``divergence/detected``
-    {would_block: "STALE_COORDINATOR", node, epoch, age_s} -- RECORD ONLY (never auto-seize the role; a
+    {would_block: "STALE_COORDINATOR", node, epoch, age_s}: RECORD ONLY (never auto-seize the role; a
     claim is a deliberate operator act). Idempotent: DEDUPE by scanning for an existing STALE_COORDINATOR
     divergence at the same node + epoch and skipping when present. Returns True when this node WAS the
     coordinator (whether or not a fresh divergence was appended)."""
@@ -624,7 +626,7 @@ def _record_stale_coordinator(store: Any, node_id: str, coordinator: dict[str, A
     for event in store.coord_events():
         if event.get("event_kind") != "divergence" or event.get("marker") != "detected":
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         if (
             payload.get("would_block") == "STALE_COORDINATOR"
             and payload.get("node") == node_id

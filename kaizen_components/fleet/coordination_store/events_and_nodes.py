@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
+from kaizen_components import message_display as display
+from kaizen_components.paths import shown_path
+
+from pathlib import Path
+from typing import Any, Callable, Self, TYPE_CHECKING
 
 from ..store_support import (
     ATTEMPTS,
@@ -19,7 +25,6 @@ from ..store_support import (
     fleet_sync,
     identity,
     is_retryable,
-    json,
     platform,
     retry_delay,
     threading,
@@ -29,8 +34,13 @@ from ..store_support import (
     validate_record,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.fleet.store_shared import FleetStoreShared
+else:
+    FleetStoreShared = object
 
-class FleetStoreEventsAndNodes:
+
+class FleetStoreEventsAndNodes(FleetStoreShared):
 
     def __init__(
         self,
@@ -39,39 +49,43 @@ class FleetStoreEventsAndNodes:
         node: dict | None = None,
         logger: Any = None,
         readonly: bool = False,
+        release_holder: Callable[[], Any] | None = None,
     ) -> None:
         self.db_path = str(db_path)
         self._readonly = bool(readonly)
-        self._node = node or (
+        # A daemon-held store owns the machine-wide holder record; close() releases it after the handle closes.
+        self._release_holder = release_holder
+        node = node or (
             identity.read_node_identity() if self._readonly else identity.load_or_mint_node_identity()
         )
-        if not isinstance(self._node, dict) or not isinstance(self._node.get("node_id"), str) or not self._node["node_id"]:
+        if not isinstance(node, dict) or not isinstance(node.get("node_id"), str) or not node["node_id"]:
             action = (
-                "run an explicit fleet write/start operation to establish node identity"
+                word('runtime.manage.fleet_messages.identity.node')
                 if self._readonly
-                else "provide a node identity dict with a non-empty node_id"
+                else word('runtime.fleet.required_action.provide_node_identity_dict')
             )
             raise KaizenDenied(
                 "DENIED_FLEET_NODE_IDENTITY",
                 {"required_action": action},
                 exit_code=2,
             )
-        stored_project = self._node.get("project")
+        self._node: dict[str, Any] = node
+        stored_project = node.get("project")
         if self._readonly and not identity.valid_project(stored_project):
             raise KaizenDenied(
                 "DENIED_FLEET_PROJECT_IDENTITY",
-                {"required_action": "run an explicit fleet write/start operation to establish project identity"},
+                {"required_action": word('runtime.manage.fleet_messages.identity.project')},
                 exit_code=2,
             )
         self._project = dict(stored_project) if identity.valid_project(stored_project) else identity.project_id()
         self._logger = logger
-        # M11: the ThreadingHTTPServer's per-connection worker threads + loopback threads + the daemon
+        # the ThreadingHTTPServer's per-connection worker threads + loopback threads + the daemon
         # thread all reach this ONE shared sqlite3 connection. This RLock serializes every _write and
         # _read_all so concurrent control-service requests cannot interleave on the handle. RLock (not
-        # Lock): append_coord_event holds it across a _write whose op body issues its own reads --
+        # Lock): append_coord_event holds it across a _write whose op body issues its own reads:
         # re-entrant by design.
         self._lock = threading.RLock()
-        # CP-4 hub exchange (star on main) replaces turso.sync; True only while a hub session is
+        # Hub exchange (star on main): True only while a hub session is
         # attached, arming the epoch-regression refusal on ingested ledgers.
         self.hub_attached = False
         self._conn = self._connect()
@@ -105,7 +119,7 @@ class FleetStoreEventsAndNodes:
             try:
                 opener = fleet_sync.open_readonly_connection if self._readonly else fleet_sync.open_connection
                 return opener(self.db_path)
-            except Exception as error:  # noqa: BLE001 -- classify + retry transient lock/contention only
+            except Exception as error:  # noqa: BLE001 (classify + retry transient lock/contention only)
                 last_error = error
                 if not is_retryable(error) or attempt == ATTEMPTS:
                     break
@@ -115,33 +129,35 @@ class FleetStoreEventsAndNodes:
             {
                 "attempts": ATTEMPTS,
                 "reason": str(last_error),
-                "db_path": self.db_path,
-                "required_action": "standby or retry later; fleet.db is disposable (re-bootstrap from hub)",
+                "db_path": shown_path(Path(self.db_path)),
+                "required_action": word('runtime.manage.fleet_messages.store.retry'),
             },
         ) from last_error
 
     def _write(self, operation: Any) -> Any:
         """Run ``operation(conn)`` inside a single BEGIN IMMEDIATE/COMMIT with the shipped retry
-        backoff -- a coord tx never outlives one call.
+        backoff, a coord tx never outlives one call.
 
-        Serialized under ``self._lock`` (M11): control-service worker threads share the single sqlite3
+        Serialized under ``self._lock``: control-service worker threads share the single sqlite3
         connection, so a BEGIN/COMMIT block must never interleave with another thread's read/write."""
         if self._readonly:
             raise KaizenDenied(
                 "DENIED_FLEET_READ_ONLY",
-                {"required_action": "open the fleet store through an explicit write/start operation"},
+                {"required_action": word('runtime.fleet.required_action.open_fleet_store_through')},
                 exit_code=2,
             )
         with self._lock:
+            conn = self._conn
+            assert conn is not None
             for attempt in range(1, ATTEMPTS + 1):
                 try:
-                    self._conn.execute("BEGIN IMMEDIATE")
-                    result = operation(self._conn)
-                    self._conn.execute("COMMIT")
+                    conn.execute("BEGIN IMMEDIATE")
+                    result = operation(conn)
+                    conn.execute("COMMIT")
                     return result
                 except Exception as error:  # noqa: BLE001
                     try:
-                        self._conn.execute("ROLLBACK")
+                        conn.execute("ROLLBACK")
                     except Exception:
                         pass
                     if not is_retryable(error) or attempt == ATTEMPTS:
@@ -149,10 +165,12 @@ class FleetStoreEventsAndNodes:
                     time.sleep(retry_delay(attempt - 1))
 
     def _read_all(self, sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
-        # Serialized under the same lock as _write (M11) so a read never races an in-flight tx on the
+        # Serialized under the same lock as _write so a read never races an in-flight tx on the
         # shared connection.
         with self._lock:
-            return list(self._conn.execute(sql, params).fetchall())
+            conn = self._conn
+            assert conn is not None
+            return list(conn.execute(sql, params).fetchall())
 
     def _apply_schema(self) -> None:
         """Create fleet.db tables/indexes idempotently and stamp fleet_schema (version 1). One tx."""
@@ -188,22 +206,29 @@ class FleetStoreEventsAndNodes:
                 "DENIED_FLEET_SCHEMA_UNAVAILABLE",
                 {
                     "missing_objects": missing,
-                    "required_action": "run an explicit fleet write/start operation to initialize the fleet plane",
+                    "required_action": word('runtime.manage.fleet_messages.store.schema'),
                 },
                 exit_code=2,
             )
 
     def close(self) -> None:
-        """Idempotent close of the held handle."""
+        """Idempotent close of the held handle, then release of the holder record when this store holds it."""
         conn = getattr(self, "_conn", None)
         if conn is not None:
             try:
                 conn.close()
-            except Exception:  # noqa: BLE001 -- teardown must not raise
+            except Exception:  # noqa: BLE001 (teardown must not raise)
                 pass
             self._conn = None
+        release = getattr(self, "_release_holder", None)
+        if release is not None:
+            self._release_holder = None
+            try:
+                release()
+            except Exception:  # noqa: BLE001 (teardown must not raise)
+                pass
 
-    def __enter__(self) -> "FleetStore":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_exc: Any) -> None:
@@ -225,9 +250,9 @@ class FleetStoreEventsAndNodes:
     ) -> dict[str, Any]:
         """Append one coord_event. Validation order (structured refusals, exit-code-2 KaizenDenied):
 
-        1. (kind x marker) pair against COORD_EVENT_KIND_MARKERS (DENIED_COORD_KIND_MARKER) -- the
-           registry enum bounds each axis independently, so the PAIR is checked here like T6;
-        2. validate_record("coord_event", ...) -- shape/enum/summary;
+        1. (kind x marker) pair against COORD_EVENT_KIND_MARKERS (DENIED_COORD_KIND_MARKER), the
+           registry enum bounds each axis independently, so the PAIR is checked here;
+        2. validate_record("coord_event", ...): shape/enum/summary;
         3. assert_redacted over ALL string fields (summary, scope_key, serialized payload VALUES) --
            the redaction pass-path: legit coord fields (MagicDNS/scope/sha/epoch) pass; a token or home
            path DENIES.
@@ -244,7 +269,7 @@ class FleetStoreEventsAndNodes:
                     "marker": marker,
                     "allowed_markers": COORD_EVENT_KIND_MARKERS.get(event_kind, []),
                     "allowed_kinds": list(COORD_EVENT_KIND_MARKERS),
-                    "required_action": "use an allowed (event_kind x marker) pair",
+                    "required_action": word('runtime.fleet.required_action.use_allowed_event_kind'),
                 },
                 exit_code=2,
             )
@@ -277,7 +302,7 @@ class FleetStoreEventsAndNodes:
             redaction_fields.update(_payload_redaction_fields(payload))
         assert_redacted(redaction_fields)
 
-        payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True) if isinstance(payload, dict) else None
+        payload_json = json_text(payload, sort_keys=True) if isinstance(payload, dict) else None
         record_id = identity.coord_id("ce", self.node_id)
 
         def op(conn: Any) -> dict[str, Any]:
@@ -290,7 +315,7 @@ class FleetStoreEventsAndNodes:
             created_dt = _parse_iso(created)
             latest_dt = _parse_iso(latest)
             if created_dt is None or (latest is not None and latest_dt is None):
-                raise AssertionError("coord event created_at must be a valid ISO datetime")
+                raise display.exception(AssertionError, 'runtime.manage.fleet_messages.event.timestamp')
             if latest_dt is not None and created_dt <= latest_dt:
                 created = (latest_dt + timedelta(microseconds=1)).isoformat()
 
@@ -306,7 +331,7 @@ class FleetStoreEventsAndNodes:
                     "created_at": created,
                 }
             )
-            # CP-4: row signing is gone (errors-only integrity; content_hash catches corruption).
+            # Rows are unsigned (errors-only integrity; content_hash catches corruption).
             # The sig column stays for schema stability and is always NULL on new rows.
             signature = None
             conn.execute(
@@ -333,7 +358,7 @@ class FleetStoreEventsAndNodes:
                     (record_id,),
                 ).fetchone()
             if not stored:
-                raise AssertionError("ignored coord event has no persisted row")
+                raise display.exception(AssertionError, 'runtime.manage.fleet_messages.event.ignored')
             return {"inserted": False, "id": stored[0], "created_at": stored[1], "content_hash": stored[2], "sig": stored[3]}
 
         result = self._write(op)
@@ -351,13 +376,13 @@ class FleetStoreEventsAndNodes:
 
     def register_node(self, role: str, tailnet_name: str | None = None, capabilities: dict | None = None) -> dict[str, Any]:
         """Upsert this node into ``nodes`` (keyed by node_id) and append a node (registered|updated)
-        coord_event -- the marker is chosen by whether a nodes row already existed. os/arch come from
+        coord_event, the marker is chosen by whether a nodes row already existed. os/arch come from
         the platform module. tailnet_name defaults to the never-an-IP display name."""
         display = tailnet_name or identity.node_display_name()
         os_name = platform.system().lower() or None
         arch = platform.machine() or None
         caps_json = (
-            json.dumps(capabilities, ensure_ascii=False, sort_keys=True) if isinstance(capabilities, dict) else None
+            json_text(capabilities, sort_keys=True) if isinstance(capabilities, dict) else None
         )
         now = _now()
         event_payload: dict[str, Any] = {"role": role, "tailnet_name": display}

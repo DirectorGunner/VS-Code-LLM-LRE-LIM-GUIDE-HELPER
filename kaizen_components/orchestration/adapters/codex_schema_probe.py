@@ -10,9 +10,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ...folder_creation import make_folder
 from .. import children
 from ..supervisor import RUNTIME_DIR
-from ..vendor_env_scrub import SENSITIVE_ENV as _SENSITIVE_ENV
+from ..child_environment import VENDOR_CREDENTIAL_ENV as _SENSITIVE_ENV
 from .codex_protocol_support import _is_system_drive, _load_schema, probe_schema_capabilities
 
 
@@ -57,7 +58,7 @@ def _with_generated_schema(
     if _is_system_drive(parent):
         raise RuntimeError("Codex schema runtime must be off the system drive")
     parent_created = not parent.exists()
-    parent.mkdir(parents=True, exist_ok=True)
+    make_folder(parent)
     try:
         with tempfile.TemporaryDirectory(prefix="codex-schema-", dir=str(parent)) as temp:
             root = Path(temp)
@@ -81,7 +82,7 @@ def _with_generated_schema(
                 "--out",
                 str(out),
             ]
-            proc = subprocess.run(  # noqa: S603 -- fixed local binary/schema generator; no authenticated turn
+            proc = subprocess.run(  # noqa: S603 (fixed local binary/schema generator; no authenticated turn)
                 command,
                 capture_output=True,
                 text=True,
@@ -104,14 +105,13 @@ def schema_from_live_dump(
     *,
     runtime_dir: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
-    """Generate and return the four schemas consumed by the safety probe."""
+    """Generate and return the three schemas consumed by the safety probe."""
 
     def read_schemas(out: Path) -> dict[str, Any]:
         return {
             "client": _load_schema(out / "ClientRequest.json"),
             "server": _load_schema(out / "ServerRequest.json"),
             "turn_start": _load_schema(out / "v2" / "TurnStartParams.json"),
-            "hooks_list": _load_schema(out / "v2" / "HooksListResponse.json"),
         }
 
     return _with_generated_schema(codex_cmd, read_schemas, runtime_dir=runtime_dir, timeout=timeout)

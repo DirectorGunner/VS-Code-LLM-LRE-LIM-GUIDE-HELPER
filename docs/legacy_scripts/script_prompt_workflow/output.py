@@ -33,6 +33,7 @@ from script_prompt_base import (
     subprocess,
     sys,
     wintypes,
+    OrderedDict,
 )
 def copy_to_clipboard(text: str) -> tuple[bool, str]:
     """Copy text on Windows; SetClipboardData success transfers HGLOBAL ownership to the clipboard."""
@@ -119,7 +120,7 @@ def save_prompt_backup(
                 return None
             folder.mkdir(parents=True, exist_ok=True)
         path = folder / backup_filename(mode)
-        path.write_text(prompt_text_value + "\n", encoding="utf-8")
+        path.write_text(prompt_text_value + "\n", encoding="utf-8", newline="\n")
     except (EOFError, QuitRequested):
         print("\nBackup skipped.")
         return None

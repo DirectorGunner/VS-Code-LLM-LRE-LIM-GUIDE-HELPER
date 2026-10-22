@@ -1,0 +1,97 @@
+schema_version = 1
+
+# File names conformance reads: a name or topic that counts the parts of one split file, the license files a source
+# tree keeps as they are, and the English inflections by which a folder named for an ancestor's singular or plural
+# repeats it, as the owner's skill-drafting verifier reads them.
+
+[patterns."common.file_names.part_tail"]
+expression = '(?:^|[-_ ])part[-_ ]?[0-9]+$'
+flags = 34
+rationale = "A file name stem ending in a part counter, such as guide-part-2, names a part of one split file."
+
+[patterns."common.file_names.part_topic"]
+expression = '\(\s*part\s+[0-9]+\s*\)'
+flags = 34
+rationale = "A topic holding a part counter, such as Setup (part 2), names a part of one split file."
+
+[patterns."common.file_names.license"]
+expression = '(?:LICENSE|NOTICE|COPYING)(?:[._-].*)?'
+flags = 34
+rationale = "A license, notice or copying file, which a source tree keeps as it is."
+
+[maps."common.file_names.irregular_plurals"]
+description = "Plurals no regular ending gives, each beside its singular, short words such as id included."
+
+[maps."common.file_names.irregular_plurals".values]
+"analysis" = "analyses"
+"axis" = "axes"
+"basis" = "bases"
+"child" = "children"
+"criterion" = "criteria"
+"crisis" = "crises"
+"datum" = "data"
+"diagnosis" = "diagnoses"
+"foot" = "feet"
+"goose" = "geese"
+"index" = "indices"
+"leaf" = "leaves"
+"life" = "lives"
+"man" = "men"
+"matrix" = "matrices"
+"medium" = "media"
+"mouse" = "mice"
+"person" = "people"
+"phenomenon" = "phenomena"
+"schema" = "schemata"
+"thesis" = "theses"
+"tooth" = "teeth"
+"vertex" = "vertices"
+"woman" = "women"
+"id" = "ids"
+"ip" = "ips"
+
+[words."common.file_names.irregular_singulars"]
+description = """\
+    Singulars whose irregular plural is their only plural, so a regular ending gives none of theirs: analysis has \
+    analyses, never analysises."""
+values = [
+    "analysis", "axis", "basis", "child", "criterion", "crisis", "datum", "diagnosis", "foot", "goose", "leaf",
+    "life", "man", "mouse", "phenomenon", "thesis", "tooth", "vertex", "woman",
+]
+
+[words."common.file_names.not_plurals"]
+description = "Words a regular ending could give that are no plural, such as news, status and corpus."
+values = [
+    "news", "series", "species", "means", "physics", "mathematics", "status", "analysis", "axis", "basis", "crisis",
+    "thesis", "diagnosis", "canvas", "alias", "atlas", "bias", "gas", "virus", "bonus", "corpus", "genus", "focus",
+    "census", "apparatus",
+]
+
+[numbers."common.file_names.plural_stem"]
+description = "A regular plural is read only for a singular of at least this many letters."
+value = 3
+
+[patterns."common.file_names.plural_ies"]
+expression = '(.*[^aeiou])y'
+flags = 32
+rationale = "A singular ending in a consonant and y keeps all but the y and takes ies, as category and categories."
+
+[patterns."common.file_names.plural_es"]
+expression = '(.*(?:s|x|z|ch|sh))'
+flags = 32
+rationale = "A singular ending in s, x, z, ch or sh keeps itself and takes es, as box and boxes."
+
+[patterns."common.file_names.plural_s"]
+expression = '(.*)'
+flags = 32
+rationale = "Any other singular keeps itself and takes s, as plugin and plugins."
+
+[maps."common.file_names.plural_endings"]
+description = """\
+    Each regular plural pattern, tried in this order against a whole singular, and the ending added to the part it \
+    keeps; the first that matches gives the one regular plural."""
+
+[maps."common.file_names.plural_endings".values]
+"common.file_names.plural_ies" = "ies"
+"common.file_names.plural_es" = "es"
+"common.file_names.plural_s" = "s"

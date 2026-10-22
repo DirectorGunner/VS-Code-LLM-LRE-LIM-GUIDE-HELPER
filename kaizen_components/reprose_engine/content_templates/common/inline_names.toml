@@ -1,0 +1,143 @@
+schema_version = 1
+
+# Names that authoring keeps exact. A span of two or more words must change, so a name left to authoring is renamed,
+# as an article put before a bold button or a linked page title, while an answer keeping it is refused as a no-op.
+
+[[rules]]
+id = "common.names.strong_label"
+revision = 1
+description = "Preserve short bold text, which names an interface element, a setting or a term."
+rationale = """\
+    Documentation sets a button, menu path, field or term in bold; its words name it, so a rewording renames \
+    it."""
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![*\w\\])\*\*(?![\s*])
+(?:[^\s*]+(?<![.!?])[ \t]+){0,7}[^\s*]+
+\*\*(?![*\w])
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "common.name"
+reason = "A bold name must remain exact."
+[[rules.fixtures]]
+name = "button"
+input = "Click **Restart Now** to apply the change."
+protected = ["**Restart Now**"]
+rewrite = ["to apply the change."]
+[[rules.fixtures]]
+name = "menu"
+input = "Open **Edit > Project Settings...** and find the plugin."
+protected = ["**Edit > Project Settings...**"]
+rewrite = ["and find the plugin."]
+[[rules.fixtures]]
+name = "label"
+input = "**Note:** The server keeps each session."
+protected = ["**Note:**"]
+rewrite = ["The server keeps each session."]
+[[rules.fixtures]]
+name = "sentence"
+input = "**Close the window first. The server then saves each session to disk.**"
+protected = []
+rewrite = ["Close the window first."]
+[[rules.fixtures]]
+name = "plain"
+input = "The server keeps each session until it closes."
+protected = []
+rewrite = ["The server keeps each session until it closes."]
+
+[[rules]]
+id = "common.names.link_title"
+revision = 1
+description = "Preserve link text written in title case, which names the page or section it links to."
+rationale = """\
+    A link whose text capitalizes each main word names a page or section title; a rewording no longer names \
+    it."""
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![!\\\]])\[
+(?:\*\*)?
+[A-Z0-9][^\s\[\]]*
+(?:[ \t]+(?:[A-Z0-9&|>:/(+-][^\s\[\]]*
+  |(?:a|an|and|as|at|by|for|from|in|into|of|on|or|per|the|to|via|vs\.?|with)(?![^\s\[\]])))
+{0,9}
+(?:\*\*)?
+\](?=[(\[])
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "common.name"
+reason = "The title a link names must remain exact."
+[[rules.fixtures]]
+name = "section"
+input = "See the [Installing the Server](https://example.com/setup#install) section below."
+protected = ["[Installing the Server]"]
+rewrite = ["section below."]
+[[rules.fixtures]]
+name = "page"
+input = "Read [Creating a New Session](guide.md) before you start."
+protected = ["[Creating a New Session]"]
+rewrite = ["before you start."]
+[[rules.fixtures]]
+name = "sentence-case"
+input = "Install the [queue settings page](settings.md) first."
+protected = []
+rewrite = ["queue settings page"]
+[[rules.fixtures]]
+name = "image"
+input = "The figure ![Session List](list.png) shows the sessions."
+protected = []
+rewrite = ["shows the sessions."]
+
+[[rules]]
+id = "common.names.title_line"
+revision = 1
+description = "Preserve a whole paragraph, list item or table cell that is a name in title case, such as a field."
+rationale = """\
+    A paragraph whose every main word is capitalized names a thing and says nothing more; a rewording renames \
+    it."""
+# A paragraph rule, since code detection also judges pieces of a line by the line rules.
+[rules.scope]
+containers = ["paragraph", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+[A-Z0-9][^\s|]*(?<![.!?,;])
+(?:[ \t]+(?:[A-Z0-9&>/(+-][^\s|]*(?<![.!?,;])
+  |(?:a|an|and|as|at|by|for|from|in|into|of|on|or|per|the|to|via|vs\.?|with)(?![^\s|])))
+{1,5}
+:?[ \t]*
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "common.name"
+reason = "A name standing alone must remain exact."
+[[rules.fixtures]]
+name = "component"
+input = "Worker Pool Component"
+protected = ["Worker Pool Component"]
+[[rules.fixtures]]
+name = "field"
+input = "Total Queue Size (bytes)"
+protected = ["Total Queue Size (bytes)"]
+[[rules.fixtures]]
+name = "sentence"
+input = "Close the window before you start the server."
+protected = []
+rewrite = ["Close the window before you start the server."]
+[[rules.fixtures]]
+name = "title-sentence"
+input = "Opening the Session Manager."
+protected = []
+rewrite = ["Opening the Session Manager."]

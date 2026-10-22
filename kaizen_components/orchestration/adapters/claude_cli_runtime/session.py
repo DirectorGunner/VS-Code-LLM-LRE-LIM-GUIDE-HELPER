@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Sequence, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..claude_cli_support import (
     DENIED_AUTH_MODE_MISMATCH,
     DENIED_EFFORT_UNSUPPORTED,
@@ -22,13 +26,18 @@ from ..claude_cli_support import (
     _source_id,
     children,
     hashlib,
-    json,
     threading,
     uuid,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters import ApprovalBrokerCallback, MutationGuard
+    from kaizen_components.orchestration.adapters.claude_cli_shared import ClaudeCliAdapterShared
+else:
+    ClaudeCliAdapterShared = object
 
-class ClaudeCliAdapterSessionPart:
+
+class ClaudeCliAdapterSessionPart(ClaudeCliAdapterShared):
     """One owned Claude CLI child per turn with a stable resumable vendor session id."""
 
     def __init__(
@@ -43,13 +52,9 @@ class ClaudeCliAdapterSessionPart:
         spawner: Callable[..., children.OwnedChild] | None = None,
         env: Mapping[str, str] | None = None,
         workspace_root: str | Path | None = None,
-        runtime_root: str | Path | None = None,
-        stop_condition: Callable[[], bool] | None = None,
-        worker_command: Sequence[str] | None = None,
-        apply_recovery_callback_factory: Callable[..., Any] | None = None,
-        workspace_path_authority: Any | None = None,
+        data_root: str | Path | None = None,
     ) -> None:
-        del runtime_root, worker_command, apply_recovery_callback_factory, workspace_path_authority
+        del data_root
         direct = list(cmd or ())
         if direct and any(not isinstance(value, str) or not value or "\x00" in value for value in direct):
             raise ValueError("cmd must be a direct nonempty argv")
@@ -64,7 +69,6 @@ class ClaudeCliAdapterSessionPart:
         self._spawner = spawner or children.spawn_owned
         self._env_extra = dict(env or {})
         self._workspace_root = Path(workspace_root).resolve() if workspace_root is not None else None
-        self._stop_condition = stop_condition
         self._state_lock = threading.RLock()
         self._capture_lock = threading.RLock()
         self._child: children.OwnedChild | None = None
@@ -101,7 +105,7 @@ class ClaudeCliAdapterSessionPart:
         if not isinstance(session_id, str) or not session_id or "\x00" in session_id:
             raise ClaudeCliAdapterError(
                 DENIED_WORKER_PROTOCOL,
-                required_action="bind a valid Kaizen session id",
+                required_action=word('runtime.orchestration.adapters.required_action.bind_valid_session_id'),
             )
         self._session_id = session_id
 
@@ -123,39 +127,39 @@ class ClaudeCliAdapterSessionPart:
         if self._closed or self._profile:
             raise ClaudeCliAdapterError(
                 DENIED_WORKER_PROTOCOL,
-                required_action="use a fresh Claude CLI adapter",
+                required_action=word('runtime.orchestration.adapters.required_action.use_fresh_claude_cli'),
             )
         if not self._cmd:
             raise ClaudeCliAdapterError(
                 DENIED_WORKER_PROTOCOL,
-                required_action="supply a supervisor-validated Claude executable",
+                required_action=word('runtime.orchestration.adapters.required_action.supply_supervisor_validated_claude'),
             )
         if not Path(self._cmd[0]).is_absolute():
             raise ClaudeCliAdapterError(
                 DENIED_WORKER_PROTOCOL,
-                required_action="supply the absolute supervisor-validated Claude executable",
+                required_action=word('runtime.orchestration.adapters.required_action.supply_absolute_supervisor_validated'),
             )
         if profile.get("auth_mode", "subscription") != "subscription":
             raise ClaudeCliAdapterError(
                 DENIED_AUTH_MODE_MISMATCH,
-                required_action="select the installed Claude subscription login",
+                required_action=word('runtime.orchestration.adapters.required_action.select_installed_claude_subscription'),
             )
         model = profile.get("model")
         if not isinstance(model, str) or not model or "\x00" in model:
             raise ClaudeCliAdapterError(
                 DENIED_MODEL_REQUIRED,
-                required_action="select an exact provider-advertised Claude model",
+                required_action=word('runtime.orchestration.adapters.required_action.select_exact_provider_advertised'),
             )
         permission_mode = profile.get("permission_mode", "plan")
         if permission_mode not in _PERMISSION_MODES:
             raise ClaudeCliAdapterError(
                 DENIED_WORKER_PROTOCOL,
-                required_action="select plan, ask, or agent permission mode",
+                required_action=word('runtime.orchestration.adapters.required_action.select_plan_ask_agent'),
             )
         if profile.get("reasoning_effort") is not None:
             raise ClaudeCliAdapterError(
                 DENIED_EFFORT_UNSUPPORTED,
-                required_action="clear reasoning effort for this Claude CLI transport",
+                required_action=word('runtime.orchestration.adapters.required_action.clear_reasoning_effort_claude'),
             )
         workspace = self._workspace_root
         if workspace is None:
@@ -163,7 +167,7 @@ class ClaudeCliAdapterSessionPart:
             if not isinstance(root, str) or not root:
                 raise ClaudeCliAdapterError(
                     DENIED_WORKER_PROTOCOL,
-                    required_action="provide the immutable workspace policy root",
+                    required_action=word('runtime.orchestration.adapters.required_action.provide_immutable_workspace_policy'),
                 )
             workspace = Path(root).resolve()
             self._workspace_root = workspace
@@ -279,7 +283,7 @@ class ClaudeCliAdapterSessionPart:
                 self._logger(f"Claude CLI provider capture failed ({type(error).__name__})")
                 raise ClaudeCliAdapterError(
                     DENIED_PROVIDER_IO_PERSISTENCE,
-                    required_action="repair the Turso provider capture recorder before retrying",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_turso_provider_capture'),
                 ) from error
 
     def _record_gap(self, turn_id: str, reason: str, *, after_terminal: bool = False) -> None:
@@ -291,16 +295,12 @@ class ClaudeCliAdapterSessionPart:
             ):
                 return
             self._gap_turns.add(turn_id)
-        body = json.dumps(
-            {"type": "capture_gap", "reason": reason},
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        body = json_text({"type": "capture_gap", "reason": reason}, separators=(",", ":")).encode("utf-8")
         self._record_capture(
             "gap",
             body,
             turn_id=turn_id,
-            display_text="Capture gap — provider-visible content may be missing",
+            display_text="Capture gap: provider-visible content may be missing",
             summary="Claude CLI capture gap",
         )
 
@@ -362,7 +362,7 @@ class ClaudeCliAdapterSessionPart:
                     )
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_OVERSIZE,
-                        required_action="reduce Claude CLI stderr event size",
+                        required_action=word('runtime.orchestration.adapters.required_action.reduce_claude_cli_stderr'),
                     )
                 total += len(raw)
                 if total > MAX_STDERR_PAYLOAD_BYTES:
@@ -375,7 +375,7 @@ class ClaudeCliAdapterSessionPart:
                     )
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_OVERSIZE,
-                        required_action="reduce Claude CLI stderr output size",
+                        required_action=word('runtime.orchestration.adapters.required_action.reduce_claude_cli_stderr_output'),
                     )
                 text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
                 self._record_capture(
@@ -396,7 +396,7 @@ class ClaudeCliAdapterSessionPart:
                 self._record_gap(turn_id, "stderr_read_failed", after_terminal=True)
                 errors.append(ClaudeCliAdapterError(
                     DENIED_WORKER_PROTOCOL,
-                    required_action="repair Claude CLI stderr capture",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_claude_cli_stderr'),
                 ))
             except ClaudeCliAdapterError as error:
                 errors.append(error)
@@ -422,9 +422,10 @@ class ClaudeCliAdapterSessionPart:
             kind = "error"
             display = "Malformed Claude stream-json output"
         elif frame_type == "stream_event":
-            nested = frame.get("event")
-            source = _source_id(frame, nested if isinstance(nested, Mapping) else None)
-            event_type = nested.get("type") if isinstance(nested, Mapping) else None
+            event = frame.get("event")
+            source = _source_id(frame, event if isinstance(event, Mapping) else None)
+            nested = event if isinstance(event, Mapping) else {}
+            event_type = nested.get("type")
             if not isinstance(event_type, str):
                 kind = "error"
                 display = "Malformed Claude stream_event output"

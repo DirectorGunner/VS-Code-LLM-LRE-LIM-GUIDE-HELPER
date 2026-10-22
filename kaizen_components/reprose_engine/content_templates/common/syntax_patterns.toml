@@ -1,0 +1,146 @@
+schema_version = 1
+
+[patterns."common.markdown.atx_heading_re"]
+expression = "^ {0,3}(#{1,6})(?:[ \\t]+|$)(.*)$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.code_prefix_re"]
+expression = """\
+    ^(?:(?:virtual|static|inline|constexpr|consteval|explicit|friend|extern|const|volatile)\\s+)*(?:void|bool|char|short|int|long|float|double|auto|size_t|u?int(?:8|16|32|64)|(?:[A-Z]|[A-Z](?:[A-Z]|[a-z0-9]+[A-Z])[A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+|[A-Za-z_][A-Za-z0-9_]*[ \\t]*<[^()\\r\\n]+>|[A-Za-z_][A-Za-z0-9_]*>))[ \\t]*[*&]*[ \\t]+(?:~?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*|\
+    operator[ \\t]*(?:\\(\\)|\\[\\]|[+*/%^&|~!=<>-]{1,3}|(?:new|delete)(?:[ \\t]*\\[\\])?|co_await))[ \\t]*(?:\\(|(?P<initializer>=(?!=)|;))\
+    """
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.cpp_pointer_token_re"]
+expression = "(?<![A-Za-z0-9_])(?:(?:(?:const|volatile)\\s+)+)?(?:void|bool|char|short|int|long|float|double|size_t|u?int(?:8|16|32|64)|[A-Z](?:[A-Z]|[a-z0-9]+[A-Z])[A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)\\s*[*&]+(?![*&])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.entity_re"]
+expression = "&(?:#\\d+|#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.copyright_notice_re"]
+expression = "^[ \\t]*(?:Copyright[ \\t]+(?:(?:\\(c\\)|©)[ \\t]+)?(?:[0-9]{4}(?:[-\u2013, ]+[0-9]{4})*[ \\t]+[^\\r\\n]+|[^\\r\\n]+[ \\t]+All[ \\t]+Rights[ \\t]+Reserved\\.?)|©[ \\t]*[0-9]{4}[^\\r\\n]+)[ \\t]*$"
+flags = 32
+rationale = "Preserve a notice identified by copyright syntax and a year or rights-reservation clause, irrespective of publisher."
+
+[patterns."common.markdown.fence_open_re"]
+expression = "^ {0,3}(`{3,}|~{3,})(.*)$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.html_block_open_re"]
+expression = "^\\s*<(script|pre|style|textarea)(?:\\s|>|$)"
+flags = 34
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.html_code_close_re"]
+expression = "</code\\s*>"
+flags = 34
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.html_code_open_re"]
+expression = "<code\\b"
+flags = 34
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.html_code_re"]
+expression = "<code\\b[^>]*>.*?</code\\s*>"
+flags = 50
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.html_comment_open_re"]
+expression = "<!--"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.html_token_re"]
+expression = "<!--.*?-->|</?[A-Za-z][^<>\\r\\n]*>|<[A-Za-z]+://[^<>\\r\\n]+>"
+flags = 48
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.identifier_with_underscore_re"]
+expression = "(?<![A-Za-z0-9_])(?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z][A-Za-z0-9_]*_[A-Za-z0-9_]*(?![A-Za-z0-9_])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.link_only_re"]
+expression = "!?\\[[^\\]\\r\\n]*\\]\\([^\\r\\n]*\\)"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.lowercase_macro_re"]
+expression = "^[a-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*\\([^\\r\\n]*\\)[ \\t]*;?$"
+flags = 32
+rationale = "Standalone call syntax, independent of library assertion names; a bare natural-language word is not a call."
+
+[patterns."common.markdown.macro_line_re"]
+expression = "^[A-Z_][A-Z0-9_]{2,}[ \\t]*\\("
+flags = 32
+rationale = "Standalone uppercase macro invocation; no framework-specific macro vocabulary."
+
+[patterns."common.markdown.macro_token_re"]
+expression = "\\b[A-Z_][A-Z0-9_]{2,}\\b(?:\\((?![ \\t]*(?:for|or|and)\\b)[^)\\r\\n]*\\)|[ \\t]+\\((?![^)\\r\\n]*\\b[A-Za-z]{2,}[ \\t]+[A-Za-z]{2,}\\b)(?![ \\t]*(?:i\\.e\\.|e\\.g\\.))[^)\\r\\n]*\\))|\\b[A-Z][A-Z0-9_]*(?:/[A-Z][A-Z0-9_]*)+\\b"
+flags = 32
+rationale = "Uppercase macro invocations and slash-separated symbol lists; ordinary acronyms and natural-language parentheticals remain prose."
+
+[patterns."common.markdown.path_token_re"]
+expression = "(?<![\\w])(?:[A-Za-z]:[\\\\/]|\\.\\.?[\\\\/]|/(?!/)[A-Za-z0-9_.-]+/|[A-Za-z0-9_.-]+\\\\)[^\\s`|<>]*"
+flags = 32
+rationale = "Drive, relative, rooted, or backslash-separated paths, independent of directory names."
+
+[patterns."common.markdown.primitive_type_token_re"]
+expression = "(?:void|bool|char|short|int|long|float|double|size_t|u?int(?:8|16|32|64))"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.quoted_metadata_re"]
+expression = "(?:[A-Za-z_][A-Za-z0-9_]*\\s*=\\s*)?([\"'])[A-Za-z_][A-Za-z0-9_.:/+-]*(?:\\|[A-Za-z_][A-Za-z0-9_.:/+-]*)*\\1"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.reference_def_re"]
+expression = "^\\s{0,3}\\[[^\\]]+\\]:\\s*\\S+"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.reference_destination_only_re"]
+expression = "^\\s{0,3}\\[[^\\]\\r\\n]+\\]:[ \\t]*(?:<(?:(?:\\\\.)|[^<>\\r\\n])*>|(?:\\\\[^\\r\\n]|[^\\s])+)[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.reference_title_continuation_re"]
+expression = "^(?:\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|'(?:\\\\.|[^'\\\\\\r\\n])*'|\\((?:\\\\.|[^)\\\\\\r\\n])*\\))[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.setext_re"]
+expression = "^ {0,3}(?:=+|-+)[ \\t]*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.standard_attribution_re"]
+expression = """\
+    ^\\s*>\\s*[A-Za-z0-9][A-Za-z0-9 _-]*\\s+reference\\.\\s+(?:Original prose|Verbatim docs);\\s+\
+    identifiers preserved verbatim\\.\\s*$"""
+flags = 34
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.structural_patch_prefix_re"]
+expression = "^(?: {0,3}(?:#{1,6}\\s|>|[-+*]\\s|\\d+[.)]\\s|`{3,}|~{3,})|\\s*</?[A-Za-z])"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.table_delimiter_re"]
+expression = "^\\s*:?-{3,}:?\\s*$"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."
+
+[patterns."common.markdown.url_re"]
+expression = "(?<![\\w])(?:https?://|ftp://|mailto:)[^\\s<>]+"
+flags = 32
+rationale = "Structural recognizer; ownership and nesting are resolved by its caller."

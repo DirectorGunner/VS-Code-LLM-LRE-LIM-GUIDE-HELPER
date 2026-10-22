@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from kaizen_components.language_text import word
 
 
 WORKFLOW_ROUTES = (
@@ -80,7 +81,7 @@ def project_workflow_capabilities(value: Any) -> dict[str, dict[str, Any]]:
         projected[route] = {
             "available": False,
             "code": code,
-            "reason": "the bounded runtime probe has not proven this route",
+            "reason": word('runtime.orchestration.answer.bounded_runtime_probe_proven'),
             "authority": authority,
         }
     return projected

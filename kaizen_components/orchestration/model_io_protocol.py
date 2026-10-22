@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import json
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, NoReturn
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
+from ..paths import shown_error
 
 
 MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
@@ -44,12 +46,12 @@ _INVARIANT_BASE_KEYS = frozenset({
 })
 
 
-def _deny(code: str, field: str, reason: str) -> None:
+def _deny(code: str, field: str, reason: str) -> NoReturn:
     """Raise a stable protocol denial without including model payload content."""
 
     raise KaizenDenied(
         code,
-        {"field": field, "reason": reason, "required_action": "reject the boundary without provider delivery"},
+        {"field": field, "reason": reason, "required_action": word('runtime.orchestration.required_action.reject_boundary_without_provider')},
         exit_code=2,
     )
 
@@ -89,7 +91,7 @@ def conditional_event_metadata(
     source_revision_id: str | None = None,
     revises_model_io_id: str | None = None,
 ) -> dict[str, Any]:
-    """Return the exact D15 conditional event keys or fail closed on an invalid combination."""
+    """Return the exact model-I/O conditional event keys or fail closed on an invalid combination."""
 
     if boundary_kind == "query_configuration":
         if not is_sha256(context_sha256) or source_revision_id is not None or revises_model_io_id is not None:
@@ -112,17 +114,11 @@ def canonical_json_bytes(value: Any) -> bytes:
     """Serialize one outbound SDK envelope as deterministic UTF-8 JSON or fail before persistence."""
 
     try:
-        return json.dumps(
-            value,
-            ensure_ascii=False,
-            allow_nan=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        return json_text(value, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError, UnicodeError) as error:
         raise KaizenDenied(
             "DENIED_MODEL_IO_SERIALIZATION",
-            {"reason": str(error), "required_action": "supply a finite JSON-compatible SDK envelope"},
+            {"reason": shown_error(error), "required_action": word('runtime.orchestration.required_action.supply_finite_json_compatible')},
             exit_code=2,
         ) from error
 
@@ -147,7 +143,7 @@ def validate_payload(
     expected_payload_sha256: str | None = None,
     expected_payload_bytes: int | None = None,
 ) -> tuple[bytes, str, int]:
-    """Return immutable bytes, SHA-256, and size after enforcing the D15 32 MiB ceiling and expectations."""
+    """Return immutable bytes, SHA-256, and size after enforcing the model-I/O 32 MiB ceiling and expectations."""
 
     if not isinstance(payload, (bytes, bytearray, memoryview)):
         _deny("DENIED_MODEL_IO_PAYLOAD_TYPE", "payload", "payload must be bytes-like")
@@ -177,7 +173,7 @@ def validate_occurrence_shape(
     *,
     previous_delivery_state: str | None = None,
 ) -> None:
-    """Enforce the exact D15 direction, boundary, format, state, and transition matrix."""
+    """Enforce the exact model-I/O direction, boundary, format, state, and transition matrix."""
 
     if direction == "outbound" and boundary_kind in OUTBOUND_BOUNDARIES and payload_format == "sdk-json-v1":
         if previous_delivery_state is None and delivery_state == "prepared":
@@ -202,153 +198,6 @@ def validate_occurrence_shape(
         return
     _deny("DENIED_MODEL_IO_TRANSITION", "delivery_state", "invalid occurrence shape or state transition")
 
-
-def scan_model_io_invariants(conn: Any, *, limit: int = 8) -> dict[str, Any]:
-    """Read and verify D15 bytes, event identity/order, transitions, and revision references on one connection."""
-
-    from ..schemas.validator import validate_model_io_event_body
-
-    violations: list[dict[str, str]] = []
-
-    def fault(code: str, *, model_io_id: Any = None, event_id: Any = None) -> None:
-        """Append one payload-free invariant fault to the bounded sample ledger."""
-
-        item = {"code": code}
-        if model_io_id is not None:
-            item["model_io_id"] = str(model_io_id)
-        if event_id is not None:
-            item["event_id"] = str(event_id)
-        violations.append(item)
-
-    rows = [
-        dict(zip(MODEL_IO_ENTRY_COLUMNS, row, strict=True))
-        for row in conn.execute(
-            f"SELECT {MODEL_IO_ENTRY_SELECT} FROM model_io_entries "
-            "WHERE EXISTS (SELECT 1 FROM agent_runs WHERE id = model_io_entries.agent_run_id AND is_test = 0) "
-            "ORDER BY id"
-        ).fetchall()
-    ]
-    by_id = {row["id"]: row for row in rows}
-    session_ids = {row[0] for row in conn.execute("SELECT id FROM agent_sessions WHERE is_test = 0").fetchall()}
-    run_sessions = {
-        row[0]: row[1]
-        for row in conn.execute("SELECT id,session_id FROM agent_runs WHERE is_test = 0").fetchall()
-    }
-    events = conn.execute(
-        "SELECT id,agent_run_id,sequence_no,correlation_id,marker,source_event_id,created_at,body FROM agent_events "
-        "WHERE event_kind = 'model_io' "
-        "AND EXISTS (SELECT 1 FROM agent_runs WHERE id = agent_events.agent_run_id AND is_test = 0) "
-        "ORDER BY agent_run_id,sequence_no,id"
-    ).fetchall()
-    by_correlation: dict[Any, list[tuple[Any, ...]]] = {}
-    for event in events:
-        by_correlation.setdefault(event[3], []).append(event)
-        if event[3] not in by_id:
-            fault("orphan_event_correlation", event_id=event[0])
-
-    for row in rows:
-        model_io_id = row["id"]
-        if row["session_id"] not in session_ids:
-            fault("session_reference", model_io_id=model_io_id)
-        if run_sessions.get(row["agent_run_id"]) != row["session_id"]:
-            fault("run_session_reference", model_io_id=model_io_id)
-        payload = row["payload"]
-        if not isinstance(payload, (bytes, bytearray, memoryview)):
-            fault("payload_not_blob", model_io_id=model_io_id)
-        else:
-            exact = bytes(payload)
-            if len(exact) != row["payload_bytes"]:
-                fault("payload_bytes_mismatch", model_io_id=model_io_id)
-            if hashlib.sha256(exact).hexdigest() != row["payload_sha256"]:
-                fault("payload_sha256_mismatch", model_io_id=model_io_id)
-        if row["direction"] == "outbound":
-            previous_for_current = {
-                "prepared": None,
-                "accepted": "prepared",
-                "committed": "accepted",
-                "uncertain": "prepared",
-            }.get(row["delivery_state"], "invalid")
-        elif row["direction"] == "inbound":
-            previous_for_current = None if row["delivery_state"] == "committed" else "invalid"
-        else:
-            previous_for_current = None if row["delivery_state"] == "recorded" else "invalid"
-        try:
-            validate_occurrence_shape(
-                row["direction"], row["boundary_kind"], row["payload_format"], row["delivery_state"],
-                previous_delivery_state=previous_for_current,  # type: ignore[arg-type]
-            )
-        except KaizenDenied:
-            fault("row_shape_invalid", model_io_id=model_io_id)
-
-        correlated = by_correlation.get(model_io_id, [])
-        if not correlated or correlated[0][0] != row["created_event_id"]:
-            fault("creation_event_identity", model_io_id=model_io_id)
-            continue
-        last_state: str | None = None
-        conditional: dict[str, Any] | None = None
-        for index, event in enumerate(correlated):
-            event_id, event_run_id, _sequence, correlation_id, marker, source_event_id, created_at, raw_body = event
-            try:
-                body = validate_model_io_event_body(raw_body)
-            except KaizenDenied:
-                fault("event_body_invalid", model_io_id=model_io_id, event_id=event_id)
-                continue
-            if event_run_id != row["agent_run_id"] or correlation_id != model_io_id or marker != "point":
-                fault("event_correlation_identity", model_io_id=model_io_id, event_id=event_id)
-            if index == 0 and source_event_id != event_source("create", row["agent_run_id"], row["source_event_id"]):
-                fault("creation_event_identity", model_io_id=model_io_id, event_id=event_id)
-            if index == 0 and created_at != row["created_at"]:
-                fault("creation_event_identity", model_io_id=model_io_id, event_id=event_id)
-            transition_prefix = "model_io:transition:"
-            if index > 0 and (
-                not isinstance(source_event_id, str)
-                or len(source_event_id) != len(transition_prefix) + 64
-                or not source_event_id.startswith(transition_prefix)
-                or any(char not in "0123456789abcdef" for char in source_event_id[len(transition_prefix):])
-            ):
-                fault("transition_event_identity", model_io_id=model_io_id, event_id=event_id)
-            if body["model_io_id"] != model_io_id:
-                fault("event_body_identity", model_io_id=model_io_id, event_id=event_id)
-            for key in ("direction", "boundary_kind", "payload_bytes", "payload_sha256"):
-                if body[key] != row[key]:
-                    fault("event_metadata_changed", model_io_id=model_io_id, event_id=event_id)
-                    break
-            current_conditional = {key: value for key, value in body.items() if key not in _INVARIANT_BASE_KEYS}
-            if conditional is None:
-                conditional = current_conditional
-            elif current_conditional != conditional:
-                fault("event_metadata_changed", model_io_id=model_io_id, event_id=event_id)
-            if index == 0:
-                if body["previous_delivery_state"] is not None:
-                    fault("creation_previous_state", model_io_id=model_io_id, event_id=event_id)
-            elif body["previous_delivery_state"] != last_state:
-                fault("transition_chain", model_io_id=model_io_id, event_id=event_id)
-            last_state = body["delivery_state"]
-        if last_state != row["delivery_state"]:
-            fault("latest_state_mismatch", model_io_id=model_io_id)
-        conditional = conditional or {}
-        if row["boundary_kind"] == "query_configuration" \
-                and conditional.get("context_sha256") != row["payload_sha256"]:
-            fault("context_sha256_mismatch", model_io_id=model_io_id)
-        revised = conditional.get("revises_model_io_id")
-        if revised is not None and (revised not in by_id or by_id[revised]["session_id"] != row["session_id"]):
-            fault("revises_reference", model_io_id=model_io_id)
-        selected = conditional.get("source_revision_id")
-        selected_row = by_id.get(selected)
-        if selected is not None and (
-            selected_row is None
-            or selected_row["session_id"] != row["session_id"]
-            or (selected_row["direction"], selected_row["boundary_kind"], selected_row["delivery_state"])
-            != ("internal", "revision", "recorded")
-        ):
-            fault("source_revision_reference", model_io_id=model_io_id)
-    return {
-        "invariant": "model_io_integrity",
-        "violations": len(violations),
-        "rows_checked": len(rows),
-        "events_checked": len(events),
-        "sample": violations[:limit],
-    }
 
 
 def chunk_payload(payload: bytes | bytearray | memoryview, transfer_id: str) -> list[dict[str, Any]]:
@@ -415,7 +264,7 @@ def assemble_chunks(chunks: Iterable[dict[str, Any]]) -> dict[str, Any]:
         except (binascii.Error, ValueError) as error:
             raise KaizenDenied(
                 "DENIED_MODEL_IO_CHUNK_FORMAT",
-                {"field": "data_b64", "reason": "invalid base64", "required_action": "reject the transfer"},
+                {"field": "data_b64", "reason": word('runtime.orchestration.answer.invalid_base64'), "required_action": word('runtime.orchestration.required_action.reject_transfer')},
                 exit_code=2,
             ) from error
         expected_length = CHUNK_BYTES if index < len(frames) - 1 else declared_bytes - index * CHUNK_BYTES

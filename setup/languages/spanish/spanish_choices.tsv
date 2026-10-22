@@ -1,0 +1,10 @@
+# kaizen-language-pack {"kind":"language_pack","language":"spanish","schema_version":1,"role":"messages"}
+choice.confirm.long	si
+choice.confirm.short	s
+choice.confirm_accent.long	sí
+choice.extension.copy	copia
+choice.extension.link	enlace
+choice.mode.external	externo
+choice.mode.managed	administrado
+choice.mode.skip	omitir
+choice.selection.all	todos

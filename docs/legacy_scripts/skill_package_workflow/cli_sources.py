@@ -31,10 +31,14 @@ from skill_package_prompt_base import (
     subprocess,
     sys,
     wintypes,
+    Path,
+    argparse,
 )
 from skill_package_prompt_support import (
     RUN_DEFAULTS,
     SourceEntry,
+    RunEntry,
+    SessionEntry,
 )
 CLI_RUN_FIELD_MAP = OrderedDict(
     (
@@ -220,7 +224,7 @@ def emit_cli_output(settings: OrderedDict[str, str], output: str, args: argparse
     if getattr(args, "output", None):
         path = resolve_local_path(args.output)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(rendered + "\n", encoding="utf-8")
+        path.write_text(rendered + "\n", encoding="utf-8", newline="\n")
         print(f"Wrote output: {path}")
     print(rendered)
 
@@ -232,7 +236,7 @@ def save_cli_backup(settings: OrderedDict[str, str], output: str, run: RunEntry)
     folder = resolve_local_path(settings["backup_folder"])
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / backup_filename(run)
-    path.write_text(clipboard_payload(output) + "\n", encoding="utf-8")
+    path.write_text(clipboard_payload(output) + "\n", encoding="utf-8", newline="\n")
     print(f"Saved prompt backup: {path}")
     return path
 
@@ -351,7 +355,7 @@ def save_prompt_backup(settings: OrderedDict[str, str], prompt_text_value: str, 
         print("\nBackup skipped.")
         return None
     path = folder / backup_filename(run)
-    path.write_text(prompt_text_value + "\n", encoding="utf-8")
+    path.write_text(prompt_text_value + "\n", encoding="utf-8", newline="\n")
     print(f"Saved prompt backup: {path}")
     return path
 

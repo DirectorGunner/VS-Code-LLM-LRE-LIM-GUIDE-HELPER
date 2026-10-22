@@ -1,12 +1,17 @@
-"""Managed local ComfyUI runtime control (Y6).
+"""Managed local ComfyUI runtime control, served by `manage runtime start|stop|reconcile`.
 
-``provision`` NEVER installs: it validates the runtime and emits the exact installer command
-(the owner runs installers). ``start``/``stop`` manage a detached local server process with a
-pidfile under ``AI/runtime/comfyui/``; ``doctor`` composes the ``runtime_profile`` recorded on runs.
-No C-drive writes: state lives under the repo, the runtime under ``$DEVROOT``.
+``provision`` NEVER installs: it validates the runtime and emits the exact installer command, and
+the owner runs installers. ``start`` and ``stop`` manage a detached local server process with a
+pidfile under ``runtime/comfyui/``. ``doctor`` composes the ``runtime_profile`` recorded on runs.
+No C-drive writes: state lives under the repo and the runtime under ``$DEVROOT``.
+
+Every entry point takes one payload mapping.
 """
 
 from __future__ import annotations
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import command, word
 
 import json
 import os
@@ -20,21 +25,45 @@ from typing import Any
 from .comfyui import _PROBE_TIMEOUT, _endpoint, _timeout_arg, probe
 from .db import now
 from .denials import KaizenDenied
-from .paths import AI_ROOT, REPO_ROOT, repo_relative
+from .model_roots import download_cache_environment
+from .paths import RUNTIME_ROOT, TOOL_ROOT, shown_error, shown_path, stored_path
 
-_STATE_DIR = AI_ROOT / "runtime" / "comfyui"
+_STATE_DIR = RUNTIME_ROOT / "comfyui"
 _PIDFILE = _STATE_DIR / "runtime.json"
 _ACTIONS = ("status", "provision", "start", "stop", "doctor")
 
 
 def _runtime_home() -> Path:
-    return Path(os.environ.get("KAIZEN_COMFYUI_HOME") or REPO_ROOT.parent / "ComfyUI")
+    """The ComfyUI install: KAIZEN_COMFYUI_HOME, which must lie inside $DEVROOT or $KAIZEN, else $DEVROOT/ComfyUI.
+
+    No folder stands in for an undeclared DEVROOT, and the override alone opens no other folder.
+    """
+    declared = os.environ.get("DEVROOT", "").strip()
+    devroot = Path(declared).expanduser().resolve() if declared else None
+    override = os.environ.get("KAIZEN_COMFYUI_HOME", "").strip()
+    if override:
+        home = Path(override).expanduser().resolve()
+        if not any(home == root or root in home.parents for root in (devroot, TOOL_ROOT) if root is not None):
+            raise KaizenDenied(
+                "DENIED_RUNTIME_HOME_OUTSIDE_ROOTS",
+                {"field": "KAIZEN_COMFYUI_HOME", "roots": ["DEVROOT", "KAIZEN"],
+                 "required_action": word('core.manage.comfy.home_inside')},
+                exit_code=2,
+            )
+        return home
+    if devroot is None:
+        raise KaizenDenied(
+            "DENIED_DEVROOT_UNDECLARED",
+            {"required_action": word('core.manage.comfy.devroot_required')},
+            exit_code=2,
+        )
+    return devroot / "ComfyUI"
 
 
 def _venv_dir(home: Path) -> Path:
-    """ComfyUI venv location. KAIZEN_COMFYUI_VENV overrides the default ``<home>/.venv`` so the venv
+    """ComfyUI venv location. COMFYUI_VENV overrides the default ``<home>/.venv`` so the venv
     can live under a custom root (e.g. $DEVROOT/Python/venvs/comfyui) to match a venv layout."""
-    override = os.environ.get("KAIZEN_COMFYUI_VENV")
+    override = os.environ.get("COMFYUI_VENV")
     return Path(override) if override else home / ".venv"
 
 
@@ -42,11 +71,11 @@ def _venv_python(home: Path) -> Path:
     return _venv_dir(home) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def _runtime_endpoint(args: Any) -> tuple[str, str, int]:
+def _runtime_endpoint(payload: dict[str, Any]) -> tuple[str, str, int]:
     """Return the exact managed listen host, probe URL, and port for a loopback endpoint."""
     import urllib.parse
 
-    parsed = urllib.parse.urlparse(_endpoint(args))
+    parsed = urllib.parse.urlparse(_endpoint(payload))
     host = parsed.hostname or "127.0.0.1"
     listen_host = "127.0.0.1" if host == "localhost" else host
     port = parsed.port or 8188
@@ -54,7 +83,7 @@ def _runtime_endpoint(args: Any) -> tuple[str, str, int]:
     return listen_host, f"http://{display_host}:{port}", port
 
 
-def _pid_alive(pid: int | None) -> bool:
+def _pid_alive(pid: Any) -> bool:
     """Non-destructive existence check. On Windows os.kill(pid, 0) would TerminateProcess,
     so use OpenProcess instead; on POSIX signal 0 is a safe probe."""
     try:
@@ -92,14 +121,14 @@ def _read_pidfile() -> dict[str, Any] | None:
 
 def _write_pidfile(data: dict[str, Any]) -> None:
     _STATE_DIR.mkdir(parents=True, exist_ok=True)
-    _PIDFILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    _PIDFILE.write_text(json_text(data, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def _probe_if_reachable(endpoint: str, probe_timeout: float = _PROBE_TIMEOUT) -> dict[str, Any] | None:
     """Return system stats when reachable, else ``None`` without masking the caller's deadline."""
     try:
         return probe(endpoint, timeout=probe_timeout)
-    except Exception:  # noqa: BLE001 -- unreachable is a valid, non-fatal status signal
+    except Exception:  # noqa: BLE001 (unreachable is a valid, non-fatal status signal)
         return None
 
 
@@ -114,25 +143,24 @@ def _missing_denial(home: Path) -> KaizenDenied:
     return KaizenDenied(
         "DENIED_RUNTIME_MISSING",
         {
-            "runtime_home": str(home),
+            "runtime_home": shown_path(home),
             "required_action": (
-                "owner runs: setup\\install-comfyui.ps1 -Gpu (or bash setup/install-comfyui.sh --gpu); "
-                "RTX 5080 (Blackwell) needs a cu128+ torch wheel -- verify the installer's CUDA index"
+                word('core.manage.comfy.install_required')
             ),
         },
         exit_code=1,
     )
 
 
-def runtime_status(args: Any) -> dict[str, Any]:
+def runtime_status(payload: dict[str, Any]) -> dict[str, Any]:
     """Report managed runtime installation, pidfile, endpoint, and reachability without mutation."""
     home = _runtime_home()
-    _listen_host, endpoint, _port_number = _runtime_endpoint(args)
+    _listen_host, endpoint, _port_number = _runtime_endpoint(payload)
     return {
         "status": "OK",
         "action": "status",
-        "runtime_home": str(home),
-        "venv_dir": str(_venv_dir(home)),
+        "runtime_home": shown_path(home),
+        "venv_dir": shown_path(_venv_dir(home)),
         "main_py": (home / "main.py").is_file(),
         "venv_python": _venv_python(home).is_file(),
         "pidfile": _read_pidfile(),
@@ -141,25 +169,26 @@ def runtime_status(args: Any) -> dict[str, Any]:
     }
 
 
-def runtime_provision(args: Any) -> dict[str, Any]:
+def runtime_provision(payload: dict[str, Any]) -> dict[str, Any]:
     """Validate the managed runtime layout; never download or install anything."""
     home = _runtime_home()
     if (home / "main.py").is_file() and _venv_python(home).is_file():
-        return {"status": "OK", "action": "provision", "provisioned": True, "runtime_home": str(home)}
+        return {"status": "OK", "action": "provision", "provisioned": True, "runtime_home": shown_path(home)}
     raise _missing_denial(home)
 
 
-def runtime_start(args: Any) -> dict[str, Any]:
+def runtime_start(payload: dict[str, Any]) -> dict[str, Any]:
     """Start one detached loopback process, record its pid/log, and verify readiness by deadline."""
     home = _runtime_home()
     if not ((home / "main.py").is_file() and _venv_python(home).is_file()):
         raise _missing_denial(home)
     existing = _read_pidfile()
-    listen_host, endpoint, port = _runtime_endpoint(args)
+    listen_host, endpoint, port = _runtime_endpoint(payload)
     if existing and _pid_alive(existing.get("pid")):
         raise KaizenDenied(
             "DENIED_RUNTIME_ALREADY_RUNNING",
-            {"pid": existing.get("pid"), "endpoint": endpoint, "required_action": "use Y6 --action stop first"},
+            {"pid": existing.get("pid"), "endpoint": endpoint,
+             "required_action": word('core.manage.comfy.stop_first', command_stop=command("manage", "runtime", "stop"))},
             exit_code=2,
         )
     _STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -168,7 +197,9 @@ def runtime_start(args: Any) -> dict[str, Any]:
     pycache = _STATE_DIR / "pycache"
     for directory in (temporary, cache, pycache):
         directory.mkdir(parents=True, exist_ok=True)
-    child_env = dict(os.environ)
+    # Downloads go to the declared model root, not into this runtime's cache: weights are
+    # durable model assets, and a second multi-gigabyte copy under runtime/ is waste.
+    child_env = download_cache_environment()
     child_env.update({
         "TEMP": str(temporary),
         "TMP": str(temporary),
@@ -176,7 +207,6 @@ def runtime_start(args: Any) -> dict[str, Any]:
         "SQLITE_TMPDIR": str(temporary),
         "XDG_CACHE_HOME": str(cache),
         "TORCH_HOME": str(cache / "torch"),
-        "HF_HOME": str(cache / "huggingface"),
         "PYTHONPYCACHEPREFIX": str(pycache),
     })
     _prune_logs(keep=9)
@@ -191,12 +221,12 @@ def runtime_start(args: Any) -> dict[str, Any]:
             [str(_venv_python(home)), "main.py", "--port", str(port), "--listen", listen_host],
             cwd=str(home), env=child_env, stdout=log, stderr=subprocess.STDOUT, creationflags=flags,
         )
-    _write_pidfile({"pid": proc.pid, "port": port, "started_at": now(), "log": repo_relative(log_path)})
-    deadline = time.monotonic() + _timeout_arg(args, "timeout", 120.0)
+    _write_pidfile({"pid": proc.pid, "port": port, "started_at": now(), "log": stored_path(log_path)})
+    deadline = time.monotonic() + _timeout_arg(payload, "timeout", 120.0)
     while time.monotonic() < deadline:
         stats = _probe_if_reachable(
             endpoint,
-            probe_timeout=min(_timeout_arg(args, "probe_timeout", _PROBE_TIMEOUT), max(0.1, deadline - time.monotonic())),
+            probe_timeout=min(_timeout_arg(payload, "probe_timeout", _PROBE_TIMEOUT), max(0.1, deadline - time.monotonic())),
         )
         if stats is not None:
             system = stats.get("system", {}) if isinstance(stats, dict) else {}
@@ -206,7 +236,7 @@ def runtime_start(args: Any) -> dict[str, Any]:
                 "pid": proc.pid,
                 "port": port,
                 "endpoint": endpoint,
-                "log": repo_relative(log_path),
+                "log": stored_path(log_path),
                 "comfyui_version": system.get("comfyui_version"),
             }
         time.sleep(1.0)
@@ -219,17 +249,18 @@ def runtime_start(args: Any) -> dict[str, Any]:
     _PIDFILE.unlink(missing_ok=True)
     raise KaizenDenied(
         "DENIED_RUN_TIMEOUT",
-        {"log": repo_relative(log_path), "required_action": "raise --timeout or inspect the server log"},
+        {"log": stored_path(log_path),
+         "required_action": word('core.manage.comfy.timeout_or_log', field_timeout=word("field.timeout"))},
         exit_code=1,
     )
 
 
-def runtime_stop(args: Any) -> dict[str, Any]:
+def runtime_stop(payload: dict[str, Any]) -> dict[str, Any]:
     """Signal the pidfile process and report stopped only after process death is observed."""
     data = _read_pidfile()
     if data is None:
-        return {"status": "OK", "action": "stop", "stopped": False, "reason": "no pidfile"}
-    pid = data.get("pid")
+        return {"status": "OK", "action": "stop", "stopped": False, "reason": word('runtime.core.answer.no_pidfile')}
+    pid: Any = data.get("pid")
     if not _pid_alive(pid):
         _PIDFILE.unlink(missing_ok=True)
         return {"status": "OK", "action": "stop", "stopped": False, "stale_pidfile_removed": True}
@@ -237,7 +268,7 @@ def runtime_stop(args: Any) -> dict[str, Any]:
         os.kill(int(pid), signal.SIGTERM)  # Windows: maps to TerminateProcess
     except OSError as error:
         _PIDFILE.unlink(missing_ok=True)
-        return {"status": "OK", "action": "stop", "stopped": False, "reason": str(error), "stale_pidfile_removed": True}
+        return {"status": "OK", "action": "stop", "stopped": False, "reason": shown_error(error), "stale_pidfile_removed": True}
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if not _pid_alive(pid):
@@ -246,7 +277,7 @@ def runtime_stop(args: Any) -> dict[str, Any]:
     if _pid_alive(pid):
         raise KaizenDenied(
             "DENIED_RUNTIME_STOP_TIMEOUT",
-            {"pid": pid, "required_action": "inspect the process and retry stop; pidfile was retained"},
+            {"pid": pid, "required_action": word('core.manage.comfy.stop_timeout')},
             exit_code=1,
         )
     _PIDFILE.unlink(missing_ok=True)
@@ -263,7 +294,7 @@ def _torch_report(home: Path) -> dict[str, Any]:
             capture_output=True, text=True, timeout=120,
         )
     except Exception as error:  # noqa: BLE001
-        return {"torch_version": None, "cuda": None, "torch_error": str(error)}
+        return {"torch_version": None, "cuda": None, "torch_error": shown_error(error)}
     if proc.returncode != 0:
         return {"torch_version": None, "cuda": None, "torch_error": (proc.stderr or "").strip()[:300]}
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
@@ -272,11 +303,11 @@ def _torch_report(home: Path) -> dict[str, Any]:
     return {"torch_version": version, "cuda": cuda}
 
 
-def runtime_doctor(args: Any) -> dict[str, Any]:
+def runtime_doctor(payload: dict[str, Any]) -> dict[str, Any]:
     """Probe the managed runtime and report ComfyUI, Python, Torch, CUDA, GPU, and disk metadata."""
     home = _runtime_home()
-    _listen_host, endpoint, _port_number = _runtime_endpoint(args)
-    stats = probe(endpoint, timeout=_timeout_arg(args, "probe_timeout", _PROBE_TIMEOUT))
+    _listen_host, endpoint, _port_number = _runtime_endpoint(payload)
+    stats = probe(endpoint, timeout=_timeout_arg(payload, "probe_timeout", _PROBE_TIMEOUT))
     system = stats.get("system", {}) if isinstance(stats, dict) else {}
     devices = stats.get("devices", []) if isinstance(stats, dict) else []
     torch = _torch_report(home)
@@ -291,7 +322,7 @@ def runtime_doctor(args: Any) -> dict[str, Any]:
     return {
         "status": "OK",
         "action": "doctor",
-        "runtime_home": str(home),
+        "runtime_home": shown_path(home),
         "endpoint": endpoint,
         "comfyui_version": system.get("comfyui_version"),
         "python_version": system.get("python_version"),
@@ -313,13 +344,14 @@ _DISPATCH = {
 }
 
 
-def comfy_runtime(args: Any) -> dict[str, Any]:
-    """Y6: manage the managed local ComfyUI runtime (bare Y6 defaults to status)."""
-    action = (getattr(args, "action", None) or "status").lower()
+def comfy_runtime(payload: dict[str, Any]) -> dict[str, Any]:
+    """Control the managed local ComfyUI runtime. An absent action reads status."""
+    action = str(payload.get("action") or "status").lower()
     if action not in _ACTIONS:
         raise KaizenDenied(
             "DENIED_ACTION_UNKNOWN",
-            {"action": action, "allowed": list(_ACTIONS), "required_action": "resubmit with --action from the allowed list"},
+            {"action": action, "allowed": list(_ACTIONS),
+             "required_action": word('runtime.core.required_action.resubmit_action_allowed_list')},
             exit_code=2,
         )
-    return _DISPATCH[action](args)
+    return _DISPATCH[action](payload)

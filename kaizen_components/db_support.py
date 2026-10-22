@@ -1,4 +1,4 @@
-"""Provide Kaizen database connections, schema lifecycle, bounded retries, integrity checks, backups, and exports."""
+"""Provide Kaizen database connections, schema lifecycle, bounded retries, integrity checks, and backups."""
 
 from __future__ import annotations
 
@@ -19,30 +19,15 @@ from .db_schema import (
     ADDITIVE_INDEX_SQL,
     DDL,
     INDEXES,
-    LEGACY_TEST_GUARD_SQL,
     MIGRATION_ID,
     REFERENCES,
     SCHEMA_VERSION,
     schema_manifest,
 )
-from .code_audit_migration import (
-    migrate_inventory_revision_schema,
-    migrate_reranker_full_context_schema,
-)
 from .denials import KaizenDenied
 from .hashing import file_sha256, utc_text_hash
-from .paths import DB_PATH, DB_ROOT, MANIFEST_ROOT, repo_relative
+from .paths import BACKUP_ROOT, DB_PATH, DB_ROOT
 from .vector_registry import seed_default_corpora
-
-_PROVIDER_IO_COLUMNS = (
-    "id", "created_at", "session_id", "agent_run_id", "created_event_id", "projected_event_id",
-    "ingress_event_id", "transport_id", "provider", "vendor_session_root_id", "vendor_thread_id",
-    "vendor_turn_id", "source_event_id", "source_sequence", "source_timestamp", "capture_kind",
-    "visibility", "display_text", "supersedes_provider_io_id", "payload_format", "payload",
-    "payload_sha256", "payload_bytes",
-)
-_PROVIDER_IO_LEGACY_TABLE = "provider_io_entries_pre_neutral_hook"
-
 
 def _public_value(name: str, default: Any) -> Any:
     public_module = sys.modules.get("kaizen_components.db")

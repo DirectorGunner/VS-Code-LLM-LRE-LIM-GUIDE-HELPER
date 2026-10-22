@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Sequence, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..local_llm_support import (
     CANONICAL_TOOL_NAMES,
     DENIED_ATTACHMENT_INVALID,
@@ -17,6 +20,7 @@ from ..local_llm_support import (
     LocalModelIOBinder,
     Mapping,
     Path,
+    ToolSpec,
     _CANONICAL_TOOL_PROMPT,
     _IMAGE_MAX_BYTES,
     _IMAGE_MAX_COUNT,
@@ -33,15 +37,21 @@ from ..local_llm_support import (
     uuid,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters import ApprovalBrokerCallback, MutationGuard
+    from kaizen_components.orchestration.adapters.local_llm_shared import LocalLLMAdapterShared
+else:
+    LocalLLMAdapterShared = object
 
-class LocalLLMAdapterSessionPart:
-    """A local model as a governed EngineAdapter (§A.1) with Kaizen owning the whole loop.
 
-    Collaborators are injected (codex.CodexAdapter parity): ``chat_provider`` (the "engine" -- a
+class LocalLLMAdapterSessionPart(LocalLLMAdapterShared):
+    """A local model as a governed EngineAdapter with Kaizen owning the whole loop.
+
+    Collaborators are injected (codex.CodexAdapter parity): ``chat_provider`` (the "engine", a
     callable, NOT a child process; default built lazily by :func:`default_chat_provider`), ``tools``
     (the trusted registry; default :func:`build_default_tools` needs a workspace root, so with no tools
-    injected the registry is empty and every intent is unknown-tool), ``recorder`` (callable(event_dict)
-    -- tests capture in-memory; NO hard-wired DB writes), ``logger`` (default stderr; stdout stays
+    injected the registry is empty and every intent is unknown-tool), ``recorder`` (callable(event_dict),,
+    tests capture in-memory; NO hard-wired DB writes), ``logger`` (default stderr; stdout stays
     pristine), ``clock``, and ``id_factory`` (deterministic ids in tests). Records use
     ``agent_type='other'`` (no native session type).
     """
@@ -61,6 +71,7 @@ class LocalLLMAdapterSessionPart:
         max_turns: int = 8,
         approval_timeout: float = 30.0,
         workspace_root: str | Path | None = None,
+        data_root: str | Path | None = None,
         tool_spawner: Callable[..., children.OwnedChild] | None = None,
         gateway_factory: Callable[..., Any] | None = None,
         apply_recovery_callback_factory: Callable[
@@ -71,6 +82,7 @@ class LocalLLMAdapterSessionPart:
         transport_id: str | None = None,
         backend_flags: Mapping[str, bool] | None = None,
         reasoning_effort: str | None = None,
+        machine_rules_context: str = "",
     ) -> None:
         """Configure bounded turns/history, approval timing, tool/gateway seams, and workspace authority."""
         target_identity = LOCAL_PROVIDER_TARGETS.get(provider_target_id or "")
@@ -81,7 +93,7 @@ class LocalLLMAdapterSessionPart:
         ):
             raise LocalLLMAdapterError(
                 "DENIED_PROVIDER_TARGET_MISMATCH",
-                required_action="construct the adapter with one exact Ollama or llama.cpp target/transport pair",
+                required_action=word('runtime.orchestration.adapters.required_action.construct_adapter_exact_ollama'),
             )
         self.policy_engine = policy_engine
         self._chat_provider = chat_provider
@@ -95,6 +107,9 @@ class LocalLLMAdapterSessionPart:
         self._max_turns = max_turns
         self._approval_timeout = approval_timeout
         self._workspace_root = Path(os.path.abspath(workspace_root)) if workspace_root is not None else None
+        # The project data root whose runtime folder holds the tool gateway's process home; the source
+        # workspace never gains one.
+        self._data_root = Path(os.path.abspath(data_root)) if data_root is not None else None
         self._tool_spawner = tool_spawner or children.spawn_owned
         self._gateway_factory = gateway_factory
         self._apply_recovery_callback_factory = apply_recovery_callback_factory
@@ -104,7 +119,7 @@ class LocalLLMAdapterSessionPart:
         self._gateway_mode = self._workspace_root is not None and tools is None
         if backend_flags is None:
             # Compatibility for direct/injected adapters; production Supervisor construction always
-            # supplies the exact selected-model flags frozen by ARC-046.
+            # supplies the exact selected-model flags frozen by EXT-241.
             self._backend_flags = {
                 "completion": True,
                 "thinking": False,
@@ -115,7 +130,7 @@ class LocalLLMAdapterSessionPart:
                 or any(type(backend_flags[name]) is not bool for name in LOCAL_BACKEND_FLAGS):
             raise LocalLLMAdapterError(
                 DENIED_MODEL_CAPABILITY_UNAVAILABLE,
-                required_action="refresh model capabilities and select the exact model again",
+                required_action=word('runtime.orchestration.adapters.required_action.refresh_model_capabilities_select'),
             )
         else:
             self._backend_flags = {name: backend_flags[name] for name in LOCAL_BACKEND_FLAGS}
@@ -128,9 +143,12 @@ class LocalLLMAdapterSessionPart:
             raise LocalLLMAdapterError(
                 DENIED_MODEL_CAPABILITY_UNAVAILABLE,
                 capability="thinking",
-                required_action="select a thinking-capable model or omit reasoning effort",
+                required_action=word('runtime.orchestration.adapters.required_action.select_thinking_capable_model'),
             )
         self._reasoning_effort = reasoning_effort
+        if not isinstance(machine_rules_context, str):
+            raise ValueError("machine_rules_context must be the published machine instruction string")
+        self._machine_rules_context = machine_rules_context
         self._gateway: Any = None
         self._gateway_failure: dict[str, Any] | None = None
         self._mutation_guard: MutationGuard | None = None
@@ -143,9 +161,9 @@ class LocalLLMAdapterSessionPart:
 
         # Session/epoch/turn state. Span bookkeeping is touched by the loop thread (start_turn) AND by
         # kill()/interrupt() off another thread, so a lock guards it and open/close emission is
-        # IDEMPOTENT (dedupe via the *_opened / *_closed sets) -- kill() vs the loop-thread's own later
+        # IDEMPOTENT (dedupe via the *_opened / *_closed sets), kill() vs the loop-thread's own later
         # close is a race, and either may fire the terminal marker first (codex.py parity).
-        self.session_id: str | None = None       # bound C1 session id (for record_ask), if any
+        self.session_id: str | None = None       # bound Kaizen session id (for record_ask), if any
         self.session_cwd: str | None = None
         self.current_epoch = 0
         self._span_lock = threading.RLock()
@@ -159,7 +177,7 @@ class LocalLLMAdapterSessionPart:
         self._steer_lock = threading.Lock()
         self._steer_queue: deque[str] = deque()
         self._interrupt = threading.Event()
-        # F5 acceptance/clear race: the supervisor opens the gate at turn reservation; an interrupt
+        # Interrupt acceptance/clear race: the supervisor opens the gate at turn reservation; an interrupt
         # accepted while the reserved turn has not reached start_turn yet is recorded pending so it
         # survives the per-turn hygiene clear (or is settled truthfully on a pre-launch rollback).
         self._interrupt_gate_open = False
@@ -168,7 +186,7 @@ class LocalLLMAdapterSessionPart:
         self._opened = False
         self._closed = False
 
-        # H2 logical-conversation memory. Only accepted user messages and COMPLETE final assistant
+        # Logical-conversation memory. Only accepted user messages and COMPLETE final assistant
         # messages survive into later turns; transient JSON/tool-loop chatter is scoped to its turn.
         self._history_lock = threading.RLock()
         self._history: list[dict[str, str]] = []
@@ -183,7 +201,7 @@ class LocalLLMAdapterSessionPart:
             if self._history:
                 raise LocalLLMAdapterError(
                     DENIED_SESSION_NOT_IDLE,
-                    required_action="seed_history only seeds a fresh adapter before its first turn",
+                    required_action=word('runtime.orchestration.adapters.required_action.seed_history_seeds_fresh'),
                 )
             self._history = [
                 {"role": str(m.get("role", "")), "content": str(m.get("content", ""))}
@@ -197,8 +215,8 @@ class LocalLLMAdapterSessionPart:
 
     def capabilities(self) -> dict[str, Any]:
         """Static capability report. No vendor binary exists, so there is NO version gate (contrast
-        codex): the shims name what Kaizen simulates -- resume none, steer inject-next-iteration,
-        subagent kaizen-simulated -- and sandbox_mode is ``none-kaizen-gated`` (the policy chokepoint is
+        codex): the shims name what Kaizen simulates (resume none, steer inject-next-iteration,
+        subagent kaizen-simulated) and sandbox_mode is ``none-kaizen-gated`` (the policy chokepoint is
         the only gate; no OS/vendor sandbox is involved)."""
         return {
             "engine": self._engine,
@@ -222,14 +240,14 @@ class LocalLLMAdapterSessionPart:
     # --- lifecycle -----------------------------------------------------------------------------
 
     def start_session(self, cwd: str | None = None, profile: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """Open a Kaizen-owned session (no vendor handshake -- there is no child). Records the cwd for
+        """Open a Kaizen-owned session (no vendor handshake, there is no child). Records the cwd for
         RequestedAction.raw['cwd'] on later tool gates and emits a ``session open`` event carrying
-        ``agent_type='other'`` (§A.1: local models have no native session type)."""
+        ``agent_type='other'`` (local models have no native session type)."""
         with self._span_lock:
             if self._killed or self._closed:
                 raise LocalLLMAdapterError(
                     DENIED_CLOSED,
-                    required_action="a closed local-LLM adapter cannot be reopened; build a fresh adapter",
+                    required_action=word('runtime.orchestration.adapters.required_action.closed_local_llm_adapter'),
                 )
             self.session_cwd = cwd
             self._opened = True
@@ -262,7 +280,7 @@ class LocalLLMAdapterSessionPart:
         return result
 
     def open(self, profile: Mapping[str, Any], policy_snapshot: Any) -> Mapping[str, Any]:
-        """Open the logical adapter without submitting a prompt (the frozen H2 contract).
+        """Open the logical adapter without submitting a prompt (the frozen turn contract).
 
         The immutable snapshot replaces any constructor-time policy engine and supplies the canonical
         workspace cwd. This is a pure local handshake: the provider is still resolved lazily by the first
@@ -280,7 +298,7 @@ class LocalLLMAdapterSessionPart:
                 raise LocalLLMAdapterError(
                     "DENIED_PROVIDER_TARGET_MISMATCH",
                     field=field,
-                    required_action="start a new conversation after the local provider target changes",
+                    required_action=word('runtime.orchestration.adapters.required_action.start_new_conversation_local'),
                 )
         supplied_flags = profile.get("backend_flags")
         if supplied_flags is not None and (
@@ -289,7 +307,7 @@ class LocalLLMAdapterSessionPart:
         ):
             raise LocalLLMAdapterError(
                 DENIED_MODEL_CAPABILITY_UNAVAILABLE,
-                required_action="start a new conversation after the selected model capabilities change",
+                required_action=word('runtime.orchestration.adapters.required_action.start_new_conversation_selected'),
             )
         if profile.get("model") is not None:
             self._model = str(profile["model"])
@@ -298,7 +316,7 @@ class LocalLLMAdapterSessionPart:
             if self._gateway is None:
                 raise LocalLLMAdapterError(
                     DENIED_TOOL_GATEWAY_UNAVAILABLE,
-                    required_action="repair the provider-neutral tool gateway before opening this conversation",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_provider_neutral_tool'),
                 )
         cwd = getattr(policy_snapshot, "workspace_root", None)
         return self.start_session(cwd=str(cwd) if cwd else None, profile=profile)
@@ -325,6 +343,7 @@ class LocalLLMAdapterSessionPart:
                 else self.policy_engine
             return ToolGateway(
                 self._workspace_root,
+                data_root=self._data_root,
                 decide=lambda action, epoch: authority.decide(action, current_epoch=epoch),
                 approval_broker=lambda request: self._approval_broker_cb(request)
                 if self._approval_broker_cb is not None else {
@@ -336,7 +355,7 @@ class LocalLLMAdapterSessionPart:
                 if self._mutation_guard is not None else {
                     "status": "DENIED",
                     "code": "DENIED_WORKSPACE_RECOVERY_REQUIRED",
-                    "required_action": "bind the daemon writer lease before mutation",
+                    "required_action": word('runtime.orchestration.adapters.required_action.bind_daemon_writer_lease'),
                 },
                 proposal_executor=public_api.WorkspaceProposalExecutor(
                     self._workspace_root,
@@ -349,8 +368,8 @@ class LocalLLMAdapterSessionPart:
             return None
 
     def bind_session(self, session_id: str | None) -> None:
-        """Bind a C1 ``agent_sessions`` id so ``ask`` decisions persist via the engine's record_ask
-        (codex.bind_session parity). Optional -- when unbound, an ask still surfaces through on_approval
+        """Bind a ``kaizen_agent_sessions`` id so ``ask`` decisions persist via the engine's record_ask
+        (codex.bind_session parity). Optional, when unbound, an ask still surfaces through on_approval
         but is not DB-persisted here."""
         self.session_id = session_id
 
@@ -360,13 +379,13 @@ class LocalLLMAdapterSessionPart:
         if not self._backend_flags["vision"]:
             raise LocalLLMAdapterError(
                 DENIED_ATTACHMENT_UNSUPPORTED,
-                required_action="select a model whose exact backend flags include vision",
+                required_action=word('runtime.orchestration.adapters.required_action.select_model_exact_backend_flags'),
             )
         if not isinstance(content, bytes) or not content or len(content) > _IMAGE_MAX_BYTES \
                 or media_type not in _IMAGE_MEDIA_TYPES:
             raise LocalLLMAdapterError(
                 DENIED_ATTACHMENT_INVALID,
-                required_action="use a PNG, JPEG, WebP, or GIF image no larger than 4 MiB",
+                required_action=word('runtime.orchestration.adapters.required_action.use_png_jpeg_webp'),
             )
         digest = hashlib.sha256(content).hexdigest()
         encoded = base64.b64encode(content).decode("ascii")
@@ -431,13 +450,19 @@ class LocalLLMAdapterSessionPart:
         *,
         provider_io_store: Any | None = None,
     ) -> None:
-        """Bind the D15 store/run authority pair (conversation_service.bind_model_io seam).
+        """Bind the model-I/O store/run authority pair (conversation_service.bind_model_io seam).
 
         Once bound, every turn persists its canonical query configuration, provider requests, and
         normalized completed responses through :class:`LocalModelIOBinder`; targeted Ollama and
         llama.cpp raw occurrences use ProviderIO before display, parsing, or reuse.
         The session id resolves lazily because bind_session may run after this binding.
+
+        An identity-only binding (store None) leaves the durable
+        journal unbound; turns run without exchange persistence.
         """
+        if store is None:
+            self._model_io = None
+            return
         self._model_io = LocalModelIOBinder(
             store,
             agent_run_id=agent_run_id,
@@ -454,14 +479,14 @@ class LocalLLMAdapterSessionPart:
         raise LocalLLMAdapterError(
             DENIED_NO_RESUME,
             engine=self._engine,
-            required_action="local-LLM sessions are not resumable; start a fresh session",
+            required_action=word('runtime.orchestration.adapters.required_action.local_llm_sessions_resumable'),
         )
 
-    # --- system prompt (OUR trusted registry only -- never model text) -------------------------
+    # --- system prompt (OUR trusted registry only, never model text) -------------------------
 
     def _system_prompt(self) -> str:
-        """Build the SYSTEM prompt from OUR trusted tool registry + the wire rules. Only registry strings
-        we own (tool names, verbs, arg hints, summaries) are interpolated here -- NEVER any model output.
+        """Build the SYSTEM prompt from the trusted tool registry, wire rules and frozen published machine context.
+        Model output never supplies these instruction sources.
         The wire contract: reply with EXACTLY ONE JSON object, either a tool call or a final answer."""
         lines = [
             "You are a tool-using agent governed by Kaizen. On each turn reply with EXACTLY ONE JSON "
@@ -480,7 +505,9 @@ class LocalLLMAdapterSessionPart:
                 lines.append(f"- {spec.name} (verb={spec.verb}; args: {hint}): {spec.summary}")
         else:
             lines.append("- (no tools available; reply with a final answer)")
-        return "\n".join(lines)
+        prompt = "\n".join(lines)
+        if self._machine_rules_context:
+            prompt += "\n\nMachine instructions\n\n" + self._machine_rules_context
+        return prompt
 
     # --- turn loop -----------------------------------------------------------------------------
-

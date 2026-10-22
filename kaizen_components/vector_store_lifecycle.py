@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from typing import Any, Callable, Iterator
 
 from .denials import KaizenDenied
+from .paths import shown_error
 
 
 Send = Callable[..., dict[str, Any]]
@@ -22,7 +23,7 @@ Retire = Callable[[str, list[str]], dict[str, Any]]
 
 def funnel_is_live(corpus_id: str, *, send: Send) -> bool:
     """Return whether the published funnel answers and agrees with its identity."""
-    from .vector_funnel import FUNNEL_PROTOCOL, TOKEN_NAME, identity_agrees, read_identity
+    from .vector_funnel import TOKEN_NAME, identity_agrees, read_identity
     from .vector_registry import funnel_runtime_dir
 
     runtime_dir = funnel_runtime_dir(corpus_id)
@@ -33,7 +34,7 @@ def funnel_is_live(corpus_id: str, *, send: Send) -> bool:
     if response.get("status") != "OK":
         return False
     identity = read_identity(runtime_dir)
-    if identity is None or response.get("protocol") != FUNNEL_PROTOCOL:
+    if identity is None:
         return True
     try:
         token = (runtime_dir / TOKEN_NAME).read_text(encoding="utf-8").strip()
@@ -48,7 +49,7 @@ def request_shutdown(corpus_id: str, nonce: str | None, *, send: Send) -> dict[s
     try:
         return send(corpus_id, "shutdown", args, timeout=5.0)
     except (ConnectionError, OSError) as error:
-        return {"status": "ERROR", "code": "VECTOR_FUNNEL_NOT_LISTENING", "error": str(error)[:200]}
+        return {"status": "ERROR", "code": "VECTOR_FUNNEL_NOT_LISTENING", "error": shown_error(error)[:200]}
 
 
 def registry_funnel_cleared(corpus_id: str) -> bool | None:
@@ -57,7 +58,7 @@ def registry_funnel_cleared(corpus_id: str) -> bool | None:
 
     try:
         return corpus_row(corpus_id).get("funnel_pid") is None
-    except Exception:  # noqa: BLE001 -- an unreadable registry is unknown, not cleanup failure
+    except Exception:  # noqa: BLE001 (an unreadable registry is unknown, not cleanup failure)
         return None
 
 
@@ -86,9 +87,10 @@ def retire_owned_funnel(
                        "incumbent_pid": identity.get("pid")})
         return record
 
+    raw_pid = identity.get("pid")
     try:
-        pid = int(identity.get("pid"))
-    except (TypeError, ValueError):
+        pid = int(raw_pid) if isinstance(raw_pid, (int, str)) else None
+    except ValueError:
         pid = None
     nonce = str(identity.get("nonce") or "")
     record.update({"started": True, "pid": pid, "nonce": nonce})
@@ -144,6 +146,6 @@ def funnel_lifecycle(
         spawn_ledger.reset(token)
         try:
             record.update(retire(corpus_id, starts))
-        except Exception as error:  # noqa: BLE001 -- never mask the caller's own outcome
+        except Exception as error:  # noqa: BLE001 (never mask the caller's own outcome)
             record.update({"starts": list(starts), "shutdown": "error",
-                           "error": f"{type(error).__name__}: {error}"[:300]})
+                           "error": f"{type(error).__name__}: {shown_error(error)}"[:300]})

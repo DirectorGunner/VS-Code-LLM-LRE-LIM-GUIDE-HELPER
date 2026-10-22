@@ -20,6 +20,9 @@ from parallax_prompt_support import (
     PROMPT_TEMPLATE,
     TILEABLE_BY_LAYER,
     replace,
+    HistoryEntry,
+    OrderedDict,
+    PillowStatus,
 )
 def matte_prompt_instruction(matte: str) -> str:
     """Describe the selected matte or transparency requirement for the prompt."""

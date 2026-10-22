@@ -1,0 +1,272 @@
+# `tests/records`
+
+[Up: `tests`](../tests.md) · [Codebase wiki](../CODEBASE_WIKI.md)
+
+No package docstring says what this folder is for.
+
+## Files
+
+- `README.md`
+- `catalogue_validation_support.py`: Shared helpers of the catalogue validation tests: the failure the validator raises and a merged validation call.
+- `delegation_conversion_fixture.py`: Converted delegation packets and the receipt that holds their original rows, for the delegation tests.
+- `design_spec_fixture.py`: Test-prefixed record and run-owned file fixture for specification package checks.
+- `import_fixture.py`: Synthetic transcript sources over isolated test-prefixed import tables.
+- `instruction_source_fixture.py`: Exact storage shape used only to exercise captured-source retirement.
+- `records_fixture.py`: Isolated record handlers backed exclusively by test-prefixed in-memory tables.
+- `rehash_fixture.py`: The scratch control database the rehash tests run on, and the names they share.
+- `test_adapter_messages.py`: Public adapter guidance changes language while canonical data and private arguments remain exact.
+- `test_allocation_messages.py`: Allocation failures preserve canonical ownership and selected-language wire snapshots.
+- `test_annotation_proximity.py`: Annotation retrieval: an anchor naming no existing task, plan, or goal is an invalid work-axis position, whatever its prefix, an existing position lists its levels, and a search without a query lists every current note in creation order.
+- `test_answers.py`: Answer provenance: who answered and the session turn, on the record and the scope answer leaves; and a question asked of a goal, a program and a research record, answered against each record's content hash.
+- `test_application_selection.py`: Existing Scope answers authorize only the exact authored item and document inputs.
+- `test_approvals.py`: Explicit decisions, stale revisions, preserved history, answer retries, and the owner_completes switch per record type: false completes an implemented record outright, true requires the owner's recorded approval against the current revision.
+- `test_audit_errors.py`: Audit errors localize at human boundaries without changing canonical evidence or running audits.
+- `test_authored_workflow.py`: Independent golden bytes across draft, return, publication, disclosure and sync.
+- `test_backend_messages.py`: Advisory backend human denials preserve canonical wire and opaque provider evidence.
+- `test_batch_abandon_revise.py`: Focused checks for --batch on adapt task abandon and scope task revise: an abandon batch abandons each line's task with its reason and stops at a refused line, and a revise batch is read once from a TASK_REVISION_&lt;stamp>.jsonl file directly in the work folder of the plan that holds every line's task, refused for tasks of two plans, a used file, or a file in another folder, while a batch refused at its first line leaves its file unused.
+- `test_blocker_evaluations.py`: Exact blocker investigation bindings, immutable evidence, and atomic resolution.
+- `test_blocker_purge.py`: A blocker is a purge target in its own right: the plan selects the named blocker with its events, leaves the task revision it stops and every other blocker alone, and the apply deletes exactly those rows with the append-only guard of blocker_event suspended and recreated.
+- `test_bootstrap_language.py`: Configuration diagnostics localize without recursion, mutations or changed admission.
+- `test_bootstrap_messages.py`: Bootstrap human wording changes without altering approval callbacks or doctrine bytes.
+- `test_bootstrap_sync.py`: manage bootstrap sync: plan reports the sections and a confirmation hash without writing, apply records one immutable generation on that hash or on an owner Scope answer carrying the selection block and then refreshes the outputs, and search and return serve the generations.
+- `test_boundary_messages.py`: Shared remedies localize without changing data or hiding startup path denials.
+- `test_campaign_cli.py`: Human campaign aliases preserve domain arguments and canonical output without campaign work.
+- `test_campaign_groups.py`: Campaign grouping over immutable synthetic provider transcripts and real test-table DDL.
+- `test_campaign_helpers.py`: Helper display ownership preserves marker, root and mocked lock behavior.
+- `test_campaign_messages.py`: Campaign human displays preserve canonical exception and retained evidence contracts.
+- `test_campaign_validation.py`: Campaign refusal displays preserve canonical evidence, validation and rollback behavior.
+- `test_capability_store_language.py`: Public snapshot diagnostics preserve database evidence and opaque identifiers.
+- `test_catalogue_metadata.py`: Catalogue metadata checks: every formatted consumer matches its declared fields and every English key has one owner.
+- `test_catalogue_validation.py`: Catalogue admission, executable Unicode matching, and formatted-consumer metadata.
+- `test_cited_files.py`: The one writer of the artifacts table: cited_file and cited_files read each cited path before any write and refuse a malformed, oversized, outside, missing, changed or repeated citation, and record_file keeps one row per path, sha256 and kind.
+- `test_claude_import.py`: Claude transcript identity, incremental projection, and searchable event preservation.
+- `test_claude_structure.py`: Observed Claude structural variants preserve explicit content and metadata projections.
+- `test_code_classification.py`: Classification ownership stays outside canonical dataclass fields and audit evidence.
+- `test_code_relocations.py`: Focused checks for the codebase lint's relocations.
+- `test_codex_channel.py`: A Codex adapter that never opened has no app-server channel, so every request refuses with the open it needs.
+- `test_codex_import.py`: Synthetic Codex identity, relationships, content, and compaction regressions.
+- `test_codex_structure.py`: Regressions for Codex field shapes observed in authorized source snapshots.
+- `test_completion.py`: Atomic completion and rollback checks.
+- `test_completion_language.py`: Translated completion questions preserve latest-question, revision and owner approval checks.
+- `test_control_language.py`: Negotiated human responses execute once and leave canonical clients and contexts intact.
+- `test_control_storage.py`: Public control projection preserves source denials and captured durable operation inputs.
+- `test_core_recovery.py`: Core recovery prose is bilingual while opaque diagnostics and lifecycle behavior stay exact.
+- `test_create_leaves.py`: Focused checks that each scope create leaf requires exactly the fields its help marks required, accepts every field its help declares, and answers each caller error with a typed denial naming its required_action.
+- `test_daemon_availability.py`: Fresh availability display preserves snapshot bytes, cache identity and provider gates.
+- `test_daemon_language.py`: Localized daemon syntax preserves canonical transport without starting a runtime.
+- `test_daemon_profiles.py`: Profile remedies localize while canonical capabilities and safety gates remain intact.
+- `test_daemon_requests.py`: Fresh daemon remedies localize without changing request or storage contracts.
+- `test_daemon_sessions.py`: Daemon lifecycle wording changes preserve admission, receipts and cleanup boundaries.
+- `test_database_language.py`: Database recovery wording preserves admission, retry and canonical diagnostic behavior.
+- `test_delegation.py`: Delegation preparation pins record revisions and supplies complete conditional routes.
+- `test_delegation_check.py`: Advisory delegation verification binds preserved sources, exact results, and checked evidence.
+- `test_delegation_conversion.py`: The delegation conversion receipt serves its original rows, bounds their evidence, and refuses any tampering.
+- `test_delegation_purge.py`: Request ownership drives purge closure without erasing retained conversion evidence.
+- `test_delegation_reads.py`: Delegation results preserve request identities and reads expose honest integrity facts.
+- `test_delegation_surface.py`: Delegation leaf declarations route every read/write and publish specification inputs.
+- `test_denial_display.py`: Typed denial display preserves canonical payloads, custom fields and explicit ownership.
+- `test_design_specs.py`: Specification admission, source pinning, file identity and recovery checks.
+- `test_design_specs_reconcile.py`: Real reconcile dispatch and initializer with test-prefixed schema introspection.
+- `test_design_specs_recovery.py`: Competing writers, commit uncertainty and interrupted specification installation.
+- `test_discovery_language.py`: Discovery language changes preserve canonical warnings, scan guards and opaque diagnostics.
+- `test_doctrine_authoring.py`: Fresh authoring remedies localize without database, source publication or stored-text effects.
+- `test_doctrine_authoring_schema.py`: Exact text, immutable history and namespace separation in managed test tables.
+- `test_document_moves.py`: Approved file renames and complete cross-document moves retain original bytes and identities.
+- `test_draft_check.py`: Focused checks for the draft check: every rule names its line, key and fix, a clean draft answers no problem, every target that cannot be right is named in promote order against the plan's ready tasks, and an English pack file asks for its Spanish partner.
+- `test_draft_promote.py`: Focused checks for scope plan draft_promote: a new plan is created from its draft in promote order with the owner's approval recorded, a plan's draft inserts each line's task after its anchor, promote refuses an empty draft, a draft with problems and a new plan without approval or its initialize file, and a refused line stops the promote with the draft holding exactly the lines still to promote.
+- `test_draft_verbs.py`: Focused checks for the scope plan draft_ verbs: they are leaves of the plan area and no draft area exists, add appends a keyed line and the same fields sent again keep one line, insert places a line after its anchor, revise, remove and move change one line by its key, task text past its limit is refused before the draft is written, a broken hand-written line survives every rewrite, show writes the review page in promote order, fix repairs carriage returns, a byte order mark and missing keys, and every answer ends with the draft's state line.
+- `test_endpoint_probe.py`: Focused checks for the endpoint probe's model list.
+- `test_engine_messages.py`: Bilingual engine producers preserve evidence and guard every destructive dependency.
+- `test_error_display.py`: Owned exception display preserves canonical data and opaque captures across languages.
+- `test_evidence_domains.py`: Retained evidence stays readable while research receipts enforce exact domain ownership.
+- `test_evidence_language.py`: Evidence recovery is bilingual while citations, lifecycle states and receipt content stay exact.
+- `test_evidence_receipts.py`: Typed receipts record cited evidence files, keep private evidence, and hold consumer boundaries.
+- `test_evidence_surface.py`: Evidence commands preserve domain bindings through parsing, loading, dispatch and help.
+- `test_fleet_messages.py`: Local fleet recovery checks use fake stores and observations without fleet state or services.
+- `test_generated_report_routes.py`: Report ownership, preserved report filters and isolated reference generation.
+- `test_generation_messages.py`: Generation recovery display keeps canonical snapshots and publication effects unchanged.
+- `test_generation_prune.py`: Configuration pruning retains the newest recorded generation and its settings.
+- `test_goal_work.py`: A goal lists the plans, programs and research records its work consists of: each id is validated at write and carried in the revision digest, implement refuses while a listed record is ready, a revision of the goal, of a listed record, or of work under that record returns the goal to ready unless the goal is abandoned, and a goal's abandonment abandons nothing under it.
+- `test_gotcha_permission.py`: The owner's permission gate on the SAVMI runner: a GOTCHA is created or revised only after an explicit affirmative is read from standard input, every other answer refuses with the denial and writes nothing, a payload the writer cannot admit is refused without asking, and the leaves around the gate read no standard input at all.
+- `test_graph_invariant_language.py`: Graph corruption diagnostics retain assertion semantics and canonical evidence.
+- `test_graph_language.py`: Graph human errors project owned text; graph evidence and all effects remain canonical.
+- `test_guard_language.py`: Deferred guard translations preserve native refusals, canonical evidence and cleanup order.
+- `test_harness_status.py`: The harness status: counts by default, each section expanded to id and title by name.
+- `test_hash_language.py`: Public text admission translates display without changing canonical validation evidence.
+- `test_help_colors.py`: Selector colors preserve every help page's plain layout and terminal fallbacks.
+- `test_import_integrity.py`: Registered identity, atomic reconciliation and final audit hashes.
+- `test_import_reads.py`: Synthetic retrieval checks over test-prefixed provider tables.
+- `test_import_schema.py`: Provider schema convergence, relationship integrity, and replay acceptance.
+- `test_installer_bash.py`: Bounded Bash parser/render fixtures; no installer body is executed.
+- `test_installer_catalogue.py`: Native setup data contracts, without running installers or native hosts.
+- `test_installer_cmd.py`: CMD data rendering fixtures only; installers, registry writes and elevation never run.
+- `test_installer_powershell.py`: PowerShell 5.1 pure language and parameter fixtures; policy restrictions are respected.
+- `test_instruction_preservation.py`: Operating-instruction preservation captures exact rows and files without changing enforcement.
+- `test_instruction_retirement.py`: Captured source retirement preserves data, behavior and resumable cleanup.
+- `test_intake.py`: Structured intake rollback, replay, fidelity, admission, and bounded retrieval.
+- `test_intake_evidence.py`: Exact source selections retain research ownership without assigning semantic verdicts.
+- `test_intake_parser.py`: Synthetic transcript/frame validation, fidelity, determinism, and containment checks.
+- `test_intake_store.py`: Structured package fidelity, immutable replay, source checks and temporal retrieval.
+- `test_integrity_messages.py`: Public integrity errors translate without changing retained bytes or effect guards.
+- `test_item_authoring.py`: Typed edits preserve exact authored fields and reject stale or conflicting writes.
+- `test_item_drafts.py`: Individual exact drafts retain history while published selections remain stable.
+- `test_item_integrity.py`: Independent integrity claims distinguish authored content, metadata and lineage.
+- `test_item_layout.py`: Complete placement maps preserve identities through rotations, ordering and moves.
+- `test_item_queries.py`: Publication defaults, literal phrases and exact historical revision retrieval.
+- `test_item_sync.py`: Sync keeps every original byte and independently drafts valid supplied items.
+- `test_json_text.py`: The JSON writer writes every character as itself: json_text keeps accents, dashes and braces, write_json puts the document in a file as UTF-8 with LF line ends and a final newline, and print_json escapes only on a stream whose encoding cannot carry a character.
+- `test_lab_cases.py`: Lab-owned cases preserve advisory judging and do not create learning or blocker records.
+- `test_lane_messages.py`: Worker budget recovery text retains canonical records while fresh human actions follow the active pack.
+- `test_language_choices.py`: Closed-value localization preserves domain authority and free-form user data.
+- `test_language_inventory.py`: Filesystem-driven language discovery grows without registrations or code execution.
+- `test_language_metadata.py`: Inert language declarations have canonical, format-aware identities.
+- `test_language_output.py`: Human labels localize while JSON envelopes and user content remain stable.
+- `test_language_packs.py`: Language packages preserve English coverage and translate the command surface.
+- `test_language_pools.py`: Language texts pooled by owner: a broken pack falls back per key, warns, and never refuses a command.
+- `test_language_references.py`: Language-owned CLI references preserve sibling trees and refuse unsafe output paths.
+- `test_launch_messages.py`: Launcher display ownership preserves canonical exceptions, evidence and native decisions.
+- `test_launcher_console.py`: Private launch consoles preserve their proof grammar under a Spanish public CLI.
+- `test_lesson_records.py`: The lesson pipeline in order: a LEARNING files the observed problem with write-once evidence, a root cause with the files that prove it, each named by its repository path, promotes it into a LEARNED, the LEARNED is promoted into a GOTCHA, and the status read projects the GOTCHAs.
+- `test_lint_record.py`: Focused checks for the lint record: a lint of a path or paths records each checked file's hash, finding count and time, path beside paths is refused, and adapt task complete completes a run task on a code file only on a clean lint of the file as it stands since the task was created, while kaizen.py and a document pass unchecked.
+- `test_machine_messages.py`: Machine doctrine messages preserve captured policy and native-effect boundaries.
+- `test_machine_publication.py`: Machine publication stays inside the installation and refuses identity/configuration drift.
+- `test_machine_rule_runtime.py`: Only matching published machine revisions enter the local model context.
+- `test_manage_help.py`: Progressive Manage help keeps noun discovery separate from executable leaf guidance.
+- `test_manage_languages_map.py`: Language-map generation preserves prior output and keeps help free of writes.
+- `test_model_catalog_language.py`: Model catalogue display translates explicit ownership while preserving snapshot evidence.
+- `test_model_monitor_stop.py`: The monitor's emergency stop ends only the GPU processes it listed, each proven through the handle that ends it.
+- `test_model_root_language.py`: Model-root denials localize without changing authority or asset identity.
+- `test_monitor_messages.py`: Public probe display is bilingual while snapshots and private callers remain canonical.
+- `test_neutral_language.py`: Real neutral-record refusal paths keep canonical evidence and translate owned display.
+- `test_operation_messages.py`: Operational guidance translates while retained evidence and opaque inputs remain canonical.
+- `test_pack_data.py`: Feature language data is validated without executing feature packages or data.
+- `test_path_language.py`: Path failures retain canonical evidence and containment while human output localizes.
+- `test_payload_display.py`: Owned result messages translate only at human boundaries; evidence serialization stays exact.
+- `test_pii_language.py`: Optional PII failures localize owned recovery and preserve provider evidence.
+- `test_plan_abandon.py`: Focused checks for plan states: abandoning a plan abandons each ready task of its current revision stamped with the plan's id and leaves the others as they were, a revision of the plan returns exactly the tasks its abandonment stamped and resumes at the first of them, a task abandoned on its own returns only through its own revision, and each state move refuses what the state forbids.
+- `test_plan_design_specs.py`: Plan/research bindings persist exact imported identity across revision operations.
+- `test_plan_doctrine_ids.py`: Plan and research records name the published rules and definitions they follow: creation refuses without one, revision replaces the list through JSON or the flag form, and reads return the stored ids as stored.
+- `test_plan_read_memory.py`: A plan read verifies its tasks from the tasks table: the read builds one member per task and no history of task sets, and a task whose stored digest no longer matches its revision is not hidden by a valid plan head.
+- `test_plan_revision_archive.py`: The plan revision archive authenticates its rows, keeps archived hashes and chains verifying, and guards its purge.
+- `test_plan_states.py`: Derived plan and program states: progressing, implemented, and abandoned follow the tasks and members, revisions return records by the published rule, and every reader and writer serves the progressing state.
+- `test_plan_types.py`: Focused checks for plan types through their leaves: `scope research` creates, revises, searches and returns a research record and `adapt research` completes, abandons and resumes it; each area admits only records of its own type; no payload names a type; a state move keeps the record's revision, and a revision returns a completed record to progressing.
+- `test_plan_work_files.py`: Plan work folders: initialization allocates the folder and its row, and every plan, task list, and task request is read from a fixed-name file inside the plan's folder, checked, used once, and recorded in the ledger.
+- `test_planning_language_messages.py`: Planning remedies change language while record and approval identities stay canonical.
+- `test_portable_publication.py`: An unrelated project publishes and imports while staging stays beneath the data root's runtime folder, never in the project.
+- `test_program_abandon.py`: Program abandonment cascades and a revision returns exactly what it stamped: `adapt program abandon` abandons the program, each ready or progressing member and each such member's ready tasks in one transaction, stamping each with the program's id and leaving a member or task abandoned earlier as it was; a revision of the program returns only what its abandonment stamped; a task added under an abandoned plan returns the plan to progressing, and an abandoned program admits no new member; a group with an abandoned member is refused to discover; and help states the cascade.
+- `test_program_order.py`: Program order from position: execution_order is assigned from list position on every program write and refused as an input, a plan or research record created into a group joins its program as the last member, `scope program reorder` moves the members and refuses a set change, every program revision keeps its own manifest, and `adapt program discover` lists the group in the program's order.
+- `test_projection_messages.py`: Source projection refusals translate without changing analytical or hash results.
+- `test_provider_messages.py`: Owned provider refusals preserve discovery identity and opaque diagnostics.
+- `test_publication_cutover.py`: Mixed corpus and template change together through exact authorization and recoverable files.
+- `test_publication_engine.py`: Real fixture files and managed receipts survive interrupted promotion and restoration.
+- `test_publication_journal.py`: Stable publication requests, recoverable progress and transaction rollback.
+- `test_publication_messages.py`: Publication refusal language preserves selected revisions, journal hashes and effect ordering.
+- `test_publication_recovery.py`: Each publication boundary stages from the journal and converges after a fresh invocation.
+- `test_published_generation.py`: Only completed exact generations serve; history and newer drafts remain distinct.
+- `test_published_import.py`: Fresh installations retain exact source identities and disclose unavailable ancestry.
+- `test_purges.py`: A GOTCHA purge deletes the named GOTCHAs whole with their revisions and session attachments, and leaves the LEARNED and LEARNING beneath them as they are.
+- `test_reads.py`: Ungated query-only reads and honest integrity reporting.
+- `test_record_messages.py`: Record guidance changes language without altering stored or machine identities.
+- `test_record_modules.py`: Focused catalog, blocker, and help checks for extracted records responsibilities.
+- `test_recovery_messages.py`: Recovery display recipes leave validation, retained evidence and native errors canonical.
+- `test_rehash.py`: Scope rehash on a scratch control database under the run's fixture root.
+- `test_reprose_settings_language.py`: Settings display translates explicit ownership while retaining canonical errors and safeguards.
+- `test_restore_display.py`: Restore display ownership preserves canonical recovery records and confirmation hashes.
+- `test_restore_language.py`: Restore guidance localizes while confirmation evidence and recovery guards stay exact.
+- `test_retained_messages.py`: Retained-row integrity errors localize through the public graph denial without storage effects.
+- `test_retry_display.py`: Transaction retry exhaustion preserves owned display and canonical diagnostic evidence.
+- `test_reviewer_errors.py`: Reviewer configuration errors localize without model calls or changes to canonical review evidence.
+- `test_rollback_messages.py`: Fresh rollback display preserves native decisions, canonical evidence and opaque callbacks.
+- `test_rule_deletion.py`: A rules application deletes a published rule: the document is published without it, every row of the entity leaves the database in the publication's transaction with the delete guards recreated, the generation snapshot names it nowhere and its display id is free; the selection refuses a deletion that is malformed, unpublished, still listed, outside the rewritten documents or referenced by another published item.
+- `test_rules_surface.py`: Public rule/definition leaves parse, preserve inputs and dispatch shared services.
+- `test_run_completion.py`: Focused checks for the run check of adapt task complete: a run task on a test module under tests/ completes only on that module's test_timing row measured at or after the task was created, and every other run task passes unchecked.
+- `test_runtime_language_messages.py`: Runtime wording changes language without changing canonical data or bootstrap imports.
+- `test_schema_document.py`: docs/DB_SCHEMA_KAIZEN.md is a projection of the declarations: every table the DDL creates is a heading, every declared reference is a row, the stamp carries the DDL hash, and a written rendering reports no drift.
+- `test_schema_language.py`: Record schema recovery changes language without rewriting machine fields or upstream errors.
+- `test_session_campaign_storage.py`: Campaign evidence relocation and continued imports over isolated provider tables.
+- `test_session_intake.py`: Session intake human projections preserve source values, wire fields and evidence.
+- `test_session_lifecycle.py`: Fresh lifecycle refusals own their display while stored and wire values stay canonical.
+- `test_session_messages.py`: Session runtime guidance localizes without changing evidence or transaction ownership.
+- `test_setup_python_language.py`: Setup language presentation preserves canonical data and mocked mutation boundaries.
+- `test_shared_residual.py`: Shared refusal text translates without changing annotation or search filter behavior.
+- `test_situation_delegations.py`: Open delegations follow all descendants without returning source prose.
+- `test_situation_report.py`: The situation report: position from record states, nested down the hierarchy, with blockers and lessons.
+- `test_skill_core_language.py`: Fresh skill refusals translate without changing plans, canonical evidence or effects.
+- `test_skill_links.py`: Skill validation is folder links alone: package content never fails a skill, and a broken or wrong link does.
+- `test_skill_metadata.py`: Portable metadata and topic-derived catalog behavior.
+- `test_source_language.py`: Source admission uses localized guidance without changing source records.
+- `test_source_messages.py`: Source parsing display preserves document bytes, canonical denial fields and custom maps.
+- `test_source_migration.py`: Migration candidates preserve raw body spans and leave durable guidance unchanged.
+- `test_source_sync.py`: A configured source's current spans record as exact drafts chained to each head and publish through preserve without a file write.
+- `test_source_workflow.py`: Archive and source workflow display preserves canonical content and admission behavior.
+- `test_spanish_language.py`: Real Spanish packs, executable surface parity and bounded reference language selection.
+- `test_spec_backup.py`: Exact bundle backup and restore over test-prefixed, run-owned database snapshots.
+- `test_specification_language.py`: Specification denials translate without changing generated or registered packet content.
+- `test_startup_pools.py`: Every command starts with the command grammar and the shared top level, never another engine or the test data.
+- `test_targets.py`: Focused explicit target and independent-plan regression checks.
+- `test_task_actions.py`: Structured task actions: the seven actions and their targets, the target walk, the baselines, the completion check, the refreshed baselines of later tasks, and the recycle move of a delete task.
+- `test_task_batch.py`: Focused checks for adapt task complete --batch: every line of a batch file is checked before any is applied, each line completes its task through the same code a single completion runs, the batch stops at the first refused line and answers what was written, the refusal and the lines not attempted in the form they were written, a repeated line answers unchanged, and a Spanish line and answer translate.
+- `test_task_delete.py`: `scope task delete`: a ready task leaves the tasks table with its revisions and the tasks after it move up one place, each keeping its number, while the plan keeps its revision; a completed or abandoned task is refused toward `adapt task abandon`, and a task a blocker names keeps its rows.
+- `test_task_order.py`: Focused checks for task numbers and task order: a plan runs its tasks in the order they are created, each task keeps the number it was created with for life, neither is an input, `scope plan task_reorder` moves named ready tasks after a named task or first while the plan keeps its revision, moves and deletes raise the plan's order_version so a paged listing refuses a stale cursor, and a moved plan resumes and verifies in its new order.
+- `test_task_revise.py`: `scope task revise` then `adapt task complete`: the completion closes the revised task without a revision, a revision of a completed or abandoned task returns it to ready, and a stale task or plan revision is refused without a write.
+- `test_task_search_status.py`: Focused checks for adapt task search --status: a plan's tasks of one state come back in their order, the limit counts only tasks of that state, a Spanish state word selects the same tasks, and a state outside the domain is refused.
+- `test_template_authority.py`: Template authority refusals translate without changing guards or retained evidence.
+- `test_template_validation.py`: Template refusal display preserves source authority, validation and opaque diagnostics.
+- `test_terminal_answers.py`: Without --output_json a success answer prints every field: the message first, the status word, then each other field as field: value in answer order, an object one level indented, a list by its length and one line per item, and nothing is cut.
+- `test_test_run_targets.py`: Focused checks for verify test run with targets: several targets run in one call, each in its own runner process with its own result and its modules' seconds recorded, a failure leaves the rest running and the answer FAILED, an unregistered target refuses the call before any runs, and target beside targets, an empty list or a blank entry is refused.
+- `test_test_timing.py`: A module's runtime class follows its last recorded run time both ways, a lane run leaves its verbose modules out and records each printed time, and the verbose target runs only the verbose modules.
+- `test_text_limits.py`: Configured field limits govern writes, schemas and revisions without a second text cap.
+- `test_title_target_limits.py`: Record titles and a task's target and destination meet their own configuration.toml limits.
+- `test_transaction_cleanup.py`: Import cleanup executes under the writer lock on callback and commit failure.
+- `test_transcript_display.py`: Transcript display preserves source evidence and artifact behavior without network or disk writes.
+- `test_translated_payloads.py`: Translated payload keys keep domain validation and opaque data intact.
+- `test_unanswered_questions.py`: Open-question snapshots, terminal pagination, and exclusive report exports.
+- `test_vector_build_language.py`: Public vector build/prune guidance preserves canonical storage and wire values.
+- `test_vector_funnel_language.py`: Explicit funnel receipts localize human denials without changing canonical IPC.
+- `test_vector_runtime.py`: Vector model failure presentation uses fake modules and retains canonical model evidence.
+- `test_vector_selection.py`: Vector selection human messages preserve canonical configuration and snapshot identities.
+- `test_work_allocation_prune.py`: manage database prune --abandoned_work removes recorded work allocations whose folders hold no file, and nothing else.
+
+## Calls into other folders, as caller and callee pairs
+
+- [`kaizen_components`](../kaizen_components.md): 933
+- [`kaizen_components/savmi/catalogue`](../kaizen_components/savmi/catalogue.md): 890
+- [`kaizen_components/doctrine`](../kaizen_components/doctrine.md): 368
+- [`kaizen_components/scope`](../kaizen_components/scope.md): 278
+- [`kaizen_components/manage`](../kaizen_components/manage.md): 225
+- [`kaizen_components/savmi`](../kaizen_components/savmi.md): 214
+- [`kaizen_components/adapt`](../kaizen_components/adapt.md): 168
+- [`kaizen_components/session_import`](../kaizen_components/session_import.md): 91
+- [`kaizen_components/design_specs`](../kaizen_components/design_specs.md): 66
+- [`kaizen_components/verify`](../kaizen_components/verify.md): 64
+- [`kaizen_components/reprose_engine/controllers`](../kaizen_components/reprose_engine/controllers.md): 57
+- [`kaizen_components/code_vectors`](../kaizen_components/code_vectors.md): 33
+- [`kaizen_components/orchestration`](../kaizen_components/orchestration.md): 33
+- [`kaizen_components/reprose_engine/campaign`](../kaizen_components/reprose_engine/campaign.md): 33
+- [`tests`](../tests.md): 31
+- [`kaizen_components/reprose_engine`](../kaizen_components/reprose_engine.md): 29
+- [`kaizen_components/verify/code_audit`](../kaizen_components/verify/code_audit.md): 29
+- [`kaizen_components/db_recovery`](../kaizen_components/db_recovery.md): 26
+- [`kaizen_components/skill_management`](../kaizen_components/skill_management.md): 26
+- [`kaizen_components/orchestration/supervision`](../kaizen_components/orchestration/supervision.md): 25
+- [`kaizen_components/improve`](../kaizen_components/improve.md): 23
+- [`kaizen_components/reprose_engine/classification`](../kaizen_components/reprose_engine/classification.md): 20
+- [`kaizen_components/reprose_engine/monitor`](../kaizen_components/reprose_engine/monitor.md): 19
+- [`kaizen_components/transcriptor`](../kaizen_components/transcriptor.md): 19
+- [`kaizen_components/graph/knowledge`](../kaizen_components/graph/knowledge.md): 17
+- [`kaizen_components/database_lifecycle`](../kaizen_components/database_lifecycle.md): 16
+- [`kaizen_components/reprose_engine/database`](../kaizen_components/reprose_engine/database.md): 15
+- [`kaizen_components/session_import/codex`](../kaizen_components/session_import/codex.md): 15
+- [`kaizen_components/backends`](../kaizen_components/backends.md): 13
+- [`kaizen_components/session_import/claude_code`](../kaizen_components/session_import/claude_code.md): 13
+- [`kaizen_components/fleet`](../kaizen_components/fleet.md): 12
+- [`kaizen_components/schemas`](../kaizen_components/schemas.md): 8
+- [`kaizen_components/skill_context_management`](../kaizen_components/skill_context_management.md): 6
+- [`kaizen_components/orchestration/adapters`](../kaizen_components/orchestration/adapters.md): 3
+- [`kaizen_components/orchestration/loopback_transport`](../kaizen_components/orchestration/loopback_transport.md): 3
+- [`kaizen_components/session_record_store`](../kaizen_components/session_record_store.md): 3
+- [`kaizen_components/reprose_engine/conformance`](../kaizen_components/reprose_engine/conformance.md): 2
+- [`kaizen_components/comfyui_workflows`](../kaizen_components/comfyui_workflows.md): 1
+- [`kaizen_components/fleet/coordination_store`](../kaizen_components/fleet/coordination_store.md): 1
+- [`kaizen_components/orchestration/policy_snapshots`](../kaizen_components/orchestration/policy_snapshots.md): 1
+- [`tests/reprose`](reprose.md): 1

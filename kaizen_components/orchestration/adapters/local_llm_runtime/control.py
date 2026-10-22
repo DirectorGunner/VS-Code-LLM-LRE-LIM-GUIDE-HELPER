@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.language_text import word
+from ....paths import shown_error
 from ..local_llm_support import (
     DECISION_APPROVED,
     DECISION_DENIED,
@@ -17,8 +21,14 @@ from ..local_llm_support import (
     threading,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters import ApprovalBrokerCallback, MutationGuard
+    from kaizen_components.orchestration.adapters.local_llm_shared import LocalLLMAdapterShared
+else:
+    LocalLLMAdapterShared = object
 
-class LocalLLMAdapterControlPart:
+
+class LocalLLMAdapterControlPart(LocalLLMAdapterShared):
 
     def _resolve_non_allow(
         self,
@@ -27,7 +37,7 @@ class LocalLLMAdapterControlPart:
         correlation_hint: Any = None,
         approval_request: Mapping[str, Any] | None = None,
     ) -> BrokerApprovalResult:
-        """Resolve ASK through the daemon broker when installed, else the legacy C4/resolver path."""
+        """Resolve ASK through the daemon broker when installed, else the legacy approval/resolver path."""
         request = {
             "decision_hint": decision.result,
             "reason": decision.reason,
@@ -45,8 +55,8 @@ class LocalLLMAdapterControlPart:
         if self.session_id:
             try:
                 self.policy_engine.record_ask(decision, self.session_id)
-            except Exception as error:  # noqa: BLE001 -- ask persistence must not break the reply path
-                self._log(f"record_ask failed: {error}")
+            except Exception as error:  # noqa: BLE001 (ask persistence must not break the reply path)
+                self._log(f"record_ask failed: {shown_error(error)}")
         if self._approval_cb is None:
             return BrokerApprovalResult(DECISION_DENIED)  # fail-closed: no human surface -> deny
         resolved_decision = DECISION_DENIED
@@ -57,8 +67,8 @@ class LocalLLMAdapterControlPart:
             try:
                 candidate = self._approval_cb(request)
                 resolved_decision = DECISION_APPROVED if candidate == DECISION_APPROVED else DECISION_DENIED
-            except Exception as error:  # noqa: BLE001 -- resolver bug fails closed
-                self._log(f"on_approval resolver error: {error}")
+            except Exception as error:  # noqa: BLE001 (resolver bug fails closed)
+                self._log(f"on_approval resolver error: {shown_error(error)}")
             finally:
                 done.set()
 
@@ -76,15 +86,15 @@ class LocalLLMAdapterControlPart:
         """inject-next-iteration steer: thread-safely queue ``msg`` for consumption at the top of the
         next loop iteration (an in-flight chat/tool call completes first). No active turn => refuse
         DENIED_NO_ACTIVE_TURN (there is nothing to steer)."""
-        # ``steer(turn, msg)`` is the temporary legacy shim; H2 calls ``steer(text)`` and targets the
-        # adapter's real active vendor turn internally.
+        # ``steer(turn, msg)`` is the temporary legacy shim; the common contract calls ``steer(text)``
+        # and targets the adapter's real active vendor turn internally.
         instruction = neutralize_at_refs(msg if msg is not None else text)
         with self._span_lock:
             active = self._active_turn
         if active is None:
             raise LocalLLMAdapterError(
                 DENIED_NO_ACTIVE_TURN,
-                required_action="no local-llm turn is in flight to steer",
+                required_action=word('runtime.orchestration.adapters.required_action.local_llm_turn_flight'),
             )
         with self._steer_lock:
             self._steer_queue.append(instruction)
@@ -100,13 +110,13 @@ class LocalLLMAdapterControlPart:
 
     def interrupt(self, turn: str | None = None) -> dict[str, Any]:
         """Set the interrupt flag and return immediately. A STREAMING model call aborts at its next
-        transport frame (the per-line checkpoint raises and the backend closes the socket -- ARC-033
+        transport frame (the per-line checkpoint raises and the backend closes the socket, EXT-204
         mid-generation stop, reasoning-only frames included) or at the bounded silent-transport poll;
         a non-streaming chat/tool call completes first and the loop honors the flag at the next
         iteration top. Idempotent when no turn is active, and PER-TURN: start_turn clears the flag,
-        so an interrupt never cancels a later turn (kill() is the permanent stop) -- EXCEPT an
+        so an interrupt never cancels a later turn (kill() is the permanent stop), EXCEPT an
         interrupt accepted inside an open reservation gate (no active turn yet), which is recorded
-        pending and inherited by the reserved turn it targeted (F5 acceptance/clear race)."""
+        pending and inherited by the reserved turn it targeted (the interrupt acceptance/clear race)."""
         with self._span_lock:
             active = self._active_turn
             self._interrupt.set()
@@ -121,13 +131,13 @@ class LocalLLMAdapterControlPart:
         }
 
     def open_interrupt_gate(self) -> None:
-        """Supervisor seam (F5): a turn was just reserved for this run. Until start_turn launches,
+        """Supervisor seam: a turn was just reserved for this run. Until start_turn launches,
         an accepted interrupt binds to that imminent turn instead of being hygiene-cleared."""
         with self._span_lock:
             self._interrupt_gate_open = True
 
     def settle_interrupt_gate(self) -> bool:
-        """Supervisor seam (F5): the reserved turn rolled back before launch. Settle an accepted
+        """Supervisor seam: the reserved turn rolled back before launch. Settle an accepted
         pre-launch interrupt truthfully: there is no turn left to cancel and it must not leak into a
         later turn. Returns whether a pending interrupt was settled; a killed adapter keeps its
         permanent flag and an active turn keeps its own live interrupt."""
@@ -143,15 +153,17 @@ class LocalLLMAdapterControlPart:
 
     def spawn_subagent(self, prompt: str, *, max_turns: int | None = None) -> dict[str, Any]:
         """Kaizen-simulated subagent: a CHILD LocalLLMAdapter that SHARES the policy engine, chat
-        provider, tools, recorder, and logger, plus this adapter's session binding + epoch (per M3 the
-        subagent INHERITS the decider -- the same engine gates it, so a child git-push intent is denied
+        provider, tools, recorder, and logger, plus this adapter's session binding + epoch (the
+        subagent INHERITS the decider, the same engine gates it, so a child git-push intent is denied
         by the same invariant). Emits ``subagent open`` then runs one child turn and emits ``close_ok``/
         ``close_fail`` on the child's status. Returns the child result + subagent_id."""
         subagent_id = self._id_factory("subagent")
         self._emit("subagent", "open", correlation_id=subagent_id,
                    summary="kaizen-simulated subagent started",
                    payload={"parent_engine": self._engine, "subagent_id": subagent_id})
-        child = self.__class__(
+        from ..local_llm import LocalLLMAdapter
+
+        child = LocalLLMAdapter(
             self.policy_engine,
             chat_provider=self._chat_provider,
             tools=None if self._gateway_mode else self._tools,
@@ -187,7 +199,7 @@ class LocalLLMAdapterControlPart:
             if teardown.get("termination_proven") is not True:
                 raise LocalLLMAdapterError(
                     "DENIED_WORKSPACE_RECOVERY_REQUIRED",
-                    required_action="stop after unproven simulated-subagent teardown",
+                    required_action=word('runtime.orchestration.adapters.required_action.stop_unproven_simulated_subagent'),
                 ) from None
             raise
         try:
@@ -199,7 +211,7 @@ class LocalLLMAdapterControlPart:
                 "status": "FAILED",
                 "code": "DENIED_WORKSPACE_RECOVERY_REQUIRED",
                 "fatal": True,
-                "required_action": "stop after unproven simulated-subagent teardown",
+                "required_action": word('runtime.orchestration.adapters.required_action.stop_unproven_simulated_subagent'),
             }
         marker = "close_ok" if result.get("status") == "OK" else "close_fail"
         self._emit("subagent", marker, correlation_id=subagent_id,
@@ -216,7 +228,7 @@ class LocalLLMAdapterControlPart:
             if self._active_turn is not None:
                 raise LocalLLMAdapterError(
                     DENIED_SESSION_NOT_IDLE,
-                    required_action="interrupt or kill the active turn before closing the session",
+                    required_action=word('runtime.orchestration.adapters.required_action.interrupt_kill_active_turn'),
                 )
             if self._closed:
                 return {"status": "OK", "closed": True, "already_closed": True, "termination_proven": True}
@@ -235,8 +247,8 @@ class LocalLLMAdapterControlPart:
         }
 
     def kill(self) -> dict[str, Any]:
-        """Terminal teardown (§A.3 every-exit-path-terminal). Set the killed + interrupt flags, then
-        close any open turn ``close_canceled`` under the span lock -- idempotent with the loop thread's
+        """Terminal teardown (every-exit-path-terminal). Set the killed + interrupt flags, then
+        close any open turn ``close_canceled`` under the span lock, idempotent with the loop thread's
         own later close (whichever wins emits, the other no-ops). No session-close event (codex parity:
         a session has no terminal marker). Idempotent. Unlike interrupt() (per-turn), kill() is
         PERMANENT: subsequent start_turn calls refuse DENIED_KILLED (there is no process to reap, so the
@@ -333,7 +345,7 @@ class LocalLLMAdapterControlPart:
             return
         try:
             self._delta_cb({"turn_id": turn_id, "text": fragment})
-        except Exception as error:  # noqa: BLE001 -- an ephemeral UI sink never fails the model turn
+        except Exception as error:  # noqa: BLE001 (an ephemeral UI sink never fails the model turn)
             # Keep delta-sink diagnostics metadata-only; exception messages can contain streamed text.
             self._log(f"delta sink error: {type(error).__name__}")
 
@@ -353,7 +365,8 @@ class LocalLLMAdapterControlPart:
               correlation_id: str | None = None, payload: dict[str, Any] | None = None,
               code: str | None = None, persistence_required: bool = False) -> None:
         """Emit one normalized recorder event {event_kind, marker, correlation_id, summary, payload}
-        (codex._emit parity). The supervisor funnels these to T5/T6/T8; tests capture them in a list.
+        (codex._emit parity). The supervisor funnels these to the run, event, and finalize writes;
+        tests capture them in a list.
         NEVER writes the DB here and NEVER prints to stdout (logging goes to the injected logger); a
         recorder-sink bug is logged. A critical partial/uncertain apply close is the sole exception: its
         failure propagates so the turn enters recovery instead of claiming unrecorded durable truth."""
@@ -370,7 +383,7 @@ class LocalLLMAdapterControlPart:
             event["persistence_required"] = True
         try:
             self._recorder(event)
-        except Exception as error:  # noqa: BLE001 -- a recorder sink bug must not break the adapter
-            self._log(f"recorder sink error: {error}")
+        except Exception as error:  # noqa: BLE001 (a recorder sink bug must not break the adapter)
+            self._log(f"recorder sink error: {shown_error(error)}")
             if persistence_required:
                 raise RuntimeError("critical recorder failure") from None

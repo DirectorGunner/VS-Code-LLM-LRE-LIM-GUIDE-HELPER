@@ -29,10 +29,37 @@ from .continuation_resume import SupervisorContinuationResumePart
 from .session_commands import SupervisorSessionCommandsPart
 from .adapter_lifecycle import SupervisorAdapterLifecyclePart
 from .session_events import SupervisorSessionEventsPart
-from .codex_hooks import SupervisorCodexHooksPart
-from .claude_hooks import SupervisorClaudeHooksPart
-from .hook_records import SupervisorHookRecordsPart
-from .observed_hooks import SupervisorObservedHooksPart
 from .runtime_loop import SupervisorRuntimeLoopPart
 
-__all__ = [name for name in globals() if name.startswith("Supervisor")]
+__all__ = [
+    "SupervisorAdapterLifecyclePart",
+    "SupervisorApprovalsPart",
+    "SupervisorBootControlPart",
+    "SupervisorCapabilityRefreshPart",
+    "SupervisorCapabilityStoragePart",
+    "SupervisorContinuationHistoryPart",
+    "SupervisorContinuationResumePart",
+    "SupervisorDiffApprovalsPart",
+    "SupervisorDispatchPart",
+    "SupervisorFleetControlPart",
+    "SupervisorLifecyclePart",
+    "SupervisorLocalCapabilitiesPart",
+    "SupervisorLocalPlatformProbePart",
+    "SupervisorProviderCapturePart",
+    "SupervisorProviderTargetsPart",
+    "SupervisorRuntimeLoopPart",
+    "SupervisorRuntimeRegistrationPart",
+    "SupervisorSessionBindingsPart",
+    "SupervisorSessionCapabilitiesPart",
+    "SupervisorSessionCommandsPart",
+    "SupervisorSessionEventsPart",
+    "SupervisorSessionPreparationPart",
+    "SupervisorSessionProfilePart",
+    "SupervisorSessionRequestsPart",
+    "SupervisorSessionStartPart",
+    "SupervisorTurnLaunchPart",
+    "SupervisorVendorPreflightPart",
+    "SupervisorWorkflowRelaunchPart",
+    "SupervisorWorkflowRevisionPart",
+    "SupervisorWorkflowRoutesPart",
+]

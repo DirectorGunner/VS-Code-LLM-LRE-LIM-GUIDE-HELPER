@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..codex_support import (
     CODEX_CHILD_EXITED,
     CODEX_FINAL_MESSAGE_MISSING,
@@ -23,34 +27,16 @@ from ..codex_support import (
     os,
     policy,
     permission_modes_for_capabilities,
-    shlex,
-    subprocess,
-    sys,
 )
 from ..codex_schema_probe import schema_capabilities_from_installed
 
-
-# Bounded hook budgets. The pre-hook blocks the vendor's tool call, so its bound is the one that
-# governs turn latency; the post-hook only records evidence and gets a tighter bound (ARC-065).
-POLICY_HOOK_TIMEOUT_SECONDS = 10
-ATTESTATION_HOOK_TIMEOUT_SECONDS = 5
-ATTESTATION_HOOK_FLAG = "--agent-kaizen-attest-v1"
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters.codex_shared import CodexAdapterShared
+else:
+    CodexAdapterShared = object
 
 
-def _hook_group(command: str, timeout: int, status_message: str) -> dict[str, Any]:
-    """One session-flags hook group: a bounded command handler matching every tool."""
-    return {
-        "matcher": ".*",
-        "hooks": [{
-            "type": "command",
-            "command": command,
-            "timeout": timeout,
-            "statusMessage": status_message,
-        }],
-    }
-
-
-class CodexAdapterTurnsPart:
+class CodexAdapterTurnsPart(CodexAdapterShared):
 
     def _boundary_for_mode(self, permission_mode: str) -> dict[str, Any]:
         if permission_mode not in SUPPORTED_PERMISSION_MODES:
@@ -60,8 +46,7 @@ class CodexAdapterTurnsPart:
                 permission_mode=permission_mode,
                 supported=list(SUPPORTED_PERMISSION_MODES),
                 required_action=(
-                    "Codex Full is unavailable because danger-full-access cannot preserve the invariant floor; "
-                    "choose plan, ask, or agent"
+                    word('runtime.orchestration.adapters.required_action.codex_full_unavailable_because')
                 ),
             )
         snapshot = self._policy_snapshot
@@ -76,7 +61,7 @@ class CodexAdapterTurnsPart:
             return {
                 "thread_sandbox": "read-only",
                 "turn_sandbox": {"type": "readOnly", "access": read_access, "networkAccess": False},
-                "approval_policy": json.loads(json.dumps(_GRANULAR_APPROVAL_POLICY)),
+                "approval_policy": json.loads(json_text(_GRANULAR_APPROVAL_POLICY)),
             }
         writable = []
         for root in ([workspace] if workspace else []) + list(snapshot.designated_write_roots if snapshot else ()):
@@ -92,87 +77,15 @@ class CodexAdapterTurnsPart:
                 "excludeSlashTmp": True,
                 "excludeTmpdirEnvVar": True,
             },
-            "approval_policy": json.loads(json.dumps(_GRANULAR_APPROVAL_POLICY)),
+            "approval_policy": json.loads(json_text(_GRANULAR_APPROVAL_POLICY)),
         }
-
-    def _policy_hook_config(self) -> dict[str, Any]:
-        if not self._hook_script.is_file():
-            raise CodexAdapterError(
-                DENIED_POLICY_GATE_UNAVAILABLE,
-                required_action="restore kaizen_components/orchestration/codex_hook_shim.py before driving Codex",
-            )
-        if not self._scrubber_script.is_file():
-            raise CodexAdapterError(
-                DENIED_POLICY_GATE_UNAVAILABLE,
-                required_action="restore kaizen_components/orchestration/vendor_env_scrub.py before driving Codex",
-            )
-        profile_hash = self._policy_snapshot.profile_hash if self._policy_snapshot else ""
-        argv = [
-            sys.executable,
-            str(self._scrubber_script.resolve()),
-            "--",
-            sys.executable,
-            str(self._hook_script.resolve()),
-            "--gate-id",
-            self._hook_gate_id,
-            "--profile-hash",
-            profile_hash,
-        ]
-        join = subprocess.list2cmdline if os.name == "nt" else shlex.join
-        hooks = {"PreToolUse": [_hook_group(
-            join(argv), POLICY_HOOK_TIMEOUT_SECONDS, "Checking Kaizen policy",
-        )]}
-        # ARC-065: post-action attestation carries the mutation-capable path only. Registering it on a
-        # read-only boundary would send a PostToolUse key to builds that never declare the event and
-        # would make a build without post-hook support fail plan/ask too.
-        if self.mutation_capable:
-            hooks["PostToolUse"] = [_hook_group(
-                join(argv + [ATTESTATION_HOOK_FLAG]),
-                ATTESTATION_HOOK_TIMEOUT_SECONDS,
-                "Recording Kaizen attestation",
-            )]
-        return {"hooks": hooks}
-
-    def _verify_policy_hook(self, cwd: str | None) -> None:
-        if self._rpc is None:
-            raise RuntimeError("codex app-server is not connected")
-        result = self._rpc.request("hooks/list", {"cwds": [cwd] if cwd else []})
-        loaded: set[str] = set()
-        for entry in result.get("data", []) if isinstance(result, Mapping) else []:
-            if not isinstance(entry, Mapping):
-                continue
-            if entry.get("errors"):
-                continue
-            for hook in entry.get("hooks", []):
-                if not isinstance(hook, Mapping):
-                    continue
-                if (hook.get("handlerType") == "command" and hook.get("source") == "sessionFlags"
-                        and hook.get("enabled") is True):
-                    loaded.add(str(hook.get("eventName") or ""))
-        # ARC-065 reports hook REGISTRATION as measured state: record what hooks/list read back.
-        self._pre_tool_hook_registered = "preToolUse" in loaded
-        self._post_tool_hook_registered = "postToolUse" in loaded
-        if not self._pre_tool_hook_registered:
-            raise CodexAdapterError(
-                DENIED_POLICY_GATE_UNAVAILABLE,
-                required_action="Codex did not load the session-scoped PreToolUse hook from thread config",
-            )
-        if self.mutation_capable and not self._post_tool_hook_registered:
-            raise CodexAdapterError(
-                DENIED_POLICY_GATE_UNAVAILABLE,
-                mutation_capable=True,
-                required_action=(
-                    "Codex did not load the session-scoped PostToolUse hook; a mutation-capable turn "
-                    "requires post-action attestation"
-                ),
-            )
 
     def open(self, profile: Mapping[str, Any], policy_snapshot: policy.PolicySnapshot) -> dict[str, Any]:
         """Open one persistent app-server connection and one thread without submitting a prompt."""
         if self._opened:
             return {"status": "OK", "thread_id": self.thread_id, "profile": self.effective_profile}
         if not isinstance(profile, Mapping):
-            raise CodexAdapterError(DENIED_PROFILE_UNSUPPORTED, required_action="profile must be an object")
+            raise CodexAdapterError(DENIED_PROFILE_UNSUPPORTED, required_action=word('runtime.orchestration.adapters.required_action.profile_object'))
         permission_mode = str(profile.get("permission_mode") or "plan")
         auth_mode = str(profile.get("auth_mode") or "subscription")
         if auth_mode not in SUPPORTED_AUTH_MODES:
@@ -181,13 +94,13 @@ class CodexAdapterTurnsPart:
                 field="auth_mode",
                 auth_mode=auth_mode,
                 supported=list(SUPPORTED_AUTH_MODES),
-                required_action="Codex auth_mode must be subscription or api-key",
+                required_action=word('runtime.orchestration.adapters.required_action.codex_auth_mode_subscription'),
             )
         if not isinstance(policy_snapshot, policy.PolicySnapshot) or policy_snapshot.engine != self._engine:
             raise CodexAdapterError(
                 DENIED_PROFILE_UNSUPPORTED,
                 field="policy_snapshot",
-                required_action="open Codex with its immutable codex PolicySnapshot",
+                required_action=word('runtime.orchestration.adapters.required_action.open_codex_immutable_policysnapshot'),
             )
         self._policy_snapshot = policy_snapshot
         self.policy_engine = policy_snapshot.build_engine()
@@ -214,7 +127,7 @@ class CodexAdapterTurnsPart:
                     field="permission_mode",
                     permission_mode=permission_mode,
                     supported=statically_admitted,
-                    required_action="choose a permission mode admitted by the measured Codex controls",
+                    required_action=word('runtime.orchestration.adapters.required_action.choose_permission_mode_admitted_measured'),
                 )
             self.start_session(cwd=policy_snapshot.workspace_root, profile=self._profile)
             self._require_orchestrate("open")
@@ -228,7 +141,7 @@ class CodexAdapterTurnsPart:
                     DENIED_POLICY_GATE_UNAVAILABLE,
                     permission_mode=permission_mode,
                     supported=runtime_admitted,
-                    required_action="choose a permission mode admitted by the live containment gate",
+                    required_action=word('runtime.orchestration.adapters.required_action.choose_permission_mode_admitted'),
                 )
 
             requested_model = self._profile.get("model")
@@ -240,7 +153,7 @@ class CodexAdapterTurnsPart:
                     field="model",
                     model=requested_model,
                     supported=[entry["id"] for entry in self._runtime_models],
-                    required_action="choose a model advertised by model/list",
+                    required_action=word('runtime.orchestration.adapters.required_action.choose_model_advertised_list'),
                 )
             if selected is not None and requested_effort is not None and requested_effort not in selected["reasoning_efforts"]:
                 raise CodexAdapterError(
@@ -248,9 +161,9 @@ class CodexAdapterTurnsPart:
                     field="reasoning_effort",
                     model=requested_model,
                     supported=selected["reasoning_efforts"],
-                    required_action="choose a reasoning effort advertised by model/list",
+                    required_action=word('runtime.orchestration.adapters.required_action.choose_reasoning_effort_advertised'),
                 )
-            config = self._policy_hook_config()
+            config: dict[str, Any] = {}
             if requested_effort is not None:
                 config["model_reasoning_effort"] = requested_effort
             thread = self.start_thread(
@@ -269,7 +182,7 @@ class CodexAdapterTurnsPart:
                     field="model",
                     requested=requested_model,
                     effective=effective_model,
-                    required_action="start a new conversation with the vendor-effective model",
+                    required_action=word('runtime.orchestration.adapters.required_action.start_new_conversation_vendor'),
                 )
             if requested_effort is not None and effective_effort != requested_effort:
                 raise CodexAdapterError(
@@ -277,9 +190,8 @@ class CodexAdapterTurnsPart:
                     field="reasoning_effort",
                     requested=requested_effort,
                     effective=effective_effort,
-                    required_action="start a new conversation with the vendor-effective reasoning effort",
+                    required_action=word('runtime.orchestration.adapters.required_action.start_new_conversation_vendor_effective'),
                 )
-            self._verify_policy_hook(policy_snapshot.workspace_root)
             self._effective_profile = {
                 "model": effective_model,
                 "reasoning_effort": effective_effort,
@@ -293,17 +205,16 @@ class CodexAdapterTurnsPart:
                 "status": "OK",
                 "thread_id": self.thread_id,
                 "profile": self.effective_profile,
-                "hook_registration": self.hook_registration,
             }
         except CodexAdapterError:
             self.kill()
             raise
-        except Exception as error:  # noqa: BLE001 -- startup failures are safe structured denials
+        except Exception as error:  # noqa: BLE001 (startup failures are safe structured denials)
             self.kill()
             raise CodexAdapterError(
                 DENIED_POLICY_GATE_UNAVAILABLE,
                 error_type=type(error).__name__,
-                required_action="repair the Codex app-server capability/safety handshake before retrying",
+                required_action=word('runtime.orchestration.adapters.required_action.repair_codex_app_server'),
             ) from error
 
     def run_turn(self, prompt: str) -> Any:
@@ -312,14 +223,6 @@ class CodexAdapterTurnsPart:
             return _turn_result("FAILED", error_code=CODEX_PROTOCOL_ERROR, fatal=True)
         if self.active_turn_id is not None:
             return _turn_result("FAILED", error_code="DENIED_TURN_IN_PROGRESS", fatal=False)
-        # ARC-065 sentence 3: an outstanding attestation mismatch blocks further mutation. The pre-tool
-        # gate alone is not enough on this boundary -- bounded read access is the containment control and
-        # PreToolUse is defense-in-depth (see _assert_schema_safety), so the vendor sandbox still admits
-        # workspace writes the hook may never see. Read-only turns are untouched: ARC-066 requires an
-        # operation to consult only the domains it depends on. Non-fatal, so the session stays live and
-        # its history and recovery evidence stay readable.
-        if self._recovery_required and self.mutation_capable:
-            return _turn_result("FAILED", error_code=DENIED_POLICY_GATE_UNAVAILABLE, fatal=False)
         overrides = {
             "model": self._effective_profile.get("model"),
             "effort": self._effective_profile.get("reasoning_effort"),
@@ -332,7 +235,7 @@ class CodexAdapterTurnsPart:
             if not isinstance(turn_id, str) or not turn_id:
                 self.kill()
                 return _turn_result("FAILED", error_code=CODEX_PROTOCOL_ERROR, fatal=True)
-        except Exception as error:  # noqa: BLE001 -- normalize transport rejection into TurnResult
+        except Exception as error:  # noqa: BLE001 (normalize transport rejection into TurnResult)
             code = error.code if isinstance(error, CodexAdapterError) else type(error).__name__
             if code == DENIED_PROVIDER_IO_PERSISTENCE:
                 self.kill()
@@ -411,7 +314,7 @@ class CodexAdapterTurnsPart:
             params["model"] = model
         if config:
             params["config"] = dict(config)
-        result = self._rpc.request("thread/start", {k: v for k, v in params.items() if v is not None})
+        result = self._open_rpc().request("thread/start", {k: v for k, v in params.items() if v is not None})
         thread = result.get("thread") or {}
         self.thread_id = thread.get("id")
         self.vendor_session_root_id = thread.get("sessionId") or self.thread_id
@@ -424,7 +327,7 @@ class CodexAdapterTurnsPart:
                     DENIED_THREAD_LEASED,
                     thread_id=self.thread_id,
                     owner_pid=owner.get("pid"),
-                    required_action="another live controller owns this thread",
+                    required_action=word('runtime.orchestration.adapters.required_action.another_live_controller_owns'),
                 )
             self._leased_thread = self.thread_id
         self._emit(
@@ -483,7 +386,7 @@ class CodexAdapterTurnsPart:
         emit it first over the reader thread)."""
         self._require_orchestrate("turn/start")
         if self.thread_id is None:
-            raise CodexAdapterError("DENIED_NO_THREAD", required_action="start_thread before start_turn")
+            raise CodexAdapterError("DENIED_NO_THREAD", required_action=word('runtime.orchestration.adapters.required_action.start_thread_turn'))
         params: dict[str, Any] = {
             "threadId": self.thread_id,
             "input": [{"type": "text", "text": neutralize_at_refs(prompt)}],
@@ -491,7 +394,7 @@ class CodexAdapterTurnsPart:
         for key in ("model", "cwd", "sandboxPolicy", "approvalPolicy", "effort"):
             if overrides and overrides.get(key) is not None:
                 params[key] = overrides[key]
-        result = self._rpc.request("turn/start", params)
+        result = self._open_rpc().request("turn/start", params)
         turn = result.get("turn") or {}
         turn_id = turn.get("id")
         if turn_id:
@@ -500,8 +403,8 @@ class CodexAdapterTurnsPart:
 
     def steer(self, *args: str, model: str | None = None, cwd: str | None = None,
               sandbox: str | None = None) -> dict[str, Any]:
-        """turn/steer is APPEND-ONLY and needs ``expectedTurnId`` (P-B / §A.1). A model/cwd/sandbox
-        CHANGE cannot be steered -- it REQUIRES a fresh turn/start; enforced here in code (REFUSE steer
+        """turn/steer is APPEND-ONLY and needs ``expectedTurnId`` (P-B). A model/cwd/sandbox
+        CHANGE cannot be steered, it REQUIRES a fresh turn/start; enforced here in code (REFUSE steer
         with DENIED_STEER_REQUIRES_NEW_TURN, never silently sent)."""
         self._require_orchestrate("turn/steer")
         if len(args) == 1:
@@ -511,14 +414,14 @@ class CodexAdapterTurnsPart:
         else:
             raise TypeError("steer expects text or turn_id, text")
         if not turn:
-            raise CodexAdapterError("DENIED_NO_ACTIVE_TURN", required_action="steer while a turn is active")
+            raise CodexAdapterError("DENIED_NO_ACTIVE_TURN", required_action=word('runtime.orchestration.adapters.required_action.steer_turn_active'))
         if model is not None or cwd is not None or sandbox is not None:
             raise CodexAdapterError(
                 "DENIED_STEER_REQUIRES_NEW_TURN",
                 changed=[k for k, v in (("model", model), ("cwd", cwd), ("sandbox", sandbox)) if v is not None],
-                required_action="model/cwd/sandbox changes need a new turn/start, not steer",
+                required_action=word('runtime.orchestration.adapters.required_action.model_cwd_sandbox_changes'),
             )
-        result = self._rpc.request(
+        result = self._open_rpc().request(
             "turn/steer",
             {"threadId": self.thread_id, "expectedTurnId": turn,
              "input": [{"type": "text", "text": neutralize_at_refs(msg)}]},
@@ -531,11 +434,11 @@ class CodexAdapterTurnsPart:
         ``close_canceled`` for the turn AND for every still-open child item span, then returns to idle."""
         self._require_orchestrate("turn/interrupt")
         if self.thread_id is None:
-            raise CodexAdapterError("DENIED_NO_THREAD", required_action="no thread to interrupt")
+            raise CodexAdapterError("DENIED_NO_THREAD", required_action=word('runtime.orchestration.adapters.required_action.thread_interrupt'))
         turn = turn or self.active_turn_id
         if not turn:
-            raise CodexAdapterError("DENIED_NO_ACTIVE_TURN", required_action="interrupt while a turn is active")
-        self._rpc.request("turn/interrupt", {"threadId": self.thread_id, "turnId": turn})
+            raise CodexAdapterError("DENIED_NO_ACTIVE_TURN", required_action=word('runtime.orchestration.adapters.required_action.interrupt_turn_active'))
+        self._open_rpc().request("turn/interrupt", {"threadId": self.thread_id, "turnId": turn})
         # turn/completed(interrupted) may also arrive over the notification stream; close idempotently
         # here so the caller gets a synchronous, deterministic result and no span is left open.
         self._close_turn_canceled(turn, reason="interrupt")

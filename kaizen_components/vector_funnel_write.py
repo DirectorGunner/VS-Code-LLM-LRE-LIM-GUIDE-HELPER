@@ -2,36 +2,38 @@
 
 from __future__ import annotations
 
+from kaizen_components import message_display as display
+from .vector_presentation import owned_denial
+
 from typing import Any
 
 from .denials import KaizenDenied
 from .vector_funnel_read import STORAGE_SUFFIX
 
-# --- typed mutation surface (ARC-064) ------------------------------------------------------------
+# --- typed mutation surface ------------------------------------------------------------
 #
 # The write half of the typed surface. Each operation below is exact: the caller names WHAT IT IS
 # DOING and hands over typed fields, and this module owns every statement, every identifier, and the
-# transaction boundary. A PRECONDITION is a typed field too Ã¢â‚¬â€ an expected control state, an expected
-# profile hash, an expected watermark, an expected free profile key Ã¢â‚¬â€ and the funnel builds the
+# transaction boundary. A PRECONDITION is a typed field too, an expected control state, an expected
+# profile hash, an expected applied revision, an expected free profile key, and the funnel builds the
 # SELECT that tests it from its own constants and runs it inside the same BEGIN IMMEDIATE that
-# carries the writes it authorizes. That is the compound read-check-write ARC-064's third sentence
-# requires, obtained without the caller-supplied SELECT text its first two sentences forbid.
+# carries the writes it authorizes. That is the required compound read-check-write, obtained
+# without the caller-supplied SELECT text that is forbidden.
 #
 # The batches these replace carried their preconditions as client SQL (``vector_store.assertion``).
-# That shape satisfied the third sentence while violating the first two, so it is precisely the
-# compatibility path ARC-064 says must not be retained.
+# That shape carried the compound check while supplying the SQL, so it is precisely the
+# compatibility path that must not be retained.
 
-# Moves when a mutation op's ARGUMENTS change, independently of ``READ_SCHEMA_VERSION`` and of
-# ``FUNNEL_PROTOCOL``. A request that does not carry this exact number is denied, never served on a
-# default: a silent fallback is the compatibility path ARC-064 forbids and the P-01 ruling rejects.
+# Moves when a mutation op's ARGUMENTS change, independently of ``READ_SCHEMA_VERSION``. A request
+# that does not carry this exact number is denied, never served on a default: a silent fallback is
+# the compatibility path KAI-326 forbids.
 MUTATION_SCHEMA_VERSION = 1
 
-# Request bounds (ARC-064 caps the request as well as the response). Each restates a bound the
+# Request bounds (KAI-326 caps the request as well as the response). Each restates a bound the
 # caller already had, in the one place that can enforce it.
 COMMIT_ROW_LIMIT = 64          # ``vector_update`` refuses ``--batch-size`` above 64
 DELETE_ID_LIMIT = 500          # one bounded id chunk per typed delete
 PROFILE_UPDATE_LIMIT = 128     # profiles are a handful per scope, never a corpus-scale set
-EVIDENCE_NAME_LIMIT = 500
 MAX_VECTOR_DIMENSIONS = 8192   # above the 4096 the shipped layout stores, below any frame concern
 
 BUILD_CONTROL_STATES = frozenset({
@@ -45,18 +47,21 @@ INTERRUPTIBLE_STATES = (
     "rolling_back",
 )
 _INTERRUPTIBLE_LIST = ",".join(f"'{state}'" for state in INTERRUPTIBLE_STATES)
-BUILD_TRANSITIONS = frozenset({"interrupted", "failed", "cleaning"})
+BUILD_TRANSITIONS = frozenset({"interrupted", "failed", "cleaning", "idle"})
 PROFILE_VALIDATE_MODES = frozenset({"active", "candidate"})
 PROMOTE_MODES = frozenset({"activate", "restore", "cleanup"})
-CONVERGE_DELETES = frozenset({"line_payload", "file_payload", "file_status", "stray_file_payload"})
+CONVERGE_DELETES = frozenset({
+    "chunk_payload", "chunk_row", "file_payload", "file_status", "stray_file_payload",
+})
+CHUNK_REGISTER_LIMIT = 2048    # one file's syntactic blocks, far above the widest module measured
 
 # Field schemas for the two wide row shapes. Declaring them as (name, kind) pairs is what makes the
 # parameter schema versionable: the op validates exactly these names in exactly this order and binds
 # them into a statement whose column list is the same tuple.
 _PROJECTION_FIELDS = (
-    ("storage_layout_id", "text"), ("file_profile_key", "int?"), ("line_profile_key", "int?"),
+    ("storage_layout_id", "text"), ("file_profile_key", "int?"), ("chunk_profile_key", "int?"),
     ("inventory_revision", "int"), ("projection_sha256", "text"), ("audited_file_count", "int"),
-    ("eligible_file_vector_count", "int"), ("eligible_line_vector_count", "int"),
+    ("eligible_file_vector_count", "int"), ("eligible_chunk_vector_count", "int"),
     ("eligible_vector_count", "int"), ("committed_target_vector_count", "int"),
     ("remaining_vector_count", "int"), ("effective_bytes_per_vector", "int"),
     ("projected_persistent_bytes", "int"), ("projected_remaining_payload_bytes", "int"),
@@ -77,8 +82,9 @@ _NEW_PROFILE_FIELDS = (
     ("storage_type", "text"), ("context_policy", "text"), ("distance_metric", "text"),
     ("generator_config_json", "text"),
 )
+_CHUNK_FIELDS = (("start_line", "int"), ("end_line", "int"), ("chunk_sha256", "text"))
 
-_OWNER_COLUMN = {"file": "file_id", "line": "line_id"}
+_OWNER_COLUMN = {"file": "file_id", "chunk": "chunk_id"}
 
 _MUT_BUILD_FENCE_SQL = (
     "SELECT 1 FROM code_vector_build_control WHERE control_id=1 AND state='building' "
@@ -89,20 +95,20 @@ _MUT_CONTROL_PRESENT_SQL = "SELECT 1 FROM code_vector_build_control WHERE contro
 _MUT_PAYLOAD_UPSERT_SQL = {
     scope: (f"INSERT OR REPLACE INTO code_vector_{scope}_f32 "
             f"(profile_key,{_OWNER_COLUMN[scope]},vector) VALUES (?,?,vector32(?))")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_COMMITTED_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET committed_vector_count="
             f"(SELECT COUNT(*) FROM code_vector_{scope}_f32 WHERE profile_key=?),updated_at=? "
             "WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 # The rollback leg deliberately does NOT stamp ``updated_at``: it is undoing a write, and the
 # statement it replaces did not stamp it either.
 _MUT_COMMITTED_BARE_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET committed_vector_count="
             f"(SELECT COUNT(*) FROM code_vector_{scope}_f32 WHERE profile_key=?) WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_FILE_STATUS_SQL = (
     "INSERT OR REPLACE INTO code_vector_file_status "
@@ -122,7 +128,7 @@ _MUT_FAILED_SQL = (
     "lease_expires_at=NULL,last_error_code=?,updated_at=? WHERE control_id=1"
 )
 _MUT_IDLE_SQL = (
-    "UPDATE code_vector_build_control SET state='idle',file_profile_key=NULL,line_profile_key=NULL,"
+    "UPDATE code_vector_build_control SET state='idle',file_profile_key=NULL,chunk_profile_key=NULL,"
     "fenced_inventory_revision=NULL,lease_token=NULL,started_at=NULL,heartbeat_at=NULL,"
     "lease_expires_at=NULL,last_error_code=NULL,updated_at=? WHERE control_id=1"
 )
@@ -140,7 +146,7 @@ _MUT_AWAITING_SQL = (
 )
 _MUT_BUILD_CONTROL_CLAIM_SQL = (
     "INSERT OR REPLACE INTO code_vector_build_control "
-    "(control_id,state,file_profile_key,line_profile_key,fenced_inventory_revision,lease_token,"
+    "(control_id,state,file_profile_key,chunk_profile_key,fenced_inventory_revision,lease_token,"
     "started_at,heartbeat_at,lease_expires_at,last_error_code,updated_at) "
     "VALUES (1,'building',?,?,?,?,?,?,?,NULL,?)"
 )
@@ -151,66 +157,93 @@ _MUT_FAIL_CANDIDATE_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET state='failed',failure_code=?,updated_at=? "
             f"WHERE profile_key=(SELECT {scope}_profile_key FROM code_vector_build_control "
             "WHERE control_id=1) AND state<>'active'")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_STATE_SQL = {
     scope: f"SELECT 1 FROM code_vector_{scope}_profiles WHERE profile_key=? AND state=?"
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_HASH_SQL = {
     scope: (f"SELECT 1 FROM code_vector_{scope}_profiles WHERE profile_key=? AND profile_id=? "
             "AND profile_sha256=? AND state=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_KEY_FREE_SQL = {
     scope: f"SELECT 1 FROM code_vector_{scope}_profiles WHERE profile_key=? OR profile_id=?"
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_STATE_ABSENT_SQL = {
     scope: f"SELECT 1 FROM code_vector_{scope}_profiles WHERE state=?"
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_COVERAGE_SQL = {
     scope: (f"SELECT 1 FROM code_vector_{scope}_profiles WHERE profile_key=? AND state='active' "
             f"AND expected_vector_count=(SELECT COUNT(*) FROM code_vector_{scope}_f32 "
             "WHERE profile_key=?)")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_CANDIDATE_SQL = {
     scope: (f"SELECT 1 FROM code_vector_{scope}_profiles WHERE profile_key=? AND profile_sha256=? "
             f"AND expected_vector_count=(SELECT COUNT(*) FROM code_vector_{scope}_f32 "
             "WHERE profile_key=?)")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_VALIDATED_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET committed_vector_count="
             f"(SELECT COUNT(*) FROM code_vector_{scope}_f32 WHERE profile_key=?),"
             "validated_inventory_revision=?,validated_at=?,updated_at=? WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_READY_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET state='ready',committed_vector_count="
             f"(SELECT COUNT(*) FROM code_vector_{scope}_f32 WHERE profile_key=?),"
             "validated_inventory_revision=?,validated_at=?,updated_at=? WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_INSERT_SQL = {
     scope: (f"INSERT INTO code_vector_{scope}_profiles (profile_key,profile_id,"
             + ",".join(name for name, _kind in _NEW_PROFILE_FIELDS) +
             ",profile_sha256,state,expected_vector_count,committed_vector_count,created_at,"
             "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'building',0,0,?,?)")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_UNFAIL_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET state='building',failure_code=NULL,"
             "updated_at=? WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_EXPECTED_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET expected_vector_count=?,updated_at=? "
             "WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
+# A re-stamp rewrites the identity columns of a profile that holds no payload and is not active,
+# against the hash and state the caller read; the payload proof runs in the same transaction.
+_MUT_PROFILE_RESTAMP_SQL = {
+    scope: (f"UPDATE code_vector_{scope}_profiles SET "
+            + ",".join(f"{name}=?" for name, _kind in _NEW_PROFILE_FIELDS) +
+            ",profile_sha256=?,updated_at=? WHERE profile_key=?")
+    for scope in ("file", "chunk")
+}
+_MUT_PAYLOAD_PRESENT_SQL = {
+    scope: tuple(f"SELECT 1 FROM code_vector_{scope}_{suffix} WHERE profile_key=? LIMIT 1"
+                 for suffix in ("f32", "f64"))
+    for scope in ("file", "chunk")
+}
+_MUT_PAYLOAD_COUNT_SQL = {
+    scope: f"SELECT COUNT(*) FROM code_vector_{scope}_f32 WHERE profile_key=?"
+    for scope in ("file", "chunk")
+}
+# Every build is a test run: its vectors land here, keyed by what they embed, and never in the
+# payload tables search reads.
+_MUT_TEST_EMBED_UPSERT_SQL = (
+    "INSERT OR REPLACE INTO code_vector_test_embeds "
+    "(profile_key,scope,path,line_start,line_end,vector,generated_at) "
+    "VALUES (?,?,?,?,?,vector32(?),?)"
+)
+_MUT_TEST_EMBED_COUNT_SQL = (
+    "SELECT COUNT(*) FROM code_vector_test_embeds WHERE profile_key=? AND scope=?"
+)
 _MUT_FILE_EXPECTED_FROM_STATUS_SQL = (
     "UPDATE code_vector_file_profiles SET expected_vector_count="
     "(SELECT COUNT(*) FROM code_vector_file_status WHERE profile_key=? AND state='ready'),"
@@ -219,48 +252,65 @@ _MUT_FILE_EXPECTED_FROM_STATUS_SQL = (
 _MUT_PROFILE_COUNTS_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET committed_vector_count=?,updated_at=? "
             "WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PROFILE_BOTH_COUNTS_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET expected_vector_count=?,"
             "committed_vector_count=?,updated_at=? WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_DEMOTE_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET state='rollback',updated_at=? "
             "WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_ACTIVATE_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET state='active',activated_at=?,updated_at=? "
             "WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_RESTORE_ACTIVE_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET state='active',retired_at=NULL,updated_at=? "
             "WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_SMOKE_FAILED_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET state='failed',failure_code=?,"
             "activated_at=NULL,updated_at=? WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_RETIRE_SQL = {
     scope: (f"UPDATE code_vector_{scope}_profiles SET state='retired',committed_vector_count=0,"
             "retired_at=?,payload_pruned_at=?,updated_at=? WHERE profile_key=?")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PRUNE_PAYLOAD_SQL = {
     (scope, storage): f"DELETE FROM code_vector_{scope}_{suffix} WHERE profile_key=?"
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
     for storage, suffix in STORAGE_SUFFIX.items()
 }
 _MUT_PROFILE_STORAGE_SQL = {
     scope: f"SELECT storage_type FROM code_vector_{scope}_profiles WHERE profile_key=?"
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_PRUNE_STATUS_SQL = "DELETE FROM code_vector_file_status WHERE profile_key=?"
+_MUT_PROFILE_PRUNE_ROW_SQL = {
+    scope: (f"SELECT profile_id,state,storage_type FROM code_vector_{scope}_profiles "
+            "WHERE profile_key=?")
+    for scope in ("file", "chunk")
+}
+_MUT_PRUNE_COUNT_SQL = {
+    (scope, storage): f"SELECT COUNT(*) FROM code_vector_{scope}_{suffix} WHERE profile_key=?"
+    for scope in ("file", "chunk")
+    for storage, suffix in STORAGE_SUFFIX.items()
+}
+_MUT_PRUNE_STATUS_COUNT_SQL = "SELECT COUNT(*) FROM code_vector_file_status WHERE profile_key=?"
+# The profile row stays, in its state: a prune removes what a rebuild regenerates and nothing else.
+_MUT_PRUNE_STAMP_SQL = {
+    scope: (f"UPDATE code_vector_{scope}_profiles SET committed_vector_count=0,"
+            "payload_pruned_at=?,updated_at=? WHERE profile_key=?")
+    for scope in ("file", "chunk")
+}
 _MUT_CALIBRATION_SQL = (
     "INSERT OR REPLACE INTO code_vector_storage_calibration "
     "(storage_layout_id,storage_type,dimensions,raw_bytes_per_vector,baseline_sample_vector_count,"
@@ -283,22 +333,49 @@ _MUT_PROJECTION_SQL = (
     + ",".join(name for name, _kind in _PROJECTION_FIELDS) + ") VALUES ("
     + ",".join("?" for _f in _PROJECTION_FIELDS) + ")"
 )
-# ``{run}`` is filled with a placeholder run built from a VALIDATED list's LENGTH Ã¢â‚¬â€ never from its
-# data Ã¢â‚¬â€ which is the same discipline the typed reads apply (``_file_status_page``).
+# ``{run}`` is filled with a placeholder run built from a VALIDATED list's LENGTH, never from its
+# data, which is the same discipline the typed reads apply (``_file_status_page``).
 _MUT_DELETE_BY_OWNER_SQL = {
     scope: (f"DELETE FROM code_vector_{scope}_f32 "
             f"WHERE profile_key=? AND {_OWNER_COLUMN[scope]} IN ({{run}})")
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _MUT_DELETE_STATUS_BY_FILE_SQL = (
     "DELETE FROM code_vector_file_status WHERE profile_key=? AND file_id IN ({run})"
 )
 _MUT_SWEEP_DELETE_SQL = {
-    ("line_payload", "float32"): "DELETE FROM code_vector_line_f32 WHERE line_id IN ({run})",
-    ("line_payload", "float64"): "DELETE FROM code_vector_line_f64 WHERE line_id IN ({run})",
+    ("chunk_payload", "float32"): "DELETE FROM code_vector_chunk_f32 WHERE chunk_id IN ({run})",
+    ("chunk_payload", "float64"): "DELETE FROM code_vector_chunk_f64 WHERE chunk_id IN ({run})",
     ("file_payload", "float32"): "DELETE FROM code_vector_file_f32 WHERE file_id IN ({run})",
     ("file_payload", "float64"): "DELETE FROM code_vector_file_f64 WHERE file_id IN ({run})",
     ("file_status", None): "DELETE FROM code_vector_file_status WHERE file_id IN ({run})",
+    # Keyed by the FILE, not by the chunk: an inventory sweep knows which files left the corpus and
+    # the chunks of a departed file are exactly the rows no id list can name any more.
+    ("chunk_row", None): "DELETE FROM code_vector_chunks WHERE file_id IN ({run})",
+}
+# One file's chunk registry, replaced as a set. Identity is the exact text at the exact span, so a
+# row survives a re-registration only when span and digest both match: an edited block is a new
+# chunk, and its stale payload leaves with the row that owned it.
+_MUT_CHUNK_EXISTING_SQL = (
+    "SELECT chunk_id,start_line,end_line,chunk_sha256 FROM code_vector_chunks WHERE file_id=?"
+)
+_MUT_CHUNK_NEXT_ID_SQL = "SELECT COALESCE(MAX(chunk_id),0)+1 FROM code_vector_chunks"
+_MUT_CHUNK_INSERT_SQL = (
+    "INSERT INTO code_vector_chunks "
+    "(chunk_id,file_id,start_line,end_line,chunk_sha256,registered_at) VALUES (?,?,?,?,?,?)"
+)
+_MUT_CHUNK_DELETE_SQL = "DELETE FROM code_vector_chunks WHERE chunk_id IN ({run})"
+_MUT_CHUNK_PAYLOAD_DELETE_SQL = {
+    storage: f"DELETE FROM code_vector_chunk_{suffix} WHERE chunk_id IN ({{run}})"
+    for storage, suffix in STORAGE_SUFFIX.items()
+}
+# The same payload delete reached through the file, for the sweep that knows which files changed and
+# holds no chunk ids. Declared whole rather than assembled, so the placeholder run is still built
+# from a validated list's LENGTH and the subquery is this module's own text.
+_MUT_CHUNK_PAYLOAD_BY_FILE_SQL = {
+    storage: (f"DELETE FROM code_vector_chunk_{suffix} WHERE chunk_id IN "
+              "(SELECT chunk_id FROM code_vector_chunks WHERE file_id IN ({run}))")
+    for storage, suffix in STORAGE_SUFFIX.items()
 }
 # Payload rows with no status row, kept per ``(profile_key, file_id)``: ``integrity.py`` reports this
 # leg per profile, so a file-id-level repair would leave a violation the scanner keeps raising.
@@ -330,33 +407,31 @@ _MUT_COMMITTED_RESYNC_SQL = tuple(
       "WHERE storage_type=? AND committed_vector_count>"
       f"(SELECT COUNT(*) FROM code_vector_{scope}_{suffix} "
       f"WHERE profile_key=code_vector_{scope}_profiles.profile_key)"), storage)
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
     for suffix, storage in (("f32", "float32"), ("f64", "float64"))
 )
-_MUT_WATERMARK_UNMOVED_SQL = (
+_MUT_APPLIED_REVISION_UNMOVED_SQL = (
     "SELECT 1 FROM code_vector_maintenance_state "
     "WHERE state_id=1 AND last_applied_inventory_revision=?"
 )
-_MUT_WATERMARK_ADVANCE_SQL = (
+_MUT_APPLIED_REVISION_ADVANCE_SQL = (
     "UPDATE code_vector_maintenance_state SET last_applied_inventory_revision=?,updated_at=? "
     "WHERE state_id=1"
 )
-_MUT_EVIDENCE_MODEL_DELETE_SQL = "DELETE FROM chunk_embeddings WHERE embedding_model=? AND is_test=0"
-_MUT_EVIDENCE_CHUNK_DELETE_SQL = "DELETE FROM chunk_embeddings WHERE is_test=0 AND chunk_id IN ({run})"
 
 
 def _require_mutation_schema(args: dict[str, Any]) -> None:
-    """Refuse any typed mutation whose parameter schema is not exactly this funnel's (ARC-064, P-01).
+    """Refuse any typed mutation whose parameter schema is not exactly this funnel's (KAI-326).
 
     ``True`` equals ``1`` in Python, so the version is type-checked as well as compared.
     """
     version = args.get("schema")
     if (isinstance(version, bool) or not isinstance(version, int)
             or version != MUTATION_SCHEMA_VERSION):
-        raise KaizenDenied(
+        raise owned_denial(
             "DENIED_VECTOR_MUTATION_SCHEMA",
             {"expected_schema": MUTATION_SCHEMA_VERSION, "received_schema": version,
-             "required_action": "upgrade the client to this engine's typed vector mutation schema"},
+             "required_action": display.text('core.manage.vector_funnel.mutation_schema')},
             exit_code=2,
         )
 
@@ -368,11 +443,11 @@ def _precondition(name: str, **facts: Any) -> KaizenDenied:
     remaps this to its own operator-facing vocabulary (``code_vectors/profiles._guarded``): the
     operator must see "the build state moved", never a transport code.
     """
-    return KaizenDenied(
+    return owned_denial(
         "DENIED_VECTOR_PRECONDITION",
         {"precondition": name,
          **{key: value for key, value in facts.items() if value is not None},
-         "required_action": "the shard state moved after it was read; rerun the operation"},
+         "required_action": display.text('core.manage.vector_funnel.precondition')},
         exit_code=2,
     )
 
@@ -481,23 +556,26 @@ class _Fields:
                 raise self.deny(name, "object", element)
         return list(value)
 
-    def row(self, name: str, schema: tuple[tuple[str, str], ...]) -> list[Any]:
-        """One declared row shape, validated field by field and returned in the schema's order."""
-        value = self._args.get(name)
-        if not isinstance(value, dict):
-            raise self.deny(name, "object", value)
-        reader = _Fields(value, f"{self._where}{name}.")
+    def row_of(self, schema: tuple[tuple[str, str], ...]) -> list[Any]:
+        """These args as one declared row shape, validated field by field, in the schema's order."""
         bound: list[Any] = []
         for field, kind in schema:
             if kind == "int":
-                bound.append(reader.integer(field))
+                bound.append(self.integer(field))
             elif kind == "int?":
-                bound.append(reader.optional_integer(field))
+                bound.append(self.optional_integer(field))
             elif kind == "text":
-                bound.append(reader.text(field))
+                bound.append(self.text(field))
             else:
-                bound.append(reader.optional_text(field))
+                bound.append(self.optional_text(field))
         return bound
+
+    def row(self, name: str, schema: tuple[tuple[str, str], ...]) -> list[Any]:
+        """One named sub-object read as a declared row shape."""
+        value = self._args.get(name)
+        if not isinstance(value, dict):
+            raise self.deny(name, "object", value)
+        return _Fields(value, f"{self._where}{name}.").row_of(schema)
 
 
 def _placeholders(values: list[Any]) -> str:

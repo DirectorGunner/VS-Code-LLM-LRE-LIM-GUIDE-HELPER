@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from kaizen_components.language_text import word
 from ..skill_context_support import (
     KaizenDenied,
-    _POLICY_STATES,
+    Path,
     _PUBLICATION_STATUSES,
     _SURFACE_STATUSES,
+    hashlib,
     json,
 )
 from .inventory import (
@@ -17,11 +21,24 @@ from .inventory import (
 from .planning import (
     _current_rows,
 )
-from .query import (
-    _live_skill,
-)
+
+
+def _live_skill(root: Path, relpath: str) -> tuple[Path | None, str, bytes | None]:
+    """Read one contained SKILL.md once and return its path, hash/status, and exact bytes."""
+    candidate = (root / Path(relpath)).resolve(strict=False)
+    if candidate != root and root not in candidate.parents:
+        return None, "outside_store", None
+    if not candidate.is_file():
+        return None, "missing", None
+    try:
+        body = candidate.read_bytes()
+    except OSError:
+        return None, "unreadable", None
+    return candidate, hashlib.sha256(body).hexdigest(), body
+
+
 def context_status(args: Any) -> dict[str, Any]:
-    """SK8: compare the current persisted snapshot with a fresh read-only package inventory."""
+    """Compare the current persisted snapshot with a fresh read-only package inventory."""
     try:
         root = _store_root(args)
         sync, contexts, surfaces = _current_rows()
@@ -49,7 +66,7 @@ def context_status(args: Any) -> dict[str, Any]:
             "skill_count": 0,
             "surface_count": 0,
             "reason": "no_applied_snapshot",
-            "required_action": "run SK6 --action plan, review it, then apply the confirmed snapshot",
+            "required_action": word('runtime.skill_context_management.required_action.run_manage_skills_reconcile'),
         }
     hosts = _hosts(args)
     stored_hosts = json.loads(sync[8])
@@ -64,7 +81,6 @@ def context_status(args: Any) -> dict[str, Any]:
             _context_id,
             name,
             _description,
-            _covers_json,
             relpath,
             expected_hash,
             package_hash,
@@ -104,7 +120,7 @@ def context_status(args: Any) -> dict[str, Any]:
     context_names = {row[0]: row[1] for row in contexts}
     stored_surface_states = {
         (context_names[context_id], host): (relpath, path_kind, status)
-        for context_id, host, relpath, path_kind, status, _policy_state, _content_hash in surfaces
+        for context_id, host, relpath, path_kind, status, _content_hash in surfaces
         if context_id in context_names and host in hosts
     }
     live_surface_states = {
@@ -120,21 +136,7 @@ def context_status(args: Any) -> dict[str, Any]:
         stored_surface_states.get(key) != live_surface_states.get(key)
         for key in set(stored_surface_states) | set(live_surface_states)
     )
-    stored_policy_states = {
-        (context_names[context_id], host): policy_state
-        for context_id, host, _relpath, _path_kind, _status, policy_state, _content_hash in surfaces
-        if context_id in context_names and host in hosts
-    }
-    live_policy_states = {
-        (name, surface["host"]): surface["policy_state"]
-        for name, record in live_records.items()
-        for surface in record["surfaces"]
-    }
-    policy_drift = sum(
-        stored_policy_states.get(key) != live_policy_states.get(key)
-        for key in set(stored_policy_states) | set(live_policy_states)
-    )
-    stored_publication_states = {row[1]: (row[9], row[10]) for row in contexts}
+    stored_publication_states = {row[1]: (row[8], row[9]) for row in contexts}
     live_publication_states = {
         name: (record["publication_status"], record["publication_reason"])
         for name, record in live_records.items()
@@ -143,16 +145,12 @@ def context_status(args: Any) -> dict[str, Any]:
         stored_publication_states.get(name) != live_publication_states.get(name)
         for name in set(stored_publication_states) | set(live_publication_states)
     )
-    policy_counts = {state: 0 for state in _POLICY_STATES}
-    for state in live_policy_states.values():
-        policy_counts[state] += 1
     publication_counts = {state: 0 for state in _PUBLICATION_STATUSES}
     for status in live_publication_states.values():
         publication_counts[status[0]] += 1
     automatic_context_surfaces = sum(
         record["validation_status"] == "valid"
         and surface["validation_status"] == "correct"
-        and surface["policy_state"] == "on"
         for record in live_records.values()
         for surface in record["surfaces"]
     )
@@ -160,7 +158,26 @@ def context_status(args: Any) -> dict[str, Any]:
     for record in live_records.values():
         for surface in record["surfaces"]:
             surface_counts[surface["validation_status"]] += 1
+    # Report BOTH dimensions per skill: agent-serving state (snapshot,
+    # junction-irrelevant) and host-surface state (invocation only).
+    from ..skill_context_support import agent_serving_state
+
+    skill_dimensions = []
+    for name, record in sorted(live_records.items(), key=lambda item: item[0].casefold()):
+        for surface in record["surfaces"]:
+            serving, reason = agent_serving_state(name, record["validation_status"] == "valid")
+            entry = {
+                "name": name,
+                "host": surface["host"],
+                "agent_serving": serving,
+                "host_surface": surface["validation_status"],
+            }
+            if reason:
+                entry["serving_reason"] = reason
+            skill_dimensions.append(entry)
+
     return {
+        "skill_dimensions": skill_dimensions,
         "status": "OK",
         "available": True,
         "current": live_inventory_hash == sync[5] and not host_scope_drift and not orphan_surfaces,
@@ -179,12 +196,9 @@ def context_status(args: Any) -> dict[str, Any]:
         "validation_healthy": invalid == 0,
         "surface_drift": surface_drift,
         "surface_counts": surface_counts,
-        "policy_drift": policy_drift,
         "publication_drift": publication_drift,
-        "policy_counts": policy_counts,
         "publication_counts": publication_counts,
         "automatic_context_surfaces": automatic_context_surfaces,
-        "policy_restricted_surfaces": sum(policy_counts[state] for state in _POLICY_STATES if state != "on"),
         "host_scope_drift": host_scope_drift,
         "orphan_surface_count": len(orphan_surfaces),
         "orphan_surfaces": orphan_surfaces,

@@ -25,24 +25,11 @@ from skill_package_prompt_base import (
     DEFAULT_VERIFICATION,
     DEFAULT_WORKFLOW,
     OrderedDict,
-    Path,
-    REPO_ROOT,
     dataclass,
     field,
     re,
     urlparse,
 )
-def _read_canonical_checker(filename: str, *, repo_root: Path | None = None) -> str:
-    """Read a bundled checker, or return the fallback instruction embedded in the prompt."""
-    path = (repo_root or REPO_ROOT) / ".agents" / "skills" / "skill-drafting" / "scripts" / filename
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return "# bundled checker not available in this clone; write the fallback described above."
-
-
-CANONICAL_CLAUDE_USAGE_CHECKER = _read_canonical_checker("claude_usage_check.py")
-CANONICAL_CODEX_USAGE_CHECKER = _read_canonical_checker("codex_usage_check.py")
 
 
 @dataclass
@@ -52,7 +39,7 @@ class SourceEntry:
     Stored inside RunEntry and serialized (base64-encoded JSON) into the log so
     the registry survives quit/Continue. ``content_path`` (for URL sources)
     optionally points at a pre-fetched local copy; otherwise the generated prompt
-    instructs the executing agent to fetch the URL and cache it under AI/work.
+    instructs the executing agent to fetch the URL and cache it under work/.
     Local sources must exist on disk; URL sources are always usable.
     """
 
@@ -96,7 +83,7 @@ class SourceEntry:
     def content_instruction(self, fetch_dir_abs: str = "") -> str:
         """Return the per-source content-handling line for the generated prompt.
 
-        ``fetch_dir_abs`` is the absolute per-skill fetch cache (``AI/work/<slug>-docs``) where the
+        ``fetch_dir_abs`` is the absolute per-skill fetch cache (``work/<slug>-docs``) where the
         agent saves fetched URL content before digesting.
         """
         from skill_package_workflow.basics import abs_repo_path, local_path_exists
@@ -107,7 +94,7 @@ class SourceEntry:
                     f"pre-fetched content is at {abs_repo_path(self.content_path)}; digest from there, "
                     "and re-fetch the live URL only to fill gaps"
                 )
-            target = fetch_dir_abs or "the build's AI/work/<slug>-docs fetch cache"
+            target = fetch_dir_abs or "the build's work/<slug>-docs fetch cache"
             return (
                 "fetch this URL and follow its relevant in-domain links deeply, save the extracted "
                 f"notes under {target}/, then digest from your fetch; never invent content"

@@ -43,6 +43,8 @@ from parallax_prompt_support import (
     os,
     sys,
     wintypes,
+    HistoryEntry,
+    OrderedDict,
 )
 def verify_no_brackets(text: str) -> None:
     """Raise an error if generated text still has square-bracket placeholders."""

@@ -1,0 +1,15 @@
+<!-- kaizen-language-pack {"kind":"language_pack","language":"spanish","schema_version":1,"role":"documentation"} -->
+# kaizen.py alcance tarea
+
+La unidad más pequeña que puede ejecutarse y verificarse de forma independiente y que produce un resultado acotado para exactamente un plan al que pertenece. Puede contener acciones atómicas inseparables. Un plan ejecuta sus tareas en el orden en que se crean y `alcance plan reordenar_tareas` cambia ese orden. `alcance tarea revisar` revisa una tarea a partir de un archivo TASK_REVISION_<yyyyMMddHHmmss>.json en la carpeta de trabajo de su plan, `alcance tarea eliminar` quita de su plan una tarea que no está completada ni abandonada y `adaptar tarea abandonar` cierra una con un motivo.
+
+Abra la página de un verbo para consultar su referencia completa de comandos.
+
+| Verbo | Propósito | Abrir |
+| --- | --- | --- |
+| `buscar` | Busca tareas por texto o enumera las tareas de un plan o registro de investigación con --plan. Úselo para localizar una tarea antes de revisarla, eliminarla o reordenarla. | [CLI_ALCANCE_tarea_buscar.md](CLI_ALCANCE_tarea_buscar.md) |
+| `devolver` | Devuelve una tarea por id con su acción, su destino, su cuerpo, su estado y su id de revisión actual. Úselo al revisar una tarea o comprobar lo que registra. | [CLI_ALCANCE_tarea_devolver.md](CLI_ALCANCE_tarea_devolver.md) |
+| `crear` | Agrega una tarea al final de un plan o registro de investigación a partir de un archivo TASK_CREATE en su carpeta de trabajo: título, resumen, acción, destino y, para un traslado, ruta de destino. Úselo cuando un plan necesite trabajo que aún no enumera, antes de realizar ese trabajo. | [CLI_ALCANCE_tarea_crear.md](CLI_ALCANCE_tarea_crear.md) |
+| `revisar` | Escribe la revisión siguiente de una tarea a partir de un archivo TASK_REVISION en la carpeta de trabajo de su plan y devuelve la tarea a ready, sea cual sea su estado; el plan sigue entonces a sus tareas. Úselo cuando deban cambiar el texto, la acción, el destino o la ruta de destino de una tarea, o deba rehacerse trabajo completado. Con --lote revisa muchas tareas a partir de un archivo TASK_REVISION_<yyyyMMddHHmmss>.jsonl situado directamente en la carpeta de trabajo del plan que contiene la tarea de cada línea, una solicitud por línea con su id_de_tarea, que se usa una sola vez como un archivo de solicitud individual. | [CLI_ALCANCE_tarea_revisar.md](CLI_ALCANCE_tarea_revisar.md) |
+| `eliminar` | Elimina de su plan una tarea que no está completada ni abandonada, protegido por el id de revisión actual del plan. Úselo cuando una tarea ready se haya creado por error; una tarea cuyo trabajo ya no se necesita se abandona en cambio con `adaptar tarea abandonar`. | [CLI_ALCANCE_tarea_eliminar.md](CLI_ALCANCE_tarea_eliminar.md) |
+| `recalcular_hash` | Vuelve a calcular los hashes de revisión almacenados de una tarea a partir de su contenido almacenado; ningún plan ni programa cambia. Úselo cuando el content_hash_verified de una tarea indique false aunque su contenido sea correcto. | [CLI_ALCANCE_tarea_recalcular_hash.md](CLI_ALCANCE_tarea_recalcular_hash.md) |

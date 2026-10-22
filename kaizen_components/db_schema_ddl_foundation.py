@@ -57,7 +57,6 @@ DDL_PART = [
         source_command TEXT,
         writer_role TEXT,
         artifact_ids_json TEXT,
-        source_gotcha_id TEXT,
         content_hash TEXT NOT NULL,
         current_revision_id TEXT
     )
@@ -170,21 +169,6 @@ DDL_PART = [
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS ledger_events (
-        id TEXT PRIMARY KEY,
-        created_at TEXT NOT NULL,
-        task_id TEXT,
-        scope TEXT NOT NULL,
-        status TEXT NOT NULL,
-        title TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        body TEXT NOT NULL,
-        source_command TEXT,
-        writer_role TEXT,
-        content_hash TEXT NOT NULL
-    )
-    """,
-    """
     CREATE TABLE IF NOT EXISTS verification_events (
         id TEXT PRIMARY KEY,
         created_at TEXT NOT NULL,
@@ -241,7 +225,9 @@ DDL_PART = [
         summary TEXT NOT NULL,
         body TEXT NOT NULL,
         artifact_ids_json TEXT,
-        content_hash TEXT NOT NULL
+        content_hash TEXT NOT NULL,
+        verdict TEXT,
+        priority TEXT
     )
     """,
     """
@@ -258,19 +244,6 @@ DDL_PART = [
         supersedes TEXT,
         summary TEXT NOT NULL,
         body TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS irl_reviews (
-        id TEXT PRIMARY KEY,
-        created_at TEXT NOT NULL,
-        review_id TEXT NOT NULL,
-        event_type TEXT NOT NULL,
-        status TEXT NOT NULL,
-        decision TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        body TEXT NOT NULL,
-        content_hash TEXT NOT NULL
     )
     """,
 ]

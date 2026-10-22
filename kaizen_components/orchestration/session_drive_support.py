@@ -1,34 +1,35 @@
-"""Driven-conversation lifecycle and approval rendezvous (H2.2).
+"""Driven-conversation lifecycle and approval rendezvous.
 
-The M6 LocalLLMAdapter owns the model loop but is otherwise passive -- it emits recorder events and
+The LocalLLMAdapter owns the model loop but is otherwise passive, it emits recorder events and
 parks on an on_approval callback. This module is the daemon-side glue that makes a *driven* session:
-a C1 session + T5 agent-run envelope, an adapter whose recorder bridges to the supervisor's T6 funnel,
+a session plus agent-run envelope, an adapter whose recorder bridges to the supervisor's event funnel,
 a background thread per turn, and a per-correlation approval waiter the daemon releases when a client
-approves over the loopback. One C1/T5 remains open across ``running -> idle`` turn cycles. Only explicit
-close (success) or a fatal/kill/shutdown path finalizes T8.
+approves over the loopback. One session and run pair remains open across ``running -> idle`` turn
+cycles. Only explicit close (success) or a fatal/kill/shutdown path finalizes the run.
 
 The waiter is the crux of the fail-closed approval contract. The adapter emits ``approval open`` (with
-the policy decision's ``correlation_hash``) before ``record_ask`` persists the C4 row,
+the policy decision's ``correlation_hash``) before ``record_ask`` persists the approval row,
 so an ``approval_id``-keyed client races the DB write. The client therefore approves by the RACE-FREE
 ``correlation_id`` from the stream event; :class:`_ApprovalWaiter` parks the adapter's approval thread
-per ``correlation_hash`` with NO waiter-side timeout -- the adapter's ``approval_timeout`` is the sole
+per ``correlation_hash`` with NO waiter-side timeout, the adapter's ``approval_timeout`` is the sole
 clock, so the fail-closed guarantee (a stuck approval denies) is preserved end to end.
 
 STDOUT stays pristine: this module never prints; the supervisor's logger is injected. It writes NO DB
-rows itself -- the adapter emits recorder events that the supervisor funnels to T5/T6/T8, and the
-lifecycle finalize goes through the supervisor's T5 handlers. Stdlib only.
+rows itself, the adapter emits recorder events that the supervisor funnels to the run, event, and
+finalize writes, and the lifecycle finalize goes through the supervisor's run handlers. Stdlib only.
 """
 
 from __future__ import annotations
 
 import copy
-import threading
 import json
+import threading
 import uuid
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
+from kaizen_components.json_text import json_text
 
 if TYPE_CHECKING:
     from .adapters import Adapter, TurnResult
@@ -43,7 +44,7 @@ DRIVEN_APPROVAL_TIMEOUT_DEFAULT = 300.0
 # or buggy client cannot pin an accept-loop thread indefinitely; the webview re-polls.
 SESSION_LONG_POLL_MAX_S = 25.0
 
-# Ephemeral streamed text is bounded independently from durable T6 events. Small provider fragments
+# Ephemeral streamed text is bounded independently from durable agent events. Small provider fragments
 # stay intact; an unexpectedly large fragment is split before admission so one delta can always fit
 # inside the 256 KiB response batch.
 DELTA_RING_MAX_CHUNKS = 2_048
@@ -73,7 +74,7 @@ def _split_utf8(text: str, limit: int = DELTA_FRAGMENT_MAX_BYTES) -> list[str]:
                 break
             except UnicodeDecodeError as error:
                 end = error.start
-                if end <= 0:  # pragma: no cover -- UTF-8 code points are at most four bytes
+                if end <= 0:  # pragma: no cover (UTF-8 code points are at most four bytes)
                     raise
         raw = raw[end:]
     return chunks
@@ -128,7 +129,7 @@ class DeltaRing:
         encoded_bytes = len(b'{"deltas":[') + len(b"]}")
         cursor = since
         for item in items:
-            item_bytes = len(json.dumps(item, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
+            item_bytes = len(json_text(item, separators=(",", ":")).encode("utf-8"))
             candidate_bytes = encoded_bytes + item_bytes + (1 if batch else 0)
             if candidate_bytes > DELTA_BATCH_MAX_BYTES:
                 break
@@ -163,7 +164,7 @@ class _ApprovalWaiter:
     """A parked approval for one ``correlation_hash``. The adapter's approval thread blocks in
     :meth:`wait` (bounded by the adapter's approval_timeout, NOT here); the daemon's ``approve`` handler
     calls :meth:`release` with the decision string once the client decides by correlation_id. A single
-    release wins (idempotent); a second decide is a no-op here (the C4 state machine refuses the DB
+    release wins (idempotent); a second decide is a no-op here (the approval state machine refuses the DB
     re-decide with DENIED_APPROVAL_ALREADY_DECIDED, which the daemon surfaces)."""
 
     __slots__ = ("_event", "_decision", "_lock", "_released")
@@ -193,7 +194,7 @@ class _ApprovalWaiter:
 
     def wait(self, timeout: float | None) -> str:
         """Block until released or ``timeout`` (the adapter's approval_timeout) elapses. A timeout is a
-        fail-closed deny -- identical to the adapter's own no-callback / timeout path."""
+        fail-closed deny, identical to the adapter's own no-callback / timeout path."""
         from .adapters.local_llm import DECISION_DENIED
 
         decision, _timed_out = self.wait_result(timeout)
@@ -237,7 +238,7 @@ class DrivenSession:
     """One daemon-driven conversation. Owns the adapter, current turn thread, and approval
     waiters. ``waiters`` maps ``correlation_hash`` -> :class:`_ApprovalWaiter`; the on_approval callback
     installs one per ask and the daemon's approve/kill paths resolve them. ``state`` is the authoritative
-    in-memory ``open|running|idle|terminal`` lifecycle; the durable reducer remains authoritative for T8.
+    in-memory ``open|running|idle|terminal`` lifecycle; the durable reducer remains authoritative for the finalization.
     ``lock`` makes concurrent turn/close/kill requests deterministic."""
 
     session_id: str
@@ -269,7 +270,7 @@ class DrivenSession:
     _workflow_relaunch: dict[str, Any] | None = None
     # On-park approval re-check (the race fix). The adapter emits approval/open then parks the waiter
     # slightly later; an approve landing in that gap would strand the waiter until approval_timeout.
-    # This callable (session_id, correlation) -> the adapter decision string when the C4 row is ALREADY
+    # This callable (session_id, correlation) -> the adapter decision string when the approval row is ALREADY
     # decided, else None. The supervisor injects a connect-per-call DB read; DB errors return None so the
     # ask path never crashes and falls through to normal parking (fail-closed clock unchanged).
     approval_recheck: Callable[[str, str], str | None] | None = None
@@ -434,7 +435,7 @@ class DrivenSession:
 
     def park_waiter(self, correlation_hash: str) -> _ApprovalWaiter:
         """Install (or reuse) the waiter for ``correlation_hash`` and return it. Reuse means a re-decided
-        identical action (same policy correlation) parks on the SAME waiter -- so a client approve that
+        identical action (same policy correlation) parks on the SAME waiter, so a client approve that
         raced an adapter re-ask still lands."""
         with self.lock:
             waiter = self.waiters.get(correlation_hash)
@@ -446,7 +447,7 @@ class DrivenSession:
     def resolve_waiter(self, correlation_hash: str, decision: Any) -> bool:
         """Release the waiter for ``correlation_hash`` (the daemon approve path). Returns True iff a live
         waiter was released; False when none is parked (the client raced ahead of the adapter's ask, or
-        the correlation is unknown -- the caller surfaces that)."""
+        the correlation is unknown, the caller surfaces that)."""
         with self.lock:
             waiter = self.waiters.get(correlation_hash)
         if waiter is None:
@@ -454,7 +455,7 @@ class DrivenSession:
         return waiter.release(decision)
 
     def bind_broker_approval(self, correlation_hash: str, approval_id: str) -> _ApprovalWaiter:
-        """Bind a committed broker C4 to its waiter before the adapter is allowed to park."""
+        """Bind a committed broker approval to its waiter before the adapter is allowed to park."""
 
         with self.lock:
             waiter = self.waiters.get(correlation_hash)
@@ -655,13 +656,13 @@ class DrivenSession:
     def on_approval(self, request: dict[str, Any]) -> str:
         """The adapter's :meth:`LocalLlmAdapter.on_approval` callback. Parks per ``correlation_id``
         (== the policy decision correlation_hash the stream event carries) and blocks on the waiter,
-        bounded by the adapter's approval_timeout -- the SOLE clock. A missing correlation_id cannot be
+        bounded by the adapter's approval_timeout, the SOLE clock. A missing correlation_id cannot be
         resolved race-free, so it fails closed immediately.
 
         On-park re-check (race fix): AFTER parking (so a concurrent approve resolves it either via the
         recheck here or via the daemon's resolve_waiter), before blocking, ask ``approval_recheck`` whether
-        the C4 row is already decided; if so, resolve the waiter with that decision instantly instead of
-        stranding it until approval_timeout. The decision is consumed exactly once -- release() is
+        the approval row is already decided; if so, resolve the waiter with that decision instantly instead of
+        stranding it until approval_timeout. The decision is consumed exactly once, release() is
         idempotent, so a daemon resolve that raced this recheck is a no-op. A recheck exception falls
         through to normal parking (fail-closed clock preserved)."""
         from .adapters.local_llm import DECISION_DENIED
@@ -673,7 +674,7 @@ class DrivenSession:
         if self.approval_recheck is not None:
             try:
                 decided = self.approval_recheck(self.session_id, str(correlation))
-            except Exception:  # noqa: BLE001 -- a recheck DB error must never crash the ask path
+            except Exception:  # noqa: BLE001 (a recheck DB error must never crash the ask path)
                 decided = None
             if decided is not None:
                 waiter.release(decided)  # idempotent: a daemon resolve that raced is a no-op

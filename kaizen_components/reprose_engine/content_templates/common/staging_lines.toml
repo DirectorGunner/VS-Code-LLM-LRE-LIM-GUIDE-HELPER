@@ -1,0 +1,38 @@
+schema_version = 1
+
+# The lines an earlier staging step wrote into each reference, which no engine code writes: a publication marker that
+# names the reference's area, and in a page split into parts, a line naming the file the part came from. Authoring
+# keeps both out of the author's spans, refuses a reference whose marker is altered, repeated or bound to another area,
+# and drops the marker when it publishes; conformance removes both lines. Authoring verification reads these from a
+# campaign's retained catalog, or from the engine's current one when that retained catalog lacks any of them.
+
+[patterns."common.staging_lines.marker"]
+expression = """\
+    > (?P<area>[A-Za-z0-9]+(?:[ _-][A-Za-z0-9]+)*) reference\\. (?:Original prose|Verbatim docs); \
+    identifiers preserved verbatim\\."""
+flags = 32
+rationale = """\
+    The publication marker line in either sentence a staging step wrote, naming its reference's area as the group \
+    area, which authoring binds to the area of the reference's path."""
+
+[patterns."common.staging_lines.claim"]
+expression = 'reference\. (?:Original prose|Verbatim docs); identifiers preserved verbatim\.'
+flags = 32
+rationale = """\
+    The marker's sentence wherever it stands, so a marker moved into a list item, a nested quote or prose is found and \
+    a repeated one is counted."""
+
+[words."common.staging_lines.marker_words"]
+description = """\
+    A quoted line holding any of these reads as a publication marker, so one that is no staging line is an altered \
+    marker."""
+values = ["Original prose", "Verbatim docs", "identifiers preserved verbatim", " reference."]
+
+[patterns."common.staging_lines.part"]
+expression = """\
+    > Split part [1-9][0-9]* of [1-9][0-9]* from `[^`\\r\\n]+`\\. (?:Original prose|Verbatim docs); \
+    identifiers preserved verbatim\\."""
+flags = 32
+rationale = """\
+    The line a staging step wrote at the top of each part of a page it split, naming the file the part came from; it \
+    is no second marker."""

@@ -1,0 +1,80 @@
+# kaizen-language-pack {"kind":"language_pack","language":"spanish","schema_version":1,"role":"messages"}
+AK_MSG_bootstrap.cmd.another_location	Elija otra ubicación.
+AK_MSG_bootstrap.cmd.argument_path	Se usa la ruta del argumento: ~q{0}~q
+AK_MSG_bootstrap.cmd.blank	DEVROOT no puede estar vacío.
+AK_MSG_bootstrap.cmd.c	  2~r C:\dev
+AK_MSG_bootstrap.cmd.cancel	  C~r Cancelar
+AK_MSG_bootstrap.cmd.cancelled	Cancelado. DEVROOT no se modificó.
+AK_MSG_bootstrap.cmd.choose	Elija dónde Agent Kaizen debe guardar los repositorios, las herramientas y los registros de instalación:
+AK_MSG_bootstrap.cmd.cmd_example	  cmd         set ~qDEVROOT={0}~q
+AK_MSG_bootstrap.cmd.confirm_location	¿Usar esta ubicación? S/N: 
+AK_MSG_bootstrap.cmd.current	DEVROOT guardado actualmente: ~q{0}~q
+AK_MSG_bootstrap.cmd.current_shell	Para usarlo ahora en ESTA consola ~osin reiniciarla~r:
+AK_MSG_bootstrap.cmd.custom	  3~r Ruta personalizada
+AK_MSG_bootstrap.cmd.custom_blank	ERROR: la ruta personalizada de DEVROOT no puede estar vacía.
+AK_MSG_bootstrap.cmd.custom_prompt	Ruta personalizada de DEVROOT: 
+AK_MSG_bootstrap.cmd.d_missing	  1~r D:\dev ~ounidad D: no disponible~r
+AK_MSG_bootstrap.cmd.d_recommended	  1~r D:\dev ~orecomendado~r
+AK_MSG_bootstrap.cmd.d_unavailable	ERROR: D:\ no está disponible en esta sesión de Windows.
+AK_MSG_bootstrap.cmd.detected	  detectado     : ~q{0}~q
+AK_MSG_bootstrap.cmd.detecting	Detección de devroot a partir de la ubicación de este script:
+AK_MSG_bootstrap.cmd.devroot_heading	=== Configurar DEVROOT =====================================================
+AK_MSG_bootstrap.cmd.done	Listo.
+AK_MSG_bootstrap.cmd.drive_missing	La unidad o raíz de DEVROOT no existe: {0}\
+AK_MSG_bootstrap.cmd.drive_required	DEVROOT debe incluir una unidad; por ejemplo, D:\dev.
+AK_MSG_bootstrap.cmd.error_prefix	ERROR: 
+AK_MSG_bootstrap.cmd.explicit_path	Indique una ruta explícita; por ejemplo: SetDevRoot.cmd X:\your\devroot /asumirsi
+AK_MSG_bootstrap.cmd.folder_required	DEVROOT debe ser la ruta de una carpeta, no solo la raíz de una unidad.
+AK_MSG_bootstrap.cmd.found	  [encontrada] {0}
+AK_MSG_bootstrap.cmd.help_aliases	  /ayuda      muestre esta ayuda. También se admiten: /?  /help  -h  --help  help
+AK_MSG_bootstrap.cmd.help_codes	permisos de administrador. Códigos de salida: 0 configurado/ya correcto, 1 error, 2 rechazado.
+AK_MSG_bootstrap.cmd.help_effects	Configura SOLO la variable de usuario DEVROOT ~omediante setx~r; nunca modifica PATH. No se requieren
+AK_MSG_bootstrap.cmd.help_example	             SetDevRoot.cmd X:\your\devroot
+AK_MSG_bootstrap.cmd.help_help	  SetDevRoot.cmd /ayuda
+AK_MSG_bootstrap.cmd.help_invocation	  SetDevRoot.cmd [ruta] [/sinpausa] [/soloplan] [/listarpasos] [/sin-escrituras-entorno-usuario] [/asumirsi] [/idioma english~vspanish]
+AK_MSG_bootstrap.cmd.help_language	  /idioma english~vspanish selecciona solo la presentación; los alias en inglés siguen siendo válidos.
+AK_MSG_bootstrap.cmd.help_menu	             1~r D:\dev  2~r C:\dev  3~r Ruta personalizada
+AK_MSG_bootstrap.cmd.help_never_c	             Nunca elige C:\dev sin avisar.
+AK_MSG_bootstrap.cmd.help_no_path	  ~osin ruta~r elija DEVROOT de forma interactiva:
+AK_MSG_bootstrap.cmd.help_nopause	  /sinpausa  sin interacción: no solicita datos ni pausa al final ~oalias -q~r.
+AK_MSG_bootstrap.cmd.help_path	  ruta       use esa carpeta ~oomite la solicitud de confirmación~r; por ejemplo:
+AK_MSG_bootstrap.cmd.help_plan	  /soloplan  muestre lo que se configuraría; no escriba en HKCU\Environment.
+AK_MSG_bootstrap.cmd.help_requires_path	             Requiere una ruta, salvo que DEVROOT ya esté configurado.
+AK_MSG_bootstrap.cmd.help_session	  /sin-escrituras-entorno-usuario actualice solo esta sesión de cmd; omita la escritura persistente.
+AK_MSG_bootstrap.cmd.help_steps	  /listarpasos muestre el plan de instalación; no escriba en HKCU\Environment.
+AK_MSG_bootstrap.cmd.help_title	SetDevRoot.cmd: configurar la variable de entorno de usuario DEVROOT
+AK_MSG_bootstrap.cmd.help_usage	Uso:
+AK_MSG_bootstrap.cmd.help_yes	  /asumirsi  acepte D:\dev si D: existe, o las rutas explícitas, sin solicitar confirmación.
+AK_MSG_bootstrap.cmd.issues	Finalizó con problemas ~osalida {0}~r.
+AK_MSG_bootstrap.cmd.menu_prompt	DEVROOT [1/2/3/C]: 
+AK_MSG_bootstrap.cmd.missing_sibling	  [faltante]   {0}
+AK_MSG_bootstrap.cmd.new_terminals	Esto se conserva para las terminales y aplicaciones NUEVAS; las que ya están abiertas deben reiniciarse.
+AK_MSG_bootstrap.cmd.no_d	ERROR: D:\ no está disponible y /asumirsi no elegirá C:\dev sin avisar.
+AK_MSG_bootstrap.cmd.no_siblings	  ADVERTENCIA: no se encontró ninguna de las carpetas hermanas esperadas; vuelva a comprobar este devroot.
+AK_MSG_bootstrap.cmd.nothing_changed	No se modificó nada. Elija D:\dev, C:\dev o indique una ruta de carpeta personalizada.
+AK_MSG_bootstrap.cmd.overwrite	¿Sobrescribir DEVROOT? [s/N] 
+AK_MSG_bootstrap.cmd.path_example	Indique una ruta; por ejemplo: SetDevRoot.cmd D:\dev /sinpausa
+AK_MSG_bootstrap.cmd.pause	Presione cualquier tecla para continuar . . .
+AK_MSG_bootstrap.cmd.plan_only	Solo plan: no se escribió en el entorno del usuario.
+AK_MSG_bootstrap.cmd.preview	Solo plan: se configuraría DEVROOT = ~q{0}~q, pero no se escribió en el entorno del usuario.
+AK_MSG_bootstrap.cmd.previous	El valor actual de DEVROOT es: ~q{0}~q
+AK_MSG_bootstrap.cmd.proposed	El nuevo valor sería:          ~q{0}~q
+AK_MSG_bootstrap.cmd.protected	DEVROOT no debe estar dentro de {0}.
+AK_MSG_bootstrap.cmd.ps_example	  PowerShell  $env:DEVROOT='{0}'
+AK_MSG_bootstrap.cmd.required	ERROR: se requiere DEVROOT en el modo sin interacción.
+AK_MSG_bootstrap.cmd.selected	DEVROOT seleccionado: ~q{0}~q
+AK_MSG_bootstrap.cmd.session_only	No se solicitó escribir en el entorno del usuario. Esta sesión de cmd usará DEVROOT = ~q{0}~q; HKCU\Environment no cambia.
+AK_MSG_bootstrap.cmd.setting	Configurando DEVROOT = ~q{0}~q ~oalcance de usuario, mediante setx~r...
+AK_MSG_bootstrap.cmd.setup_folder	  carpeta setup : ~q{0}~q
+AK_MSG_bootstrap.cmd.setx_failed	ERROR: setx falló; DEVROOT no se modificó.
+AK_MSG_bootstrap.cmd.siblings	Carpetas hermanas esperadas dentro de ~q{0}~q:
+AK_MSG_bootstrap.cmd.step_five	  5. Informe las carpetas hermanas esperadas dentro de DEVROOT.
+AK_MSG_bootstrap.cmd.step_four	  4. Guarde DEVROOT, salvo que se indique /soloplan o /sin-escrituras-entorno-usuario.
+AK_MSG_bootstrap.cmd.step_one	  1. Elija DEVROOT a partir de una ruta explícita, el DEVROOT actual, D:\dev o el menú.
+AK_MSG_bootstrap.cmd.step_three	  3. Valide que la unidad exista y que el destino no sea una raíz de unidad ni una ruta del sistema.
+AK_MSG_bootstrap.cmd.step_two	  2. Lea el valor guardado actualmente en HKCU\Environment\DEVROOT.
+AK_MSG_bootstrap.cmd.steps	Pasos previstos de SetDevRoot:
+AK_MSG_bootstrap.cmd.unchanged	DEVROOT ya está configurado en ~q{0}~q. No se requiere ningún cambio.
+AK_MSG_bootstrap.cmd.unset	DEVROOT guardado actualmente: ~osin configurar~r
+AK_MSG_bootstrap.cmd.verification_failed	ERROR: la verificación falló. El registro ahora contiene ~q{0}~q.
+AK_MSG_bootstrap.cmd.verified	Verificado: HKCU\Environment\DEVROOT = ~q{0}~q

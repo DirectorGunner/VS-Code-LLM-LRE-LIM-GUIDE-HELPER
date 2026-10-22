@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "kind": "reprose-finding-codes",
+  "families": [
+    {
+      "family": "ENC",
+      "subject": "encoding and Unicode safety",
+      "repair": "The replacement introduced bytes the source did not have. Return single-line ASCII prose with no control, bidi, confusable, or normalization drift.",
+      "codes": [
+        "ENC_BIDI_INTRODUCED",
+        "ENC_BOM_DRIFT",
+        "ENC_CANDIDATE_UTF8",
+        "ENC_CANONICAL_EQUIVALENCE_DRIFT",
+        "ENC_COMBINING_MARK_DRIFT",
+        "ENC_CONFIGURED_LITERAL_DRIFT",
+        "ENC_CONFUSABLE_INTRODUCED",
+        "ENC_CONTROL_INTRODUCED",
+        "ENC_DEFAULT_IGNORABLE_DRIFT",
+        "ENC_LITERAL_QMARKS_INTRODUCED",
+        "ENC_MIXED_SCRIPT_INTRODUCED",
+        "ENC_MOJIBAKE_INTRODUCED",
+        "ENC_NORMALIZATION_DRIFT",
+        "ENC_PATCH_UTF8",
+        "ENC_RENDERED_UTF8",
+        "ENC_REPLACEMENT_INTRODUCED",
+        "ENC_SOURCE_UTF8",
+        "ENC_SUSPICIOUS_LITERAL_DRIFT",
+        "ENC_UNICODE_WHITESPACE_DRIFT"
+      ]
+    },
+    {
+      "family": "FID",
+      "subject": "meaning fidelity, critical tokens, and filler",
+      "repair": "The replacement changed something the source fixes: a critical token, a functional span, the publication marker, or the amount of source wording carried over. Rewrite the prose around every preserved token.",
+      "codes": [
+        "FID_CRITICAL_TOKEN_ADDED",
+        "FID_CRITICAL_TOKEN_LOST",
+        "FID_FENCED_CODE_DRIFT",
+        "FID_FUNCTIONAL_CODE_PATCH",
+        "FID_FUNCTIONAL_NAVIGATION_PATCH",
+        "FID_FUNCTIONAL_PATH_PATCH",
+        "FID_FUNCTIONAL_PATH_PROSE",
+        "FID_IMMUTABLE_SPAN_PATCH",
+        "FID_LOW_DIVERSITY_FILLER",
+        "FID_MULTILINE_INLINE_CODE_DRIFT",
+        "FID_MULTILINE_LINK_DRIFT",
+        "FID_PUBLICATION_MARKER_ALTERED",
+        "FID_PUBLICATION_MARKER_DUPLICATE",
+        "FID_RENDER_OUTPUT_DRIFT",
+        "FID_REPEATED_PHRASE_CYCLE",
+        "FID_REPEATED_WORD_RUN",
+        "FID_REQUIRED_PATCH_EMPTY",
+        "FID_REQUIRED_PATCH_NOOP",
+        "FID_TABLE_TECHNICAL_EXPRESSION_DRIFT",
+        "FID_VERBATIM_OVERLAP"
+      ]
+    },
+    {
+      "family": "MD",
+      "subject": "Markdown structure fidelity",
+      "repair": "The replacement changed Markdown structure. Restore the exact heading, table, fence, emphasis, escape, entity, break, or reference syntax the span carried.",
+      "codes": [
+        "MD_BLOCKQUOTE_DRIFT",
+        "MD_EMPHASIS_DRIFT",
+        "MD_ENTITY_DRIFT",
+        "MD_ESCAPE_DRIFT",
+        "MD_FENCE_DRIFT",
+        "MD_HARD_BREAK_DRIFT",
+        "MD_HEADING_DRIFT",
+        "MD_INDENTED_CODE_DRIFT",
+        "MD_INLINE_STRUCTURE_DRIFT",
+        "MD_LINE_BREAK_DRIFT",
+        "MD_MALFORMED_REFERENCE_DRIFT",
+        "MD_RAW_HTML_DRIFT",
+        "MD_REFERENCE_DEFINITION_DRIFT",
+        "MD_REFERENCE_LINK_DRIFT",
+        "MD_SETEXT_DRIFT",
+        "MD_TABLE_DELIMITER_DRIFT",
+        "MD_TABLE_DRIFT",
+        "MD_THEMATIC_BREAK_DRIFT"
+      ]
+    },
+    {
+      "family": "ORG",
+      "subject": "submission shape and span coverage",
+      "repair": "The submission shape is wrong. Return exactly one patch per assigned span, in packet order, with only the two declared keys.",
+      "codes": [
+        "ORG_CRITICAL_TOKEN_ORDER",
+        "ORG_PATCH_DUPLICATE",
+        "ORG_PATCH_JSON",
+        "ORG_PATCH_ORDER",
+        "ORG_PATCH_SCHEMA",
+        "ORG_REQUIRED_SPAN_COVERAGE",
+        "ORG_REQUIRED_SPAN_DUPLICATE",
+        "ORG_REQUIRED_SPAN_ORDER",
+        "ORG_REQUIRED_SPAN_SCHEMA"
+      ]
+    },
+    {
+      "family": "SEM",
+      "subject": "review findings",
+      "repair": "Left to a reviewer: a changed file's review, or a meaning difference no equivalence resolved.",
+      "codes": [
+        "MODALITY_ADDED",
+        "MODALITY_DROPPED",
+        "MODALITY_REVIEW",
+        "MODALITY_SWAPPED",
+        "NEGATION_CHANGED",
+        "NEGATION_REVIEW",
+        "SEM_REVIEW_REQUIRED"
+      ]
+    },
+    {
+      "family": "SRC",
+      "subject": "source binding, parse, span partition, and render",
+      "repair": "The submission does not bind to the source the packet named, or the source could not be parsed and rendered. Reread the packet and resubmit against its exact bytes.",
+      "codes": [
+        "SRC_BYTES_REQUIRED",
+        "SRC_DOCUMENT_BOM_MISMATCH",
+        "SRC_DOCUMENT_PREFIX_INVALID",
+        "SRC_DOCUMENT_RAW_MISMATCH",
+        "SRC_DOCUMENT_REL_MISMATCH",
+        "SRC_DOCUMENT_TEXT_MISMATCH",
+        "SRC_HASH_BINDING_CONFLICT",
+        "SRC_HASH_FORMAT",
+        "SRC_HASH_MISMATCH",
+        "SRC_HASH_REQUIRED",
+        "SRC_MARKDOWN_API_UNAVAILABLE",
+        "SRC_PARSE_FAILED",
+        "SRC_POLICY_INVALID",
+        "SRC_PUBLICATION_MARKER_ALTERED",
+        "SRC_PUBLICATION_MARKER_DUPLICATE",
+        "SRC_PUBLICATION_MARKER_PATH",
+        "SRC_REL_INVALID",
+        "SRC_RENDERER_UNAVAILABLE",
+        "SRC_RENDER_BASELINE_FAILED",
+        "SRC_RENDER_BASELINE_MISMATCH",
+        "SRC_RENDER_FAILED",
+        "SRC_RENDER_NONDETERMINISTIC",
+        "SRC_REQUIRED_SPAN_UNKNOWN",
+        "SRC_SPANS_INVALID",
+        "SRC_SPAN_ID_DUPLICATE",
+        "SRC_SPAN_LINE_INDEX",
+        "SRC_SPAN_ORDER",
+        "SRC_SPAN_PARTITION",
+        "SRC_SPAN_RANGE_MISMATCH",
+        "SRC_SPAN_SCHEMA",
+        "SRC_SPAN_UNKNOWN"
+      ]
+    }
+  ]
+}

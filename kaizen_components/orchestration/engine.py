@@ -1,8 +1,8 @@
-"""On-demand engine lifecycle: keepalive refcount, linger, and the parent-watch exit rule (plan D21 / P1R).
+"""On-demand engine lifecycle: keepalive refcount, linger, and the parent-watch exit rule.
 
 The extension runs its governance engine as a silent owned supervisor child started with
 ``daemon run --parent-watch``. This module holds the process-agnostic state and pure decision logic
-that milestone P1R adds on top of the existing supervisor: a per-window keepalive registry (the single
+that sits on top of the supervisor: a per-window keepalive registry (the single
 persistent-connection exception to the one-request-per-connection loopback transport), a bounded linger
 timer, and the exit-rule evaluation the parent-watch heartbeat and stdin-EOF watch both consume.
 

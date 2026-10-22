@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.language_text import word
+
 from ..supervisor_core import (
     CONTINUATION_MAX_BYTES,
     ContinuationTooLarge,
@@ -13,8 +17,15 @@ from ..supervisor_core import (
     validate_resume_metadata,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.writer_lease_support import WriterClaim
+    from kaizen_components.orchestration import policy
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorSessionPreparationPart:
+
+class SupervisorSessionPreparationPart(SupervisorShared):
     def _normalize_session_start_target_args(
         self,
         args: dict[str, Any],
@@ -33,7 +44,7 @@ class SupervisorSessionPreparationPart:
             return args, {
                 "status": "DENIED",
                 "code": "DENIED_PROFILE_INVALID",
-                "required_action": "profile must be a JSON object",
+                "required_action": word('daemon.session_remedy.profile_object'),
             }
         supplied_platform = (request_profile or {}).get("platform")
         if supplied_platform is not None and supplied_platform != expected_platform:
@@ -43,7 +54,7 @@ class SupervisorSessionPreparationPart:
                 "provider_target_id": target["id"],
                 "field": "profile.platform",
                 "required_action": (
-                    "the selected local target and profile.platform must identify the same runtime"
+                    word('daemon.session_remedy.target_platform')
                 ),
             }
         normalized = dict(args)
@@ -166,7 +177,7 @@ class SupervisorSessionPreparationPart:
             materialized, denial = None, {
                 "status": "DENIED",
                 "code": "DENIED_CONTEXT_INVALID",
-                "required_action": "retry without invalid attachment or context references",
+                "required_action": word('daemon.session_remedy.context_retry'),
             }
         if denial is not None or materialized is None:
             if writer_claim is not None and not self._release_claim(writer_claim.claim_id):
@@ -174,7 +185,7 @@ class SupervisorSessionPreparationPart:
             return None, denial or {
                 "status": "DENIED",
                 "code": "DENIED_CONTEXT_INVALID",
-                "required_action": "retry without invalid attachment or context references",
+                "required_action": word('daemon.session_remedy.context_retry'),
             }
         return {
             "snapshot": snapshot,
@@ -243,13 +254,10 @@ class SupervisorSessionPreparationPart:
             return {
                 "adapter_prompt": None,
                 "resume_metadata": None,
-                "retained_payload_ids": (),
-                "retained_revision_ids": (),
             }, None
         history = self._driven_continuation_history(
             continuation_session_id,
             engine,
-            force_legacy=True,
         )
         try:
             continuation_prompt = build_continuation_prompt(
@@ -267,13 +275,9 @@ class SupervisorSessionPreparationPart:
                 "field": "prompt",
                 "limit_bytes": CONTINUATION_MAX_BYTES,
                 "required_action": (
-                    "reduce the prompt or current governed context before retrying"
+                    word('daemon.session_remedy.context_reduce')
                 ),
             }
-        retained_payload_ids, retained_revision_ids = self._retained_context_ids(
-            history,
-            continuation_prompt.retained_message_count,
-        )
         return {
             "adapter_prompt": continuation_prompt.adapter_prompt,
             "resume_metadata": validate_resume_metadata({
@@ -281,8 +285,6 @@ class SupervisorSessionPreparationPart:
                 "omitted_message_count": continuation_prompt.omitted_message_count,
                 "expired_artifacts": list(history.expired_artifacts),
             }),
-            "retained_payload_ids": retained_payload_ids,
-            "retained_revision_ids": retained_revision_ids,
         }, None
 
     def _resolve_resume_provider_target(
@@ -307,6 +309,7 @@ class SupervisorSessionPreparationPart:
             )
             if target_denial is not None:
                 return None, target_denial
+            assert durable_profile is not None  # the persisted target id was read from it
             if (
                 provider_target is None
                 or durable_profile.get("transport_id") != provider_target.get("transport_id")
@@ -316,13 +319,9 @@ class SupervisorSessionPreparationPart:
                     "code": "DENIED_PROVIDER_TARGET_MISMATCH",
                     "provider_target_id": persisted_target_id,
                     "required_action": (
-                        "start a new conversation after the provider transport changes"
+                        word('daemon.session_remedy.transport_changed')
                     ),
                 }
-        direct_claude_transport = bool(
-            provider_target is not None
-            and provider_target.get("transport_id") in ("claude-vscode", "claude-cli")
-        )
         gate = self._gate_driven_engine(engine, provider_target=provider_target)
         if gate is not None:
             return None, gate
@@ -340,8 +339,7 @@ class SupervisorSessionPreparationPart:
                     "model": run_model,
                     "provider_target_id": provider_target["id"],
                     "required_action": (
-                        "refresh capabilities and start a new conversation with an exact model "
-                        "from this target"
+                        word('daemon.session_remedy.target_model')
                     ),
                 }
             if engine != "local_llm" and (
@@ -353,19 +351,16 @@ class SupervisorSessionPreparationPart:
                     "code": "DENIED_PROFILE_UNSUPPORTED",
                     "provider_target_id": provider_target["id"],
                     "required_action": (
-                        "start a new conversation with a profile supported by this exact target"
+                        word('daemon.session_remedy.target_profile')
                     ),
                 }
-        return {
-            "provider_target": provider_target,
-            "direct_claude_transport": direct_claude_transport,
-        }, None
+        return {"provider_target": provider_target}, None
 
     def _prepare_resume_local_profile(
         self,
         *,
         engine: str,
-        durable_profile: Mapping[str, Any] | None,
+        durable_profile: dict[str, Any] | None,
         run_model: object,
         provider_target: Mapping[str, Any] | None,
         image_attachments_enabled: bool,
@@ -384,7 +379,7 @@ class SupervisorSessionPreparationPart:
                 "code": "DENIED_MODEL_UNAVAILABLE",
                 "field": "model",
                 "required_action": (
-                    "start a new conversation with one exact advertised model"
+                    word('daemon.profile.local_model_restart')
                 ),
             }
         raw_backend_flags = durable_local_profile.get("backend_flags")
@@ -403,7 +398,7 @@ class SupervisorSessionPreparationPart:
                 "field": "model",
                 "model": run_model,
                 "required_action": (
-                    "start a new conversation after refreshing exact model capabilities"
+                    word('daemon.session_remedy.model_capabilities')
                 ),
             }
         local_backend_flags = {

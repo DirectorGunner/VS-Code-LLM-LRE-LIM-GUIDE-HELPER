@@ -1,0 +1,69 @@
+schema_version = 1
+
+[patterns."common.authoring.word"]
+expression = "[^\\W\\d_]+"
+flags = 32
+rationale = "Count narrative words across editable parts of a complete source unit."
+
+[[presentations]]
+id = "common.mixed-prose"
+instructions_file = "common/authoring_instructions.md"
+request_file = "common/authoring_request.md"
+repair_file = "common/authoring_repair.md"
+
+[[authoring]]
+id = "common.narrative-unit"
+revision = 1
+description = "Author complete paragraphs and table cells, including short fragments around protected anchors."
+priority = 0
+minimum_unit_words = 2
+minimum_fragment_words = 1
+unchanged_fragment_max_words = 1
+max_unit_chars = 262144
+word_pattern = "common.authoring.word"
+presentation = "common.mixed-prose"
+
+[authoring.scope]
+containers = ["paragraph", "table_cell"]
+
+[authoring.short_fragment]
+maximum_words = 1
+[authoring.short_fragment.match]
+kind = "regex"
+pattern = '''(?<![\w\\])\(?(?:[A-Z]?[a-z][a-z'-]*|[AI])[.,;:!?)]*(?![\w\\])'''
+
+[[authoring.fixtures]]
+name = "mixed-sentence"
+input = "Passing INVALID_INDEX as index will make this handle Invalid"
+units = [["Passing", "as index will make this handle Invalid"]]
+immutable = [" INVALID_INDEX "]
+
+[[authoring.fixtures]]
+name = "short-instruction"
+input = "Use INVALID_INDEX here."
+units = [["Use", "here."]]
+immutable = [" INVALID_INDEX "]
+
+[[authoring.fixtures]]
+name = "single-label"
+input = "Description"
+units = []
+immutable = []
+
+[[authoring.fixtures]]
+name = "heading"
+input = "# More information"
+units = []
+immutable = []
+
+[[authoring.fixtures]]
+name = "short-path-fragment"
+input = 'Read the file at source\library\include\text_format.h before continuing.'
+units = [["Read the file at", "before continuing."]]
+immutable = [' source\library\include\text_format.h ']
+
+[[authoring.fixtures]]
+name = "identifier-in-math"
+input = 'Use Edge.V[0] * BaryCoord[0] to locate the point.'
+units = [["Use Edge.V", "to locate the point."]]
+immutable = ['[0] * BaryCoord[0] ']

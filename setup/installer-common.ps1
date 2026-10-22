@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   Shared installer helpers for Agent Kaizen setup scripts.
 
@@ -51,7 +51,7 @@ function Resolve-AkDevRoot {
     $root = [System.IO.Path]::GetPathRoot($candidate)
     $systemDrive = if ([string]::IsNullOrWhiteSpace($env:SystemDrive)) { 'C:' } else { $env:SystemDrive }
     if ($root -and $root.TrimEnd('\') -ieq $systemDrive.TrimEnd('\')) {
-        throw 'DEVROOT was not supplied and the repo parent is on the system drive. Pass -DevRoot explicitly.'
+        throw (New-AkLanguageError -Key 'common.installer_common.message_001')
     }
     return $candidate
 }
@@ -76,7 +76,7 @@ function Write-AkFileUtf8NoBom {
 
 function Format-AkBytes {
     param([Nullable[Int64]]$Bytes)
-    if ($null -eq $Bytes) { return 'unknown' }
+    if ($null -eq $Bytes) { return (Get-AkWord -Key 'common.bytes_unknown') }
     $b = [double]$Bytes
     if ($b -ge 1GB) { return ('{0:N2} GB' -f ($b / 1GB)) }
     if ($b -ge 1MB) { return ('{0:N1} MB' -f ($b / 1MB)) }
@@ -129,6 +129,7 @@ function Get-AkSafeTail {
 function Initialize-AkInstaller {
     param(
         [Parameter(Mandatory=$true)][string]$Name,
+        [string]$NameKey,
         [Parameter(Mandatory=$true)][string]$RepoRoot,
         [Parameter(Mandatory=$true)][string]$DevRoot,
         [object[]]$Steps,
@@ -142,6 +143,7 @@ function Initialize-AkInstaller {
         [switch]$SelfTest
     )
     $script:AkInstallerName = $Name
+    $script:AkInstallerNameKey = $NameKey
     $script:AkRepoRoot = Resolve-AkFullPath $RepoRoot
     $script:AkDevRoot = Resolve-AkFullPath $DevRoot
     $script:AkPlanOnly = [bool]$PlanOnly
@@ -152,8 +154,8 @@ function Initialize-AkInstaller {
     $script:AkAssumeYes = [bool]$AssumeYes
     $script:AkNoInput = [bool]$NoInput
     $script:AkSelfTest = [bool]$SelfTest
-    $script:AkLogRoot = Join-Path $script:AkDevRoot 'agent-kaizen-setup\logs'
-    $script:AkStatePath = Join-Path $script:AkDevRoot 'agent-kaizen-setup\setup-state.json'
+    $script:AkLogRoot = Join-Path $script:AkRepoRoot 'setup\logs'
+    $script:AkStatePath = Join-Path $script:AkRepoRoot 'setup\state\setup-state.json'
     $script:AkSteps = @($Steps)
     $script:AkStepIndex = @{}
     for ($i = 0; $i -lt $script:AkSteps.Count; $i++) {
@@ -166,17 +168,17 @@ function Initialize-AkInstaller {
 
 function Show-AkPlan {
     Write-Host ''
-    Write-Host $script:AkInstallerName -ForegroundColor White
-    Write-Host ('  RepoRoot: {0}' -f $script:AkRepoRoot)
-    Write-Host ('  DEVROOT : {0}' -f $script:AkDevRoot)
-    Write-Host ('  Logs    : {0}' -f $script:AkLogRoot)
+    Write-Host (Get-AkDeclaredText -Key $script:AkInstallerNameKey -Canonical $script:AkInstallerName) -ForegroundColor White
+    Write-Host ((Get-AkWord -Key 'common.installer_common.message_002') -f $script:AkRepoRoot)
+    Write-Host ((Get-AkWord -Key 'common.installer_common.message_003') -f $script:AkDevRoot)
+    Write-Host ((Get-AkWord -Key 'common.installer_common.message_004') -f $script:AkLogRoot)
     Write-Host ''
-    Write-Host 'Planned setup steps:' -ForegroundColor Cyan
+    Write-Host (Get-AkWord -Key 'common.installer_common.message_005') -ForegroundColor Cyan
     $total = [Math]::Max(1, $script:AkSteps.Count)
     for ($i = 0; $i -lt $script:AkSteps.Count; $i++) {
         $from = [int][Math]::Floor(($i / [double]$total) * 100)
         $to = [int][Math]::Floor((($i + 1) / [double]$total) * 100)
-        Write-Host ('{0,2}. {1,-58} {2,3}% -> {3,3}%' -f ($i + 1), [string]$script:AkSteps[$i].Name, $from, $to)
+        Write-Host ('{0,2}. {1,-58} {2,3}% -> {3,3}%' -f ($i + 1), (Get-AkStepText -Steps $script:AkSteps -Id $script:AkSteps[$i].Id -Canonical $script:AkSteps[$i].Name), $from, $to)
     }
 }
 
@@ -211,7 +213,7 @@ function Write-AkPlanJson {
     param([Parameter(Mandatory=$true)][string]$Path)
     $json = [string]((Get-AkPlanSnapshot) | ConvertTo-Json -Depth 8)
     Write-AkFileUtf8NoBom -Path $Path -Text $json
-    Write-Host ("Plan JSON written: {0}" -f $Path) -ForegroundColor Green
+    Write-Host ((Get-AkWord -Key 'common.installer_common.message_006') -f $Path) -ForegroundColor Green
 }
 
 function Save-AkState {
@@ -228,7 +230,7 @@ function Save-AkState {
         $json = [string]($state | ConvertTo-Json -Depth 8)
         Write-AkFileUtf8NoBom -Path $script:AkStatePath -Text $json
     } catch {
-        Write-Warning ("Setup-state save skipped: {0}" -f $_.Exception.Message)
+        Write-Warning ((Get-AkWord -Key 'common.installer_common.message_007') -f (Get-AkErrorText $_.Exception))
     }
 }
 
@@ -242,7 +244,7 @@ function Write-AkProgress {
     if ($script:AkNoProgressHeader) { return }
     $total = [Math]::Max(1, $script:AkSteps.Count)
     $pct = [int][Math]::Floor(([Math]::Max(0, [Math]::Min($total, $Completed)) / [double]$total) * 100)
-    Write-Host ('[{0,3}%] [{1}/{2}] {3}: {4}' -f $pct, $StepNumber, $total, $Status, $StepName) -ForegroundColor Cyan
+    Write-Host ('[{0,3}%] [{1}/{2}] {3}: {4}' -f $pct, $StepNumber, $total, (Get-AkStatusText $Status), $StepName) -ForegroundColor Cyan
 }
 
 function Invoke-AkStep {
@@ -256,18 +258,19 @@ function Invoke-AkStep {
     if ($script:AkSteps.Count -gt 0) { $stepNo = [Math]::Min($script:AkSteps.Count, $stepNo) }
     $script:AkCurrentStep = $stepNo
     $script:AkCurrentStepName = $Name
+    $displayName = Get-AkStepText -Steps $script:AkSteps -Id $Id -Canonical $Name
     $before = [Math]::Max(0, $stepNo - 1)
     $start = Get-Date
-    Write-AkProgress -Completed $before -StepNumber $stepNo -StepName $Name -Status 'working'
+    Write-AkProgress -Completed $before -StepNumber $stepNo -StepName $displayName -Status 'working'
     Write-Host ''
-    Write-Host ('=== [{0}/{1}] {2} ===' -f $stepNo, [Math]::Max(1, $script:AkSteps.Count), $Name) -ForegroundColor White
+    Write-Host ('=== [{0}/{1}] {2} ===' -f $stepNo, [Math]::Max(1, $script:AkSteps.Count), $displayName) -ForegroundColor White
     try {
         if ($script:AkPlanOnly) {
-            Write-Host 'Plan-only: step not executed.' -ForegroundColor DarkGray
+            Write-Host (Get-AkWord -Key 'common.installer_common.message_008') -ForegroundColor DarkGray
             $status = 'PLAN'
             $reason = ''
         } elseif ($script:AkSelfTest) {
-            Write-Host 'Self-test: validating step shape only; no external actions.' -ForegroundColor DarkGray
+            Write-Host (Get-AkWord -Key 'common.installer_common.message_009') -ForegroundColor DarkGray
             $status = 'SELFTEST'
             $reason = ''
         } else {
@@ -278,7 +281,7 @@ function Invoke-AkStep {
     } catch {
         $status = 'FAILED'
         $reason = $_.Exception.Message
-        Write-Host ("FAILED: {0}" -f $reason) -ForegroundColor Red
+        Write-Host ((Get-AkWord -Key 'common.installer_common.message_010') -f (Get-AkErrorText $_.Exception)) -ForegroundColor Red
         throw
     } finally {
         $elapsed = (Get-Date) - $start
@@ -291,21 +294,21 @@ function Invoke-AkStep {
         })
         Save-AkState
         $done = if ($status -eq 'FAILED') { $before } else { $stepNo }
-        Write-AkProgress -Completed $done -StepNumber $stepNo -StepName $Name -Status $status
+        Write-AkProgress -Completed $done -StepNumber $stepNo -StepName $displayName -Status $status
     }
 }
 
 function Assert-AkExternalAllowed {
-    param([string]$Display)
+    param([object]$Display)
     if ($script:AkNoExternalActions -or $script:AkPlanOnly -or $script:AkSelfTest) {
-        throw "External command blocked by installer safety mode: $Display"
+        throw (New-AkLanguageError -Key 'common.installer_common.message_011' -Values @($Display))
     }
 }
 
 function Assert-AkNetworkAllowed {
-    param([string]$Uri)
+    param([object]$Uri)
     if ($script:AkNoNetwork -or $script:AkPlanOnly -or $script:AkSelfTest) {
-        throw "Network request blocked by installer safety mode: $Uri"
+        throw (New-AkLanguageError -Key 'common.installer_common.message_012' -Values @($Uri))
     }
 }
 
@@ -334,16 +337,16 @@ function Write-AkCommandDashboard {
     $total = [Math]::Max(1, $script:AkSteps.Count)
     $pct = [int][Math]::Floor(($completed / [double]$total) * 100)
     $elapsedText = '{0:00}:{1:00}:{2:00}' -f [int]$Elapsed.TotalHours, $Elapsed.Minutes, $Elapsed.Seconds
-    Write-Host (Fit-AkLine ('Agent Kaizen setup  {0}%  step {1}/{2}  {3}' -f $pct, $script:AkCurrentStep, $total, $Status)) -ForegroundColor Cyan
-    Write-Host (Fit-AkLine ('ACTIVE {0} elapsed {1}: {2}' -f $Spinner, $elapsedText, $Display)) -ForegroundColor Yellow
-    Write-Host (Fit-AkLine ('LOG: {0}' -f $LogPath)) -ForegroundColor DarkGray
-    if (-not [string]::IsNullOrWhiteSpace($Note)) { Write-Host (Fit-AkLine ('NOTE: {0}' -f $Note)) -ForegroundColor DarkYellow }
+    Write-Host (Fit-AkLine ((Get-AkWord -Key 'common.installer_common.extra_004') -f $pct, $script:AkCurrentStep, $total, (Get-AkStatusText $Status))) -ForegroundColor Cyan
+    Write-Host (Fit-AkLine ((Get-AkWord -Key 'common.dashboard.active') -f $Spinner, $elapsedText, $Display)) -ForegroundColor Yellow
+    Write-Host (Fit-AkLine ((Get-AkWord -Key 'common.dashboard.log') -f $LogPath)) -ForegroundColor DarkGray
+    if (-not [string]::IsNullOrWhiteSpace($Note)) { Write-Host (Fit-AkLine ((Get-AkWord -Key 'common.dashboard.note') -f $Note)) -ForegroundColor DarkYellow }
     if (Test-Path -LiteralPath $LogPath) {
         $item = Get-Item -LiteralPath $LogPath -ErrorAction SilentlyContinue
-        if ($item) { Write-Host (Fit-AkLine ('WATCH: command log size {0}, last write {1}' -f (Format-AkBytes $item.Length), $item.LastWriteTime.ToString('HH:mm:ss'))) -ForegroundColor DarkYellow }
+        if ($item) { Write-Host (Fit-AkLine ((Get-AkWord -Key 'common.installer_common.extra_005') -f (Format-AkBytes $item.Length), $item.LastWriteTime.ToString('HH:mm:ss'))) -ForegroundColor DarkYellow }
     }
     Write-Host ''
-    Write-Host 'Recent command output:' -ForegroundColor DarkCyan
+    Write-Host (Get-AkWord -Key 'common.installer_common.message_013') -ForegroundColor DarkCyan
     foreach ($line in (Get-AkSafeTail -Path $LogPath -MaxLines 8)) {
         if (-not [string]::IsNullOrWhiteSpace($line)) { Write-Host (Fit-AkLine ('  ' + $line)) -ForegroundColor DarkGray }
     }
@@ -429,9 +432,9 @@ function Invoke-AkNative {
         $status = if ($exitCode -eq 0) { 'COMPLETE' } else { 'FAILED' }
         Write-AkCommandDashboard -Display $display -LogPath $log -Elapsed ((Get-Date) - $start) -Spinner '*' -Status $status -Note $ActivityNote
         if ($exitCode -ne 0) {
-            Write-Host ("Command failed with exit code {0}. Log: {1}" -f $exitCode, $log) -ForegroundColor Red
+            Write-Host ((Get-AkWord -Key 'common.installer_common.message_014') -f $exitCode, $log) -ForegroundColor Red
             foreach ($line in (Get-AkSafeTail -Path $log -MaxLines 12)) { Write-Host ('  ' + $line) -ForegroundColor DarkGray }
-            if (-not $IgnoreExitCode) { throw "Command failed with exit code ${exitCode}: $display" }
+            if (-not $IgnoreExitCode) { throw (New-AkLanguageError -Key 'common.installer_common.message_015' -Values @("${exitCode}"; "$display")) }
         }
         return $exitCode
     } finally {
@@ -458,10 +461,10 @@ function Resolve-AkPythonExe {
     }
     $winShared = Join-Path $DevRoot 'Python\venvs\kaizen\Scripts\python.exe'
     if (Test-Path -LiteralPath $winShared) { return $winShared }
-    if ($RequireShared) { throw "Shared Agent Kaizen venv Python not found: $winShared. Run the core installer first or pass -PythonExe." }
+    if ($RequireShared) { throw (New-AkLanguageError -Key 'common.installer_common.message_016' -Values @("$winShared")) }
     $cmd = Get-Command python -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     $cmd = Get-Command py -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    throw 'python not found on PATH and shared Agent Kaizen venv is missing.'
+    throw (New-AkLanguageError -Key 'common.installer_common.message_017')
 }

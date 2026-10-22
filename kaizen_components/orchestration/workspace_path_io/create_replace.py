@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ..workspace_path_support import (
+    FileIdentity,
     StableRead,
     WorkspacePathError,
     _SHA256,
@@ -17,8 +20,13 @@ from ..workspace_path_support import (
     secrets,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.workspace_path_authority_shared import WorkspacePathAuthorityShared
+else:
+    WorkspacePathAuthorityShared = object
 
-class WorkspacePathAuthorityCreateReplacePart:
+
+class WorkspacePathAuthorityCreateReplacePart(WorkspacePathAuthorityShared):
 
     def create_exact_exclusive(
         self,
@@ -235,7 +243,7 @@ class WorkspacePathAuthorityCreateReplacePart:
                         os.fsync(source_parent)
                 except OSError:
                     pass
-                return final
+                return source_current
             except WorkspacePathError:
                 raise
             except OSError as error:
@@ -275,6 +283,7 @@ class WorkspacePathAuthorityCreateReplacePart:
                         or hashlib.sha256(source_data).hexdigest() != digest:
                     raise WorkspacePathError("staged file hash or identity does not match")
 
+                target_digest: str | None = None
                 if expected is None:
                     self._require_expected(self._windows_identity_at(destination), None)
                 else:

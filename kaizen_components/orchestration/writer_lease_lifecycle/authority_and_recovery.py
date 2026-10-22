@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..writer_lease_support import (
     MAX_APPLY_RECOVERY_BYTES,
     MAX_APPLY_STAGED_DESCRIPTORS,
     MAX_APPLY_STAGED_TOTAL_BYTES,
     MAX_STAGED_FILE_BYTES,
     Mapping,
+    OwnershipRegistry,
     OwnershipStateError,
     Path,
     WorkspacePathAuthority,
@@ -16,15 +21,19 @@ from ..writer_lease_support import (
     _SHA256,
     contextmanager,
     copy,
-    json,
     os,
     re,
     secrets,
     threading,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.writer_lease_shared import WorkspaceWriterLeaseShared
+else:
+    WorkspaceWriterLeaseShared = object
 
-class WriterLeaseAuthorityAndRecovery:
+
+class WriterLeaseAuthorityAndRecovery(WorkspaceWriterLeaseShared):
 
     def __init__(self, registry: OwnershipRegistry, *, pid: int, nonce: str,
                  clock: Callable[[], str], workspace_root: str | Path) -> None:
@@ -139,12 +148,12 @@ class WriterLeaseAuthorityAndRecovery:
 
         A claim is released per turn, so an uncertainty detected after its turn gave the claim back has
         no holder to ride.  Left in memory only, that requirement would die with the daemon and the next
-        one would start unblocked -- so the mark is written anyway, in the exact shape the boot
+        one would start unblocked, so the mark is written anyway, in the exact shape the boot
         reconciler validates.
 
         An EXISTING marker stays the crash authority and is only added to: its owner, claim, children
         and apply journal are kept verbatim, because destroying a prior writer's evidence would trade
-        one silent gap for a worse one.  Adding ``recovery_required`` to it is monotone -- reconciliation
+        one silent gap for a worse one.  Adding ``recovery_required`` to it is monotone, reconciliation
         can only refuse more than it already did."""
 
         existing = self._registry.writer_marker()
@@ -288,7 +297,7 @@ class WriterLeaseAuthorityAndRecovery:
             if not matched:
                 raise OwnershipStateError("workspace staged recovery path is not an exact Kaizen temp")
         clean = {"phase": phase, "staged": clean_staged, "targets": clean_targets}
-        if len(json.dumps(clean, ensure_ascii=True, separators=(",", ":")).encode("utf-8")) \
+        if len(json_text(clean, separators=(",", ":")).encode("utf-8")) \
                 > MAX_APPLY_RECOVERY_BYTES:
             raise OwnershipStateError("workspace apply recovery state exceeds its private bound")
         return clean
@@ -385,5 +394,5 @@ class WriterLeaseAuthorityAndRecovery:
             "code": "DENIED_WORKSPACE_WRITER_BUSY",
             "retryable": True,
             "holder": holder.safe_holder(),
-            "required_action": "retry after the current workspace writer releases",
+            "required_action": word('runtime.orchestration.required_action.retry_current_workspace_writer'),
         }

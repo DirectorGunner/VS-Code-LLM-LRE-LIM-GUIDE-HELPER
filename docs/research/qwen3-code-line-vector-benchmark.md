@@ -33,7 +33,7 @@ This is a quality-first choice. Earlier compact-vector and deterministic experim
 
 One `F32_BLOB(4096)` contains 4,096 32-bit values and therefore has exactly 16,384 raw vector bytes, or 16 KiB. File vectors and line vectors have the same payload size.
 
-The current audit inventory, hashes, classifications, histories, profile metadata, indexes, and database pages add storage beyond the vector payload. Q11 measures the current eligible file and line counts and presents a repository-specific capacity projection before initial bulk generation.
+The current audit inventory, hashes, classifications, histories, profile metadata, indexes, and database pages add storage beyond the vector payload. `manage vector rebuild` measures the current eligible file and line counts and presents a repository-specific capacity projection before initial bulk generation.
 
 ## Model and runtime baseline
 
@@ -172,7 +172,7 @@ The storage calibration inserted 10,000 nonblank-line vectors into an actual Tur
 | Allocated Turso pages | 168,988,672 bytes |
 | Allocation above raw payload | 5,148,672 bytes, 3.14% |
 | Peak companion-file footprint | 3,944,983 bytes |
-| Conservative Q11 allocation | 16,899 bytes per vector |
+| Conservative rebuild allocation | 16,899 bytes per vector |
 
 The following table multiplies the exact 16,384-byte payload and the measured 16,898.8672-byte allocation rate. The allocated values are linear estimates, not measured databases at every size.
 
@@ -187,9 +187,9 @@ The following table multiplies the exact 16,384-byte payload and the measured 16
 
 These estimates cover line-vector payload tables and their measured indexes. Add one vector for every eligible whole file, then add the normalized audit inventory, histories, profiles, statuses, other indexes, ordinary database overhead, and installed model artifacts.
 
-There is no arbitrary database-size ceiling. Q11 uses exact current eligible file and nonblank-line counts, the larger of shipped or local weighted calibration, reusable database pages, and the measured temporary footprint to project required free space before generation.
+There is no arbitrary database-size ceiling. `manage vector rebuild` uses exact current eligible file and nonblank-line counts, the larger of shipped or local weighted calibration, reusable database pages, and the measured temporary footprint to project required free space before generation.
 
-Agent Kaizen stores one 4,096-dimensional Float32 vector, requiring 16 KiB, for every embedded nonblank source line. One million embedded lines require 15.259 GiB of raw vector payload before database overhead; Q11 reports a repository-specific projection before generation. Token count affects generation cost and model context, not the fixed storage size of each vector. Reranking adds model runtime and artifact requirements but does not store per-line vectors or persistent relevance scores.
+Agent Kaizen stores one 4,096-dimensional Float32 vector, requiring 16 KiB, for every embedded nonblank source line. One million embedded lines require 15.259 GiB of raw vector payload before database overhead; `manage vector rebuild` reports a repository-specific projection before generation. Token count affects generation cost and model context, not the fixed storage size of each vector. Reranking adds model runtime and artifact requirements but does not store per-line vectors or persistent relevance scores.
 
 ## Search and reranking
 

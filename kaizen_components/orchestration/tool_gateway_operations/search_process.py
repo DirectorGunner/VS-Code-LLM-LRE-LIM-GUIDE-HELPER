@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, Sequence, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..tool_gateway_support import (
     LIST_FILES,
     LIST_MAX_DEPTH,
@@ -38,10 +42,16 @@ from ..tool_gateway_support import (
     subprocess,
     sys,
     threading,
+    ToolContext,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.tool_gateway_shared import ToolGatewayShared
+else:
+    ToolGatewayShared = object
 
-class ToolGatewaySearchProcessPart:
+
+class ToolGatewaySearchProcessPart(ToolGatewayShared):
 
     def _walk(self, root: Path, *, max_depth: int, scan_limit: int) -> tuple[list[Path], bool]:
         pending = deque([(root, 0)])
@@ -211,16 +221,12 @@ class ToolGatewaySearchProcessPart:
         maximum: int,
     ) -> tuple[list[dict[str, Any]], bool]:
         """Security-critical isolation boundary: runs the user regex in a fresh `-I` isolated Python child with scrubbed env, DEVNULL stderr, bounded timeout; fail-closed on non-proven termination (DENIED_WORKSPACE_RECOVERY_REQUIRED), cancellation, timeout, nonzero exit, oversized/invalid JSON, or off-schema match rows. Returns validated (path,line,column,preview) rows + truncated flag."""
-        payload = json.dumps(
-            {
+        payload = json_text({
                 "query": query,
                 "case_sensitive": case_sensitive,
                 "documents": list(documents),
                 "maximum": maximum,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+            }, separators=(",", ":"))
         try:
             child = self._spawner(
                 [sys.executable, "-I", "-c", _REGEX_WORKER],
@@ -234,7 +240,7 @@ class ToolGatewaySearchProcessPart:
                 "ERROR_TOOL_REGEX_RUNTIME",
                 fatal=True,
                 status="ERROR",
-                required_action="stop this turn and inspect isolated regex execution",
+                required_action=word('runtime.orchestration.required_action.stop_turn_inspect_isolated'),
             ) from None
         active = self._register_process(child)
         termination_proven = True
@@ -265,18 +271,18 @@ class ToolGatewaySearchProcessPart:
             raise ToolGatewayError(
                 "DENIED_WORKSPACE_RECOVERY_REQUIRED",
                 fatal=True,
-                required_action="stop this turn; isolated regex termination was not proven",
+                required_action=word('runtime.orchestration.required_action.stop_turn_isolated_regex'),
             )
         if active.canceled.is_set():
             raise ToolGatewayError(
                 "DENIED_TOOL_PROCESS_CANCELED",
                 fatal=True,
-                required_action="stop this turn; tool cancellation was requested",
+                required_action=word('runtime.orchestration.required_action.stop_turn_tool_cancellation'),
             )
         if timed_out:
             raise ToolGatewayError(
                 "DENIED_TOOL_REGEX_TIMEOUT",
-                required_action="use literal mode or a simpler bounded regular expression",
+                required_action=word('runtime.orchestration.required_action.use_literal_mode_simpler'),
             )
         if child.process.returncode != 0 or len(str(stdout).encode("utf-8")) > STRUCTURED_OUTPUT_MAX_BYTES * 2:
             raise ToolGatewayError("DENIED_TOOL_REGEX_INVALID")
@@ -300,8 +306,8 @@ class ToolGatewaySearchProcessPart:
     # -- direct argv process ---------------------------------------------------------------
 
     def _prepare_process_env(self) -> dict[str, str]:
-        """Create the private runtime directory and return the scrubbed child environment."""
-        runtime = self.workspace_root / "AI" / "runtime" / "orchestration" / "tool-runtime"
+        """Create the private runtime directory beneath the data root and return the scrubbed child environment."""
+        runtime = self.data_root / "runtime" / "orchestration" / "tool-runtime"
         runtime.mkdir(parents=True, exist_ok=True)
         keep = ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SystemDrive")
         base = {key: os.environ[key] for key in keep if key in os.environ}
@@ -369,7 +375,7 @@ class ToolGatewaySearchProcessPart:
                 "ERROR_TOOL_PROCESS_SPAWN",
                 fatal=True,
                 status="ERROR",
-                required_action="stop this turn and inspect process ownership",
+                required_action=word('runtime.orchestration.required_action.stop_turn_inspect_process'),
             ) from None
         active = self._register_process(child)
         output = _BoundedOutput(PROCESS_MAX_OUTPUT_BYTES)
@@ -420,7 +426,7 @@ class ToolGatewaySearchProcessPart:
                 "DENIED_TOOL_PROCESS_CANCELED" if termination_proven
                 else "DENIED_WORKSPACE_RECOVERY_REQUIRED",
                 fatal=True,
-                required_action="stop this turn; governed process cancellation was requested",
+                required_action=word('runtime.orchestration.required_action.stop_turn_governed_process'),
                 details={"effects_unknown": True, "timed_out": False},
             )
         if timed_out or not termination_proven:
@@ -428,7 +434,7 @@ class ToolGatewaySearchProcessPart:
                 "DENIED_TOOL_PROCESS_TIMEOUT" if timed_out and termination_proven
                 else "DENIED_WORKSPACE_RECOVERY_REQUIRED",
                 fatal=True,
-                required_action="stop this turn; the process timed out or termination was not proven",
+                required_action=word('runtime.orchestration.required_action.stop_turn_process_timed'),
                 details={"effects_unknown": True, "timed_out": timed_out},
             )
         if output.failed:
@@ -436,7 +442,7 @@ class ToolGatewaySearchProcessPart:
                 "ERROR_TOOL_PROCESS_IO",
                 fatal=True,
                 status="ERROR",
-                required_action="stop this turn and inspect process output handling",
+                required_action=word('runtime.orchestration.required_action.stop_turn_inspect_process_output'),
                 details={"effects_unknown": True, "timed_out": False},
             )
         exit_code = child.process.returncode

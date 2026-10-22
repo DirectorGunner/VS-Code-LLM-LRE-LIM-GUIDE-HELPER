@@ -16,7 +16,9 @@ import os
 import threading
 from typing import Any
 
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
+from ..paths import shown_error
 
 # apache-2.0, 2026-03, Qwen3-1.7B backbone, 2048-dim, ~80 langs, instruction-tuned. Chosen over
 # granite-embedding-311m on a Kaizen-pipeline NDCG@10 A-B (see docs/EMBEDDING_BENCHMARK.md): +4.7 mean
@@ -48,27 +50,27 @@ class SentenceTransformersBackend:
         try:
             with quiet_stderr("sentence_transformers", "transformers"):
                 from sentence_transformers import SentenceTransformer
-        except Exception as error:  # noqa: BLE001 -- extra not installed
+        except Exception as error:  # noqa: BLE001 (extra not installed)
             raise KaizenDenied(
                 "DENIED_BACKEND_UNAVAILABLE",
                 {
                     "backend": self.name,
-                    "reason": str(error),
-                    "required_action": "install the opt-in extra: pip install -r requirements-pytorch.txt (see setup/PYTORCH.md)",
+                    "reason": shown_error(error),
+                    "required_action": word('runtime.backends.required_action.install_opt_extra_pip'),
                 },
                 exit_code=2,
             ) from error
         try:
             with quiet_stderr("sentence_transformers", "transformers"):
                 self._encoder = SentenceTransformer(self.model)
-        except Exception as error:  # noqa: BLE001 -- bad model name / download failure
+        except Exception as error:  # noqa: BLE001 (bad model name / download failure)
             raise KaizenDenied(
                 "DENIED_BACKEND_MODEL",
                 {
                     "backend": self.name,
                     "model": self.model,
-                    "reason": str(error),
-                    "required_action": "check the model name; first use downloads it from HuggingFace (set HF_HOME -- see setup/PYTORCH.md)",
+                    "reason": shown_error(error),
+                    "required_action": word('runtime.backends.required_action.check_model_name_first'),
                 },
                 exit_code=2,
             ) from error
@@ -83,7 +85,7 @@ class SentenceTransformersBackend:
             # Instruction-tuned embedders (F2LLM, Qwen3-Embedding, ...) need a query prompt to reach
             # their retrieval ceiling; documents get none. Prefer an explicit env override, else the
             # model's own configured "query" prompt (config_sentence_transformers.json). A model with
-            # no query prompt (e.g. granite) falls through to plain encoding -- behavior unchanged.
+            # no query prompt (e.g. granite) falls through to plain encoding, behavior unchanged.
             override = os.environ.get("KAIZEN_EMBED_QUERY_PROMPT")
             if override:
                 kw["prompt"] = override
@@ -91,14 +93,14 @@ class SentenceTransformersBackend:
                 kw["prompt_name"] = "query"
         try:
             vectors = encoder.encode(texts, convert_to_numpy=True, normalize_embeddings=False, **kw)
-        except Exception as error:  # noqa: BLE001 -- backend failures become stable denials
+        except Exception as error:  # noqa: BLE001 (backend failures become stable denials)
             raise KaizenDenied(
                 "DENIED_BACKEND_MODEL",
                 {
                     "backend": self.name,
                     "model": self.model,
-                    "reason": str(error),
-                    "required_action": "reduce the batch or check the configured device and model",
+                    "reason": shown_error(error),
+                    "required_action": word('runtime.backends.required_action.reduce_batch_check_configured'),
                 },
                 exit_code=2,
             ) from error

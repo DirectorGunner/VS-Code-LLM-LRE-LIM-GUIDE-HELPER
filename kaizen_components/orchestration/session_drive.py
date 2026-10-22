@@ -1,22 +1,22 @@
-"""Driven-conversation lifecycle and approval rendezvous (H2.2).
+"""Driven-conversation lifecycle and approval rendezvous.
 
-The M6 LocalLLMAdapter owns the model loop but is otherwise passive -- it emits recorder events and
+The LocalLLMAdapter owns the model loop but is otherwise passive, it emits recorder events and
 parks on an on_approval callback. This module is the daemon-side glue that makes a *driven* session:
-a C1 session + T5 agent-run envelope, an adapter whose recorder bridges to the supervisor's T6 funnel,
+a session plus agent-run envelope, an adapter whose recorder bridges to the supervisor's event funnel,
 a background thread per turn, and a per-correlation approval waiter the daemon releases when a client
-approves over the loopback. One C1/T5 remains open across ``running -> idle`` turn cycles. Only explicit
-close (success) or a fatal/kill/shutdown path finalizes T8.
+approves over the loopback. One session and run pair remains open across ``running -> idle`` turn
+cycles. Only explicit close (success) or a fatal/kill/shutdown path finalizes the run.
 
 The waiter is the crux of the fail-closed approval contract. The adapter emits ``approval open`` (with
-the policy decision's ``correlation_hash``) before ``record_ask`` persists the C4 row,
+the policy decision's ``correlation_hash``) before ``record_ask`` persists the approval row,
 so an ``approval_id``-keyed client races the DB write. The client therefore approves by the RACE-FREE
 ``correlation_id`` from the stream event; :class:`_ApprovalWaiter` parks the adapter's approval thread
-per ``correlation_hash`` with NO waiter-side timeout -- the adapter's ``approval_timeout`` is the sole
+per ``correlation_hash`` with NO waiter-side timeout, the adapter's ``approval_timeout`` is the sole
 clock, so the fail-closed guarantee (a stuck approval denies) is preserved end to end.
 
 STDOUT stays pristine: this module never prints; the supervisor's logger is injected. It writes NO DB
-rows itself -- the adapter emits recorder events that the supervisor funnels to T5/T6/T8, and the
-lifecycle finalize goes through the supervisor's T5 handlers. Stdlib only.
+rows itself, the adapter emits recorder events that the supervisor funnels to the run, event, and
+finalize writes, and the lifecycle finalize goes through the supervisor's run handlers. Stdlib only.
 """
 
 from __future__ import annotations

@@ -1,0 +1,34 @@
+schema_version = 1
+
+[patterns."common.example_order.guide"]
+expression = '\b(?:guide|guides|tutorial|tutorials|walkthrough)\b'
+flags = 34
+rationale = "Guide or tutorial context may place a self-contained example before its explanation."
+
+[patterns."common.example_order.reference"]
+expression = '\b(?:api|reference|signature|parameters?|return values?)\b'
+flags = 34
+rationale = "Reference declarations and parameter contracts keep their established order."
+
+[patterns."common.example_order.introduction"]
+expression = '^\s*(?:The following (?:example|code)|This example|An example|Example)\b[^\r\n]*:\s*$'
+flags = 34
+rationale = "A short, explicit example introduction binds the following fence to the paragraph."
+
+[patterns."common.example_order.prerequisite"]
+expression = '\b(?:before|after|assuming|first|must|requires?|ensure|provided that|only if)\b'
+flags = 34
+rationale = "Prerequisites, conditions and required ordering remain before the operation they constrain."
+
+[patterns."common.example_order.forward"]
+expression = '\b(?:following|below|as follows)\b'
+flags = 34
+rationale = "One supported directional reference can be updated when its associated example moves above it."
+
+[maps."common.example_order.backward"]
+description = "Directional recasts for one unambiguous example introduction."
+values = { following = "preceding", below = "above", "as follows" = "as shown above" }
+
+[numbers."common.example_order.prose_limit"]
+description = "Maximum introductory prose characters considered for deterministic example ordering."
+value = 512

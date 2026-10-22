@@ -2,41 +2,88 @@
 
 from __future__ import annotations
 
-import json
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
+from kaizen_components.json_text import json_text
 from .vector_funnel_contract import (
-    BUILD_CONTROL_STATES, BUILD_TRANSITIONS, COMMIT_ROW_LIMIT, CONVERGE_DELETES,
-    EVIDENCE_NAME_LIMIT, FILE_STATUS_STATES, MAX_VECTOR_DIMENSIONS, PROFILE_STATES,
-    PROFILE_UPDATE_LIMIT, PROFILE_VALIDATE_MODES, PROMOTE_MODES, STORAGE_SUFFIX, VECTOR_SCOPES,
-    _CALIBRATION_FIELDS, _Fields, _MUT_ACTIVATE_SQL, _MUT_AWAITING_SQL,
-    _MUT_BUILD_CONTROL_CLAIM_SQL, _MUT_BUILD_FENCE_SQL, _MUT_CALIBRATION_SAMPLE_SQL,
-    _MUT_CALIBRATION_SQL, _MUT_CLEANING_SQL, _MUT_COMMITTED_BARE_SQL,
-    _MUT_COMMITTED_RESYNC_SQL, _MUT_COMMITTED_SQL, _MUT_CONTROL_PRESENT_SQL,
-    _MUT_CONTROL_STATE_SQL, _MUT_DELETE_BY_OWNER_SQL, _MUT_DELETE_STATUS_BY_FILE_SQL,
-    _MUT_DEMOTE_SQL, _MUT_EVIDENCE_CHUNK_DELETE_SQL, _MUT_EVIDENCE_MODEL_DELETE_SQL,
-    _MUT_FAILED_SQL, _MUT_FAIL_CANDIDATE_SQL, _MUT_FENCED_INTERRUPT_SQL,
-    _MUT_FILE_EXPECTED_FROM_STATUS_SQL, _MUT_FILE_STATUS_SQL, _MUT_HEARTBEAT_SQL,
-    _MUT_IDLE_SQL, _MUT_INTERRUPT_SQL, _MUT_MAINTENANCE_INTERRUPT_SQL, _MUT_PAYLOAD_UPSERT_SQL,
-    _MUT_PROFILE_BOTH_COUNTS_SQL, _MUT_PROFILE_CANDIDATE_SQL, _MUT_PROFILE_COUNTS_SQL,
-    _MUT_PROFILE_COVERAGE_SQL, _MUT_PROFILE_EXPECTED_SQL, _MUT_PROFILE_HASH_SQL,
-    _MUT_PROFILE_INSERT_SQL, _MUT_PROFILE_KEY_FREE_SQL, _MUT_PROFILE_READY_SQL,
-    _MUT_PROFILE_STATE_ABSENT_SQL, _MUT_PROFILE_STATE_SQL, _MUT_PROFILE_STORAGE_SQL,
-    _MUT_PROFILE_UNFAIL_SQL, _MUT_PROFILE_VALIDATED_SQL, _MUT_PROJECTION_SQL,
-    _MUT_PRUNE_PAYLOAD_SQL, _MUT_PRUNE_STATUS_SQL, _MUT_RESTORE_ACTIVE_SQL, _MUT_RETIRE_SQL,
-    _MUT_SMOKE_FAILED_SQL, _MUT_SMOKE_SQL, _MUT_STRAY_PAYLOAD_SQL, _MUT_SWEEP_DELETE_SQL,
-    _MUT_WATERMARK_ADVANCE_SQL, _MUT_WATERMARK_UNMOVED_SQL, _NEW_PROFILE_FIELDS,
-    _PROJECTION_FIELDS, _deny, _placeholders, _precondition, _require_mutation_schema,
+    BUILD_CONTROL_STATES,
+    BUILD_TRANSITIONS,
+    COMMIT_ROW_LIMIT,
+    FILE_STATUS_STATES,
+    MAX_VECTOR_DIMENSIONS,
+    PROFILE_STATES,
+    PROFILE_VALIDATE_MODES,
+    PROMOTE_MODES,
+    STORAGE_SUFFIX,
+    VECTOR_SCOPES,
+    _CALIBRATION_FIELDS,
+    _Fields,
+    _MUT_ACTIVATE_SQL,
+    _MUT_AWAITING_SQL,
+    _MUT_BUILD_CONTROL_CLAIM_SQL,
+    _MUT_BUILD_FENCE_SQL,
+    _MUT_CALIBRATION_SAMPLE_SQL,
+    _MUT_CALIBRATION_SQL,
+    _MUT_CLEANING_SQL,
+    _MUT_COMMITTED_BARE_SQL,
+    _MUT_COMMITTED_SQL,
+    _MUT_CONTROL_PRESENT_SQL,
+    _MUT_CONTROL_STATE_SQL,
+    _MUT_DELETE_BY_OWNER_SQL,
+    _MUT_DELETE_STATUS_BY_FILE_SQL,
+    _MUT_DEMOTE_SQL,
+    _MUT_FAILED_SQL,
+    _MUT_FAIL_CANDIDATE_SQL,
+    _MUT_FILE_EXPECTED_FROM_STATUS_SQL,
+    _MUT_FILE_STATUS_SQL,
+    _MUT_HEARTBEAT_SQL,
+    _MUT_IDLE_SQL,
+    _MUT_INTERRUPT_SQL,
+    _MUT_PAYLOAD_COUNT_SQL,
+    _MUT_PAYLOAD_PRESENT_SQL,
+    _MUT_PAYLOAD_UPSERT_SQL,
+    _MUT_PROFILE_CANDIDATE_SQL,
+    _MUT_PROFILE_COVERAGE_SQL,
+    _MUT_PROFILE_EXPECTED_SQL,
+    _MUT_PROFILE_HASH_SQL,
+    _MUT_PROFILE_INSERT_SQL,
+    _MUT_PROFILE_KEY_FREE_SQL,
+    _MUT_PROFILE_READY_SQL,
+    _MUT_PROFILE_RESTAMP_SQL,
+    _MUT_PROFILE_STATE_ABSENT_SQL,
+    _MUT_PROFILE_STATE_SQL,
+    _MUT_PROFILE_STORAGE_SQL,
+    _MUT_PROFILE_UNFAIL_SQL,
+    _MUT_PROFILE_VALIDATED_SQL,
+    _MUT_PROJECTION_SQL,
+    _MUT_PRUNE_PAYLOAD_SQL,
+    _MUT_PRUNE_STATUS_SQL,
+    _MUT_RESTORE_ACTIVE_SQL,
+    _MUT_RETIRE_SQL,
+    _MUT_SMOKE_FAILED_SQL,
+    _MUT_SMOKE_SQL,
+    _MUT_TEST_EMBED_COUNT_SQL,
+    _MUT_TEST_EMBED_UPSERT_SQL,
+    _NEW_PROFILE_FIELDS,
+    _PROJECTION_FIELDS,
+    _placeholders,
+    _precondition,
+    _require_mutation_schema,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.vector_funnel_shared import FunnelServiceShared
+else:
+    FunnelServiceShared = object
 
-class FunnelMutationMixin:
+
+class FunnelMutationMixin(FunnelServiceShared):
     """Typed, bounded vector mutations owned by one funnel transaction."""
 
     def _build_commit(self, args: dict[str, Any]) -> dict[str, Any]:
         """Commit one file vector, or one bounded batch of line vectors, behind the build fence.
 
-        The fence is a typed FIELD â€” the revision and lease token the caller believes it holds â€” and
+        The fence is a typed FIELD, the revision and lease token the caller believes it holds, and
         the funnel tests it as the leading statement of the same transaction that writes, so the
         build-control state cannot move between the check and the writes it authorizes. The committed
         count is re-derived by the same statement that stores it, so it can never disagree with the
@@ -56,8 +103,7 @@ class FunnelMutationMixin:
             reader = _Fields(row, f"rows[{index}].")
             payload.append((
                 reader.integer("id", minimum=1),
-                json.dumps(reader.numbers("vector", cap=MAX_VECTOR_DIMENSIONS),
-                           separators=(",", ":")),
+                json_text(reader.numbers("vector", cap=MAX_VECTOR_DIMENSIONS), separators=(",", ":")),
             ))
         status: tuple[str, int, int] | None = None
         if args.get("file_status") is not None:
@@ -88,12 +134,54 @@ class FunnelMutationMixin:
 
         return self._transaction(apply)
 
+    def _test_embed_commit(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Write one bounded batch of test-run vectors behind the build fence.
+
+        Every build is a test run, so this is the only commit generation makes: each row lands in
+        ``code_vector_test_embeds`` keyed by what it embeds, and the payload tables search reads stay
+        as they were. The answer carries both counts, read inside the transaction that wrote, so the
+        caller states that fact from the funnel's own reading rather than assuming it.
+        """
+        _require_mutation_schema(args)
+        self._require_corpus("code", "vector/test-embed-commit")
+        fields = _Fields(args)
+        scope = fields.text("scope", allowed=VECTOR_SCOPES)
+        profile_key = fields.integer("profile_key", minimum=1)
+        revision = fields.integer("revision", minimum=0)
+        lease_token = fields.text("lease_token")
+        checked_at = fields.text("checked_at")
+        lease_expires_at = fields.text("lease_expires_at")
+        embeds: list[tuple[str, int, int, str]] = []
+        for index, row in enumerate(fields.entries("rows", cap=COMMIT_ROW_LIMIT)):
+            reader = _Fields(row, f"rows[{index}].")
+            path = reader.text("path")
+            if not path.strip():
+                raise reader.deny("path", "the embedded file's path", path)
+            line_start = reader.integer("line_start", minimum=1)
+            line_end = reader.integer("line_end", minimum=line_start)
+            embeds.append((path, line_start, line_end, json_text(reader.numbers("vector", cap=MAX_VECTOR_DIMENSIONS), separators=(",", ":"))))
+
+        def apply() -> dict[str, Any]:
+            self._expect(_MUT_BUILD_FENCE_SQL, (revision, lease_token), "build_fence",
+                         expected_revision=revision)
+            for path, line_start, line_end, vector_json in embeds:
+                self.conn.execute(_MUT_TEST_EMBED_UPSERT_SQL, (
+                    profile_key, scope, path, line_start, line_end, vector_json, checked_at))
+            self.conn.execute(_MUT_HEARTBEAT_SQL, (checked_at, lease_expires_at, checked_at))
+            test_rows = int(self.conn.execute(
+                _MUT_TEST_EMBED_COUNT_SQL, (profile_key, scope)).fetchone()[0])
+            payload_rows = int(self.conn.execute(
+                _MUT_PAYLOAD_COUNT_SQL[scope], (profile_key,)).fetchone()[0])
+            return {"committed": len(embeds), "test_embed_rows": test_rows,
+                    "payload_rows": payload_rows}
+
+        return self._transaction(apply)
+
     def _build_rollback(self, args: dict[str, Any]) -> dict[str, Any]:
         """Undo a fenced commit whose inventory moved underneath it, and interrupt the build.
 
         The id set is a bounded typed field and the placeholder run comes from its validated LENGTH,
-        which is what lets one statement replace the per-id DELETE loop the caller used to emit to
-        stay inside D-02's constant-template rule.
+        which is what lets one statement delete the whole set while client SQL stays a constant template.
         """
         _require_mutation_schema(args)
         self._require_corpus("code", "vector/build-rollback")
@@ -147,15 +235,15 @@ class FunnelMutationMixin:
         self._require_corpus("code", "vector/build-expectations")
         fields = _Fields(args)
         file_key = fields.integer("file_profile_key", minimum=1)
-        line_key = fields.integer("line_profile_key", minimum=1)
-        line_expected = fields.integer("line_expected_vector_count", minimum=0)
+        chunk_key = fields.integer("chunk_profile_key", minimum=1)
+        line_expected = fields.integer("chunk_expected_vector_count", minimum=0)
         checked_at = fields.text("checked_at")
 
         def apply() -> None:
             self.conn.execute(_MUT_FILE_EXPECTED_FROM_STATUS_SQL,
                               (file_key, checked_at, file_key))
-            self.conn.execute(_MUT_PROFILE_EXPECTED_SQL["line"],
-                              (line_expected, checked_at, line_key))
+            self.conn.execute(_MUT_PROFILE_EXPECTED_SQL["chunk"],
+                              (line_expected, checked_at, chunk_key))
 
         return self._transaction(apply)
 
@@ -180,9 +268,11 @@ class FunnelMutationMixin:
         """Claim the build: profiles, calibration, capacity projection, expectations, and the lease.
 
         Every precondition the caller read outside this transaction is restated here as a typed
-        field and tested inside it â€” the control state it saw, and for each profile either the exact
+        field and tested inside it: the control state it saw, and for each profile either the exact
         identity it found or the fact that the key and id it is about to claim are still free. A lost
         race therefore fails the whole batch closed rather than overwriting another build's profile.
+        A re-stamp restates the identity it found and rewrites it, after proving inside the same
+        transaction that the profile holds no payload row.
         """
         _require_mutation_schema(args)
         self._require_corpus("code", "vector/build-prepare")
@@ -203,20 +293,25 @@ class FunnelMutationMixin:
                 "profile_key": reader.integer("profile_key", minimum=1),
                 "profile_id": reader.text("profile_id"),
                 "profile_sha256": reader.text("profile_sha256", max_length=64),
-                "mode": reader.text("mode", allowed=frozenset({"existing", "new"})),
+                "mode": reader.text("mode", allowed=frozenset({"existing", "new", "restamp"})),
                 "expected_vector_count": reader.integer("expected_vector_count", minimum=0),
                 "reset_failed": reader.flag("reset_failed"),
                 "expect_state": reader.optional_text("expect_state", allowed=PROFILE_STATES),
             }
-            if plan["mode"] == "existing" and plan["expect_state"] is None:
+            if plan["mode"] != "new" and plan["expect_state"] is None:
                 raise reader.deny("expect_state", "the state the profile row was read at", None)
-            if plan["mode"] == "new":
+            if plan["mode"] != "existing":
                 plan["columns"] = [reader.text(name) if kind == "text" else reader.integer(name)
                                    for name, kind in _NEW_PROFILE_FIELDS]
+            if plan["mode"] == "restamp":
+                plan["expect_sha256"] = reader.text("expect_sha256", max_length=64)
+                if plan["expect_state"] == "active":
+                    raise reader.deny("expect_state", "a state other than active for a re-stamp",
+                                      plan["expect_state"])
             plans.append(plan)
             keys[plan["scope"]] = plan["profile_key"]
-        if sorted(keys) != ["file", "line"]:
-            raise fields.deny("profiles", "one entry for each of file and line", sorted(keys))
+        if sorted(keys) != ["chunk", "file"]:
+            raise fields.deny("profiles", "one entry for each of file and chunk", sorted(keys))
 
         def apply() -> None:
             if expect_state is None:
@@ -226,19 +321,28 @@ class FunnelMutationMixin:
                              expected_state=expect_state)
             for plan in plans:
                 scope, key = plan["scope"], plan["profile_key"]
-                if plan["mode"] == "existing":
-                    self._expect(
-                        _MUT_PROFILE_HASH_SQL[scope],
-                        (key, plan["profile_id"], plan["profile_sha256"], plan["expect_state"]),
-                        "profile_identity", scope=scope, profile_key=key)
-                    if plan["reset_failed"]:
-                        self.conn.execute(_MUT_PROFILE_UNFAIL_SQL[scope], (checked_at, key))
-                else:
+                if plan["mode"] == "new":
                     self._expect(_MUT_PROFILE_KEY_FREE_SQL[scope], (key, plan["profile_id"]),
                                  "profile_key_free", rows=0, scope=scope, profile_key=key)
                     self.conn.execute(_MUT_PROFILE_INSERT_SQL[scope], (
                         key, plan["profile_id"], *plan["columns"], plan["profile_sha256"],
                         checked_at, checked_at))
+                    continue
+                found_hash = plan.get("expect_sha256", plan["profile_sha256"])
+                self._expect(
+                    _MUT_PROFILE_HASH_SQL[scope],
+                    (key, plan["profile_id"], found_hash, plan["expect_state"]),
+                    "profile_identity", scope=scope, profile_key=key)
+                if plan["mode"] == "restamp":
+                    # Proven here, not only read outside: a payload row that arrived since the read
+                    # keeps the identity that produced it.
+                    for statement in _MUT_PAYLOAD_PRESENT_SQL[scope]:
+                        self._expect(statement, (key,), "profile_payload_empty", rows=0,
+                                     scope=scope, profile_key=key)
+                    self.conn.execute(_MUT_PROFILE_RESTAMP_SQL[scope], (
+                        *plan["columns"], plan["profile_sha256"], checked_at, key))
+                if plan["reset_failed"]:
+                    self.conn.execute(_MUT_PROFILE_UNFAIL_SQL[scope], (checked_at, key))
             layout = calibration[0]
             self.conn.execute(_MUT_CALIBRATION_SQL, (
                 *calibration[:7], layout, layout, layout, *calibration[7:]))
@@ -247,17 +351,18 @@ class FunnelMutationMixin:
                 self.conn.execute(_MUT_PROFILE_EXPECTED_SQL[plan["scope"]], (
                     plan["expected_vector_count"], checked_at, plan["profile_key"]))
             self.conn.execute(_MUT_BUILD_CONTROL_CLAIM_SQL, (
-                keys["file"], keys["line"], inventory_revision, lease_token, checked_at,
+                keys["file"], keys["chunk"], inventory_revision, lease_token, checked_at,
                 checked_at, lease_expires_at, checked_at))
 
         return self._transaction(apply)
 
     def _build_transition(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Move the build-control singleton to interrupted, failed, or cleaning.
+        """Move the build-control singleton to interrupted, failed, cleaning, or idle.
 
         ``cleaning`` carries its precondition in the statement's own WHERE rather than as a denial,
         exactly as the write it replaces did: a promotion that already moved on is not an error to
-        report, it is a transition that no longer applies.
+        report, it is a transition that no longer applies. ``idle`` releases a finished test run's
+        lease with the statement a promotion's cleanup ends on.
         """
         _require_mutation_schema(args)
         self._require_corpus("code", "vector/build-transition")
@@ -273,8 +378,11 @@ class FunnelMutationMixin:
             if target == "cleaning":
                 cursor = self.conn.execute(_MUT_CLEANING_SQL, (checked_at, checked_at))
                 return {"rows": getattr(cursor, "rowcount", 0)}
+            if target == "idle":
+                cursor = self.conn.execute(_MUT_IDLE_SQL, (checked_at,))
+                return {"rows": getattr(cursor, "rowcount", 0)}
             if fail_candidates:
-                for scope in ("file", "line"):
+                for scope in ("file", "chunk"):
                     self.conn.execute(_MUT_FAIL_CANDIDATE_SQL[scope], (error_code, checked_at))
             statement = _MUT_INTERRUPT_SQL if target == "interrupted" else _MUT_FAILED_SQL
             cursor = self.conn.execute(statement, (error_code, checked_at))
@@ -306,8 +414,8 @@ class FunnelMutationMixin:
             if mode == "candidate" and digest is None:
                 raise reader.deny("profile_sha256", "the hash the coverage read was taken at", None)
             scopes.append((scope, key, digest))
-        if sorted(scope for scope, _key, _digest in scopes) != ["file", "line"]:
-            raise fields.deny("scopes", "one entry for each of file and line", len(scopes))
+        if sorted(scope for scope, _key, _digest in scopes) != ["chunk", "file"]:
+            raise fields.deny("scopes", "one entry for each of file and chunk", len(scopes))
         if mode == "candidate" and lease_expires_at is None:
             raise fields.deny("lease_expires_at", "the renewed lease expiry", None)
 
@@ -336,7 +444,7 @@ class FunnelMutationMixin:
 
         Both scopes flip in ONE transaction. Activating them as separate autocommitting statements
         left an interrupted promotion with one scope active and the other not, which is the
-        ``active_scope_pair`` violation of the K1 profile-payload invariant.
+        ``active_scope_pair`` violation of the integrity scan's profile-payload invariant.
         """
         _require_mutation_schema(args)
         self._require_corpus("code", "vector/promote")
@@ -356,8 +464,8 @@ class FunnelMutationMixin:
                 reader.optional_integer("candidate_key", minimum=1),
                 reader.optional_integer("previous_key", minimum=1),
             ))
-        if sorted(scope for scope, _c, _p in scopes) != ["file", "line"]:
-            raise fields.deny("scopes", "one entry for each of file and line", len(scopes))
+        if sorted(scope for scope, _c, _p in scopes) != ["chunk", "file"]:
+            raise fields.deny("scopes", "one entry for each of file and chunk", len(scopes))
         if mode == "activate" and (expect_state is None or candidate_state is None
                                    or previous_state is None):
             raise fields.deny("expect_control_state", "the promotion states read before the batch",
@@ -421,145 +529,3 @@ class FunnelMutationMixin:
 
         return self._transaction({"activate": activate, "restore": restore,
                                   "cleanup": cleanup}[mode])
-
-    def _maintenance_apply(self, args: dict[str, Any]) -> dict[str, Any]:
-        """One bounded chunk of the audit's opportunistic invalidation, as one transaction."""
-        _require_mutation_schema(args)
-        self._require_corpus("code", "vector/maintenance-apply")
-        fields = _Fields(args)
-        checked_at = fields.text("checked_at")
-        line_ids = fields.id_list("removed_line_ids", allow_empty=True)
-        file_ids = fields.id_list("invalidated_file_ids", allow_empty=True)
-        interrupt = fields.flag("interrupt")
-
-        def apply() -> dict[str, Any]:
-            statements = 0
-            if line_ids:
-                run = _placeholders(line_ids)
-                for storage in ("float32", "float64"):
-                    self.conn.execute(
-                        _MUT_SWEEP_DELETE_SQL[("line_payload", storage)].format(run=run), line_ids)
-                    statements += 1
-            if file_ids:
-                run = _placeholders(file_ids)
-                for storage in ("float32", "float64"):
-                    self.conn.execute(
-                        _MUT_SWEEP_DELETE_SQL[("file_payload", storage)].format(run=run), file_ids)
-                    statements += 1
-                self.conn.execute(
-                    _MUT_SWEEP_DELETE_SQL[("file_status", None)].format(run=run), file_ids)
-                statements += 1
-            if interrupt:
-                self.conn.execute(_MUT_MAINTENANCE_INTERRUPT_SQL, (checked_at,))
-                statements += 1
-            return {"statements": statements}
-
-        return self._transaction(apply)
-
-    def _profile_counts(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Restamp profile counts from control-derived expectations, as ONE transaction.
-
-        The last unbatched compound shard write in the repository was this one: two UPDATE shapes
-        issued statement by statement on an autocommit connection, so a crash part-way left some
-        profiles restamped and the rest not.
-        """
-        _require_mutation_schema(args)
-        self._require_corpus("code", "vector/profile-counts")
-        fields = _Fields(args)
-        checked_at = fields.text("checked_at")
-        updates: list[tuple[str, int, int, int | None]] = []
-        for index, entry in enumerate(fields.entries("updates", cap=PROFILE_UPDATE_LIMIT,
-                                                     allow_empty=True)):
-            reader = _Fields(entry, f"updates[{index}].")
-            updates.append((
-                reader.text("scope", allowed=VECTOR_SCOPES),
-                reader.integer("profile_key", minimum=1),
-                reader.integer("committed_vector_count", minimum=0),
-                reader.optional_integer("expected_vector_count", minimum=0),
-            ))
-
-        def apply() -> dict[str, Any]:
-            for scope, key, committed, expected in updates:
-                if expected is None:
-                    self.conn.execute(_MUT_PROFILE_COUNTS_SQL[scope],
-                                      (committed, checked_at, key))
-                else:
-                    self.conn.execute(_MUT_PROFILE_BOTH_COUNTS_SQL[scope],
-                                      (expected, committed, checked_at, key))
-            return {"updated": len(updates)}
-
-        return self._transaction(apply)
-
-    def _converge(self, args: dict[str, Any]) -> dict[str, Any]:
-        """One bounded batch of the convergence sweep, optionally carrying its guarded watermark.
-
-        The watermark advance rides the FINAL batch behind an equality precondition on the value the
-        sweep started from, so a crash between batches costs a re-sweep and never a lost
-        invalidation or a duplicated effect.
-        """
-        _require_mutation_schema(args)
-        self._require_corpus("code", "vector/converge")
-        fields = _Fields(args)
-        checked_at = fields.text("checked_at")
-        interrupt_revision = fields.optional_integer("interrupt_revision", minimum=0)
-        resync = fields.flag("resync_committed")
-        expect_applied = fields.optional_integer("expect_applied_revision", minimum=0)
-        advance_to = fields.optional_integer("advance_to", minimum=0)
-        if (expect_applied is None) != (advance_to is None):
-            raise fields.deny("advance_to", "paired with expect_applied_revision", advance_to)
-        deletes: list[tuple[str, str | None, list[int]]] = []
-        for index, entry in enumerate(fields.entries("deletes", cap=PROFILE_UPDATE_LIMIT,
-                                                     allow_empty=True)):
-            reader = _Fields(entry, f"deletes[{index}].")
-            kind = reader.text("kind", allowed=CONVERGE_DELETES)
-            storage = reader.optional_text("storage", allowed=frozenset(STORAGE_SUFFIX))
-            if kind != "file_status" and storage is None:
-                raise reader.deny("storage", "the payload storage type", None)
-            deletes.append((kind, storage, reader.id_list("ids")))
-
-        def apply() -> dict[str, Any]:
-            for kind, storage, ids in deletes:
-                run = _placeholders(ids)
-                template = (_MUT_STRAY_PAYLOAD_SQL[storage] if kind == "stray_file_payload"
-                            else _MUT_SWEEP_DELETE_SQL[(kind, storage)])
-                self.conn.execute(template.format(run=run), ids)
-            if interrupt_revision is not None:
-                self.conn.execute(_MUT_FENCED_INTERRUPT_SQL, (checked_at, interrupt_revision))
-            if resync:
-                for statement, storage in _MUT_COMMITTED_RESYNC_SQL:
-                    self.conn.execute(statement, (checked_at, storage))
-            if advance_to is not None:
-                self._expect(_MUT_WATERMARK_UNMOVED_SQL, (expect_applied,), "watermark_unmoved",
-                             expected_revision=expect_applied)
-                self.conn.execute(_MUT_WATERMARK_ADVANCE_SQL, (advance_to, checked_at))
-            return {"deletes": len(deletes)}
-
-        return self._transaction(apply)
-
-    def _evidence_prune(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Drop evidence index rows for whole embedding models, or for a bounded chunk-id set."""
-        _require_mutation_schema(args)
-        self._require_corpus("evidence", "vector/evidence-prune")
-        fields = _Fields(args)
-        models = (None if args.get("embedding_models") is None
-                  else fields.text_list("embedding_models", cap=EVIDENCE_NAME_LIMIT))
-        chunk_ids = (None if args.get("chunk_ids") is None
-                     else fields.text_list("chunk_ids", cap=EVIDENCE_NAME_LIMIT))
-        if (models is None) == (chunk_ids is None):
-            raise fields.deny("embedding_models",
-                              "exactly one of embedding_models or chunk_ids", "both or neither")
-
-        def apply() -> dict[str, Any]:
-            removed = 0
-            if models is not None:
-                for model in models:
-                    cursor = self.conn.execute(_MUT_EVIDENCE_MODEL_DELETE_SQL, (model,))
-                    removed += int(getattr(cursor, "rowcount", 0) or 0)
-            else:
-                cursor = self.conn.execute(
-                    _MUT_EVIDENCE_CHUNK_DELETE_SQL.format(run=_placeholders(chunk_ids or [])),
-                    chunk_ids)
-                removed += int(getattr(cursor, "rowcount", 0) or 0)
-            return {"deleted": removed}
-
-        return self._transaction(apply)

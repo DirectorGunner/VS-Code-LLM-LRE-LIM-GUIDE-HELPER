@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from ....paths import shown_error
 from ..local_llm_support import (
     BACKEND_ERROR,
     DECISION_APPROVED,
@@ -21,13 +25,19 @@ from ..local_llm_support import (
     normalize_apply_evidence,
     policy,
     staged_cleanup_paths,
+    ToolSpec,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters.local_llm_shared import LocalLLMAdapterShared
+else:
+    LocalLLMAdapterShared = object
 
-class LocalLLMAdapterToolsPart:
+
+class LocalLLMAdapterToolsPart(LocalLLMAdapterShared):
 
     def run_turn(self, prompt: str) -> TurnResult:
-        """Run one turn and normalize the legacy local-loop mapping to the common H2 result."""
+        """Run one turn and normalize the legacy local-loop mapping to the common turn result."""
 
         result = self.start_turn(prompt)
         status = str(result.get("status") or "FAILED").upper()
@@ -178,7 +188,7 @@ class LocalLLMAdapterToolsPart:
             if not isinstance(result, Mapping):
                 raise RuntimeError("gateway result invalid")
             normalized = dict(result)
-        except Exception:  # noqa: BLE001 -- model-facing failures are always safe structured values
+        except Exception:  # noqa: BLE001 (model-facing failures are always safe structured values)
             normalized = {
                 "status": "ERROR",
                 "tool": name,
@@ -217,10 +227,8 @@ class LocalLLMAdapterToolsPart:
             self._gateway_failure = dict(normalized)
             return
         try:
-            serialized = json.dumps(
-                normalized, ensure_ascii=True, sort_keys=True, separators=(",", ":"),
-            )
-        except Exception:  # noqa: BLE001 -- model-facing serialization failure terminalizes this turn
+            serialized = json_text(normalized, sort_keys=True, separators=(",", ":"))
+        except Exception:  # noqa: BLE001 (model-facing serialization failure terminalizes this turn)
             self._gateway_failure = {
                 "status": "DENIED",
                 "tool": name,
@@ -242,7 +250,7 @@ class LocalLLMAdapterToolsPart:
                         messages: list[dict[str, Any]]) -> None:
         """THE GATE BETWEEN PARSE AND EXECUTE. Build a policy.RequestedAction from the (untrusted) tool
         name/args, open a ``tool_call`` span, run decide(), then dispatch on the result: allow -> run the
-        runner (codex approved-path parity); deny -> declined with invariant_id (the ledger #21 proof
+        runner (codex approved-path parity); deny -> declined with invariant_id (the denial-parity proof
         surface, EXACT codex parity); ask -> fail-closed resolve. Every branch appends a user message so
         the loop can continue; a deny/tool error NEVER crashes the turn."""
         tool_call_id = self._id_factory("toolcall")
@@ -275,7 +283,7 @@ class LocalLLMAdapterToolsPart:
 
         if decision.result == policy.DENY:
             # EXACT codex parity: same event shape, same code (invariant_id or rule_id). This is what
-            # closes ledger #21 -- a model-injected git push / protected write denies identically here.
+            # makes a model-injected git push / protected write deny identically here.
             code = decision.invariant_id or decision.rule_id
             self._emit("approval", "declined", correlation_id=decision.correlation_hash,
                        summary="tool denied by policy invariant/rule",
@@ -367,15 +375,15 @@ class LocalLLMAdapterToolsPart:
                       *, post_apply: Callable[[], Mapping[str, Any]] | None = None) -> None:
         """Run an ALLOWED tool's runner (decide() already ALLOWed). A runner exception is a tool error,
         not a turn error: close the tool_call close_fail (code TOOL_ERROR) and feed the error back so the
-        model can recover -- the turn continues. Success closes close_ok and appends the tool_result."""
+        model can recover, the turn continues. Success closes close_ok and appends the tool_result."""
         try:
             result = spec.run(args)
-        except Exception as error:  # noqa: BLE001 -- a tool failure recovers, it never ends the turn
-            self._log(f"tool {name} runner error: {error}")
+        except Exception as error:  # noqa: BLE001 (a tool failure recovers, it never ends the turn)
+            self._log(f"tool {name} runner error: {shown_error(error)}")
             self._emit("tool_call", "close_fail", correlation_id=tool_call_id,
                        summary=f"tool call {name} runner error", code=TOOL_ERROR,
-                       payload={"tool": name, "tool_call_id": tool_call_id, "error": str(error)})
-            messages.append({"role": "user", "content": f"tool_error {name}: {error}"})
+                       payload={"tool": name, "tool_call_id": tool_call_id, "error": shown_error(error)})
+            messages.append({"role": "user", "content": f"tool_error {name}: {shown_error(error)}"})
             if post_apply is not None:
                 self._audit_tool_apply(tool_call_id, name, post_apply, close_tool_on_failure=False)
             return
@@ -397,7 +405,7 @@ class LocalLLMAdapterToolsPart:
         """Return apply proof; on failure record recovery state and optionally close the tool span."""
         try:
             result = callback()
-        except Exception:  # noqa: BLE001 -- missing audit proof pauses the conversation fail-closed
+        except Exception:  # noqa: BLE001 (missing audit proof pauses the conversation fail-closed)
             result = {
                 "status": "DENIED",
                 "code": DENIED_PARTIAL_APPLY,

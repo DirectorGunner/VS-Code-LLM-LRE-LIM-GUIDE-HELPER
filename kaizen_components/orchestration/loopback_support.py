@@ -1,6 +1,6 @@
-r"""Loopback control channel for the supervisor daemon (v8 M1, plan §D / ledger #19).
+r"""Loopback control channel for the supervisor daemon.
 
-Per-OS, owner-only local IPC so the extension/CLI (M8/M14) can drive the daemon:
+Per-OS, owner-only local IPC so the extension/CLI can drive the daemon:
 
 - Windows: a named pipe ``\\.\pipe\kaizen-<workspace-hash>`` created with an
   owner-only security descriptor via stdlib ctypes (NO pywin32). If pipe creation
@@ -12,11 +12,11 @@ Per-OS, owner-only local IPC so the extension/CLI (M8/M14) can drive the daemon:
 Wire protocol = JSON-Lines: the client writes one ``{op, args, token, epoch}`` JSON
 object terminated by ``\n``; the server replies with one JSON object + ``\n``. Every
 request must carry the shared ``token`` (minted at daemon start, stored owner-only under
-the runtime dir) or it is rejected with ``DENIED_LOOPBACK_AUTH`` -- this is the auth teeth
+the runtime dir) or it is rejected with ``DENIED_LOOPBACK_AUTH``, this is the auth teeth
 the exit criteria (6) assert.
 
 The token file MUST NOT follow ambient TEMP/TMP/TMPDIR, so every endpoint is anchored under the
-repo's process-owned ``AI/runtime/orchestration/runtime/`` plane, never ``tempfile``.
+project data root's process-owned ``runtime/orchestration/`` plane, never ``tempfile``.
 """
 
 from __future__ import annotations
@@ -29,7 +29,10 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, TypeGuard
+
+from kaizen_components.language_text import word
+from ..paths import shown_error
 
 IS_WINDOWS = os.name == "nt"
 
@@ -48,7 +51,7 @@ _OVERSIZE_FRAME = object()
 
 # ctypes surface (Windows named pipe with an owner-only DACL). Imported lazily so
 # POSIX never touches it and a broken ctypes build degrades to the TCP fallback.
-if IS_WINDOWS:
+if os.name == "nt":
     import ctypes
     from ctypes import wintypes
 
@@ -298,7 +301,7 @@ class LoopbackServer:
             path.unlink()
         except FileNotFoundError:
             pass
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock = socket.socket(getattr(socket, "AF_UNIX"), socket.SOCK_STREAM)  # POSIX-only family
         bound = False
         try:
             sock.bind(str(path))
@@ -332,7 +335,7 @@ class LoopbackServer:
             host, port = sock.getsockname()
             address = f"{host}:{port}"
             addr_touched = True
-            addr_file.write_text(address, encoding="utf-8")
+            addr_file.write_text(address, encoding="utf-8", newline="\n")
             _harden_file(addr_file)
             self._sock = sock
             self.transport = "tcp"
@@ -394,7 +397,7 @@ class LoopbackServer:
             line = _read_line_socket(conn)
             if line is None:
                 return
-            if line is _OVERSIZE_FRAME:
+            if not isinstance(line, bytes):  # the oversize frame sentinel
                 conn.sendall(_encode_response(_payload_too_large()))
                 return
             request, response = self._dispatch_with_request(line)
@@ -490,11 +493,11 @@ class LoopbackServer:
         raise OSError("named-pipe listener stopped")
 
     def _accept_pipe_loop(self, first_handle) -> None:
-        # Concurrency contract (socket-path parity, fixed 2026-07-10): the NEXT instance is created
+        # Concurrency contract (socket-path parity): the NEXT instance is created
         # BEFORE the connected one is served on a worker thread. Serving inline on the sole instance
-        # starved every other client for the duration of a handler -- a parked session/events
-        # long-poll (up to 25s, and the idle event pump long-polls back-to-back) made the pipe
-        # non-existent to WaitNamedPipe, so status/observed/timeline polls flapped DAEMON_UNREACHABLE.
+        # would starve every other client for the duration of a handler, a parked session/events
+        # long-poll (up to 25s, and the idle event pump long-polls back-to-back) would make the pipe
+        # non-existent to WaitNamedPipe, so status/observed/timeline polls would flap DAEMON_UNREACHABLE.
         handle = first_handle
         while not self._stop.is_set():
             connected = _kernel32.ConnectNamedPipe(handle, None)
@@ -534,7 +537,7 @@ class LoopbackServer:
             line = _read_line_pipe(handle)
             if line is None:
                 return
-            if line is _OVERSIZE_FRAME:
+            if not isinstance(line, bytes):  # the oversize frame sentinel
                 _write_pipe(handle, _encode_response(_payload_too_large()))
                 return
             request, response = self._dispatch_with_request(line)
@@ -594,13 +597,13 @@ class LoopbackServer:
             return None, {"status": "DENIED", "code": "DENIED_LOOPBACK_MALFORMED"}
         if request.get("token") != self.token:
             return None, {"status": "DENIED", "code": "DENIED_LOOPBACK_AUTH",
-                          "required_action": "resend with the daemon's control token"}
+                          "required_action": word('runtime.orchestration.required_action.resend_daemons_control_token')}
         try:
             return request, self.handler(request)
-        except Exception as error:  # noqa: BLE001 -- a handler bug must not kill the accept loop
-            return request, {"status": "ERROR", "code": "ERROR_LOOPBACK_HANDLER", "message": str(error)}
+        except Exception as error:  # noqa: BLE001 (a handler bug must not kill the accept loop)
+            return request, {"status": "ERROR", "code": "ERROR_LOOPBACK_HANDLER", "message": shown_error(error)}
 
-    def _is_keepalive(self, request: dict[str, Any] | None, response: dict[str, Any]) -> bool:
+    def _is_keepalive(self, request: dict[str, Any] | None, response: dict[str, Any]) -> TypeGuard[dict[str, Any]]:
         """True when this authenticated request is the OK keepalive op and the lifecycle hooks are wired."""
         return (
             self._keepalive_op is not None
@@ -614,14 +617,14 @@ class LoopbackServer:
 
 # --- low-level helpers --------------------------------------------------------
 
-if IS_WINDOWS:
+if os.name == "nt":
 
     def _close_handle(handle) -> None:
         """Close a Windows kernel handle."""
         _kernel32.CloseHandle(handle)
 
     def _pipe_exists(name: str) -> bool:
-        """Note the misleading dead `or last_error==0` fallback (F1)."""
+        """True when an instance of the named pipe is available for connection within 250ms."""
         # 250ms grace covers the server's instant of no-listening-instance between accepting a
         # connection and creating the next spare (the server pre-creates, so this is microseconds).
         return bool(_kernel32.WaitNamedPipeW(name, 250))

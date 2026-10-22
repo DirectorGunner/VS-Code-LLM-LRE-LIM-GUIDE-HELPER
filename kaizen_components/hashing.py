@@ -5,14 +5,19 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 from pathlib import Path
 from typing import Any
+from .language_text import word
+from kaizen_components.message_display import exception
 
+from .configuration_settings import integer, integers
 from .denials import KaizenDenied
 
 
-DEFAULT_WORD_LIMIT = 1000
+# Text bounds are declared in configuration.toml and resolved by configuration_settings.
+# Spelling a number here would put a limit somewhere no operator looks.
+_SUMMARY_CHARACTER_KEY = "record_text.summary_character_limit"
+_FIELD_CHARACTER_KEY = "record_text.field_character_limit"
 
 
 def utc_text_hash(payload: dict[str, Any]) -> str:
@@ -33,60 +38,113 @@ def file_sha256(path: Path) -> str:
 def word_count(text: str) -> int:
     """Count whitespace-delimited tokens; return zero for empty input."""
     if not isinstance(text, str):
-        raise TypeError("text must be a string")
+        raise exception(TypeError, "runtime.savmi.text_errors.string_required")
     return len(text.split())
 
 
-def sentence_count(text: str) -> int:
-    """Heuristic count: split on [.!?]+trailing-whitespace after collapsing; min 1 for non-empty. Assumes a space follows each terminator (else under-counts)."""
+def character_count(text: str) -> int:
+    """Count Unicode code points; return zero for empty input."""
     if not isinstance(text, str):
-        raise TypeError("text must be a string")
-    stripped = " ".join(text.split())
-    if not stripped:
-        return 0
-    parts = [p for p in re.split(r"(?<=[.!?])\s+", stripped) if p]
-    return max(1, len(parts))
+        raise exception(TypeError, "runtime.savmi.text_errors.string_required")
+    return len(text)
 
 
-def validate_summary(summary: str, *, required: bool = True) -> None:
-    """Raises KaizenDenied if required-and-empty (SUMMARY_REQUIRED), >2 sentences (SUMMARY_TOO_LONG), or >80 words; else None."""
+def validate_summary(summary: str, *, required: bool = True, where: str | None = None) -> None:
+    """Raises KaizenDenied if required-and-empty (SUMMARY_REQUIRED) or over the summary character limit; else None.
+
+    The bound is operator-adjustable and applies to the summary of every record type.
+
+    ``where`` names which record the summary belongs to. One payload can carry a plan and its
+    tasks, so a denial reporting only "summary" leaves the caller to guess which of them it means.
+    """
+    field = f"{where}.summary" if where else "summary"
     if not summary and required:
         raise KaizenDenied(
             "DENIED_SUMMARY_REQUIRED",
-            {"field": "summary", "required_action": "resubmit with a 1-2 sentence summary"},
+            {"field": field, "required_action": word('runtime.savmi.boundary.summary_required')},
             exit_code=2,
         )
     if summary:
-        count = sentence_count(summary)
-        if count > 2:
-            raise KaizenDenied(
-                "DENIED_SUMMARY_TOO_LONG",
-                {
-                    "field": "summary",
-                    "sentences": count,
-                    "limit": 2,
-                    "required_action": "resubmit with a 1-2 sentence summary",
-                },
-                exit_code=2,
-            )
-        validate_word_limit("summary", summary, limit=80)
+        validate_character_limit(field, summary, limit=integer(_SUMMARY_CHARACTER_KEY))
 
 
-def validate_word_limit(field: str, value: str, *, limit: int = DEFAULT_WORD_LIMIT) -> None:
+def _splittable(field: str) -> bool:
+    """Whether a field can be split into child entries.
+
+    The field may arrive qualified by the record it belongs to, as in ``tasks[0].body``. Whether
+    it can be split is a property of the field, not of which record carries it.
+    """
+    bare = field.rsplit(".", 1)[-1]
+    return bare == "body" or bare == "text" or bare.endswith("_body")
+
+
+def _character_chunks(value: str, limit: int) -> int | None:
+    """Count the children that hold the value's words in order, each within the character limit.
+
+    Words are joined by single spaces. Return ``None`` when one word alone exceeds the limit,
+    because no split at word boundaries can then fit, or when the words fit one child.
+    """
+    chunks, used = 0, 0
+    for token in value.split():
+        size = len(token)
+        if size > limit:
+            return None
+        if chunks and used + 1 + size <= limit:
+            used += 1 + size
+        else:
+            chunks, used = chunks + 1, size
+    return chunks if chunks > 1 else None
+
+
+def validate_character_limit(field: str, value: str, *, limit: int) -> None:
+    """Deny a field holding more Unicode code points than its limit.
+
+    The character count alone decides whether a value is refused. A body/text field over 130% is
+    offered child splitting, counted at word boundaries, when its words can fit the limit.
+    """
+    value = value or ""
+    characters = character_count(value)
+    if characters <= limit:
+        return
+    chunks = _character_chunks(value, limit) if _splittable(field) and characters > int(limit * 1.3) else None
+    if chunks is None:
+        raise KaizenDenied(
+            "DENIED_FIELD_CHARACTER_LIMIT",
+            {
+                "field": field,
+                "characters": characters,
+                "limit": limit,
+                "required_action": word('runtime.savmi.boundary.field_characters', field=field, limit=limit),
+            },
+            exit_code=2,
+        )
+    raise KaizenDenied(
+        "DENIED_FIELD_SPLIT_REQUIRED",
+        {
+            "field": field,
+            "characters": characters,
+            "words": word_count(value),
+            "limit": limit,
+            "required_action": word('runtime.savmi.boundary.field_split', chunks=chunks),
+        },
+        exit_code=2,
+    )
+
+
+def validate_word_limit(field: str, value: str, *, limit: int) -> None:
     """Deny over-limit atomic fields; suggest child splitting only for body/text fields over 130%."""
     words = word_count(value or "")
     if words <= limit:
         return
     split_threshold = int(limit * 1.3)
-    splittable = field == "body" or field == "text" or field.endswith("_body")
-    if words <= split_threshold or not splittable:
+    if words <= split_threshold or not _splittable(field):
         raise KaizenDenied(
             "DENIED_FIELD_WORD_LIMIT",
             {
                 "field": field,
                 "words": words,
                 "limit": limit,
-                "required_action": f"resubmit a shorter {field} under {limit} words",
+                "required_action": word('runtime.savmi.boundary.field_words', field=field, limit=limit),
             },
             exit_code=2,
         )
@@ -97,16 +155,28 @@ def validate_word_limit(field: str, value: str, *, limit: int = DEFAULT_WORD_LIM
             "field": field,
             "words": words,
             "limit": limit,
-            "required_action": f"split into {chunks} child entries",
+            "required_action": word('runtime.savmi.boundary.field_split', chunks=chunks),
         },
         exit_code=2,
     )
 
 
-def validate_text_fields(fields: dict[str, str], *, summary_required: bool = True) -> None:
-    """Validates summary (via validate_summary) then every other field at DEFAULT_WORD_LIMIT; summary_required toggles the empty-summary gate."""
-    validate_summary(fields.get("summary", ""), required=summary_required)
-    for name, value in fields.items():
-        if name == "summary":
-            continue
-        validate_word_limit(name, value or "")
+def validate_text_fields(
+    fields: dict[str, str], *, summary_required: bool = True, where: str | None = None,
+    record_type: str | None = None,
+) -> None:
+    """Validate summary and each field against its configured bound.
+
+    record_type selects record_text.<type>_<field>_character_limit; an omitted type uses the
+    shared field character fallback. where labels denials independently of the configuration
+    key. Resolve the non-summary bounds together so each comes from the same snapshot.
+    """
+    validate_summary(fields.get("summary", ""), required=summary_required, where=where)
+    remaining = [name for name in fields if name != "summary"]
+    if not remaining:
+        return
+    keys = {name: f"record_text.{record_type}_{name}_character_limit" if record_type else _FIELD_CHARACTER_KEY
+            for name in remaining}
+    bounds = integers(*dict.fromkeys(keys.values()))
+    for name in remaining:
+        validate_character_limit(f"{where}.{name}" if where else name, fields[name] or "", limit=bounds[keys[name]])

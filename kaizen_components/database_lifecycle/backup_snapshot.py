@@ -1,14 +1,14 @@
-"""Read-only control snapshotting, shard snapshot routing, and backup manifest v2 (plan task 2.1).
+"""Read-only control snapshotting, shard snapshot routing, and the hash-manifested backup format.
 
-K3 is the operation an operator is sent to when everything else is refused: ``ensure_schema``
+The backup is the operation an operator is sent to when everything else is refused: ``ensure_schema``
 denies a behind schema and a drifted manifest, and its own ``required_action`` points at a backup.
 Running the backup through that gate is a deadlock. Skipping the gate is still not enough, because
-``schema_lifecycle.connect`` writes ``PRAGMA journal_mode=WAL`` and checkpoints the write-ahead log
+``schema_connections.connect`` writes ``PRAGMA journal_mode=WAL`` and checkpoints the write-ahead log
 on close: merely opening the database read-write rewrites the very bytes a rescue exists to
 preserve, and deletes the ``-wal`` that holds the newest committed frames.
 
 Every read here therefore opens ``file:<path>?mode=ro``. That one choice supplies four properties
-at once: no DDL, no restamp, no migration, and no creation of an absent file -- ``mode=ro`` refuses
+at once: no DDL, no restamp, no migration, and no creation of an absent file, ``mode=ro`` refuses
 a missing database instead of standing up an empty replacement, which is exactly the fault
 ``ensure_schema`` documents.
 
@@ -16,7 +16,7 @@ There is exactly one bounded exception, and it exists because ``mode=ro`` alone 
 same deadlock one level down. A hot rollback journal beside the database must be rolled back before
 anything may read it, a rollback is a write, and so a read-only connection fails outright: the
 operation the engine sends the operator to cannot run, and a restore that skips it silently loses
-its rollback source. ``recover_hot_journal`` is that exception. It deletes nothing -- it opens a
+its rollback source. ``recover_hot_journal`` is that exception. It deletes nothing, it opens a
 read-write connection with ``timeout=0`` and reads one header pragma, and SQLite performs its own
 rollback under its own EXCLUSIVE lock. If any other process holds the database, the open is refused
 in milliseconds and the journal is left byte for byte where it was.
@@ -24,8 +24,10 @@ in milliseconds and the journal is left byte for byte where it was.
 
 from __future__ import annotations
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word, command
+
 import hashlib
-import json
 import os
 import re
 import secrets
@@ -34,18 +36,19 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from ..db_retry import ATTEMPTS, is_retryable, retry_delay
 from ..db_schema import MIGRATION_ID, SCHEMA_VERSION, schema_manifest
 from ..denials import KaizenDenied
 from ..hashing import file_sha256, utc_text_hash
-from ..paths import repo_relative
+from ..paths import TOOL_ROOT, ensure_data_folder, shown_error, shown_path, stored_path
 
-MANIFEST_VERSION = 2
 MANIFEST_NAME = "backup-manifest.json"
 
-_ENGINE_ROOT = Path(__file__).resolve().parents[2]
+# Backup provenance records the ENGINE's commit, taken at the tool root, regardless of
+# which work root's database is being backed up.
+_ENGINE_ROOT = TOOL_ROOT
 _COMMIT_HEX = re.compile(r"^[0-9a-f]{40,64}$")
 # A source that opens but is not a readable database. Distinguished from a permission or path fault
 # so the first is preserved for forensics and the second is reported as the operator error it is.
@@ -68,6 +71,20 @@ _JOURNAL_ACTIONS = {
         "its -journal aside together, as a pair, before anything else opens them"
     ),
 }
+
+
+_SOURCE_JOURNAL_ACTIONS = _JOURNAL_ACTIONS
+_SOURCE_JOURNAL_VALUES = _JOURNAL_ACTIONS.copy()
+
+
+def _journal_action(state):
+    """Resolve owned journal guidance; custom map values remain opaque."""
+    if _JOURNAL_ACTIONS is _SOURCE_JOURNAL_ACTIONS and _JOURNAL_ACTIONS.get(state) == _SOURCE_JOURNAL_VALUES.get(state):
+        if state == "held":
+            return word('core.manage.database.journal_held')
+        if state == "unrecovered":
+            return word('core.manage.database.journal_unrecovered')
+    return _JOURNAL_ACTIONS.get(state, word('core.manage.database.snapshot_fault', backup_command=command('manage', 'database', 'backup')))
 
 
 def _readonly_uri(source: Path) -> str:
@@ -129,7 +146,7 @@ def recover_hot_journal(source: Path) -> str:
     *The lock is the proof of absence.* ``timeout=0`` means a database any other process holds
     refuses instantly rather than waiting, and SQLite additionally declines to treat a journal as
     hot while another connection holds a RESERVED lock. ``db_recovery.process_absence`` proves the
-    two owners this workspace publishes -- the supervisor and a funnel -- are absent; the file lock
+    two owners this workspace publishes (the supervisor and a funnel) are absent; the file lock
     proves the same of a holder nobody published, which is the case that would otherwise be missed.
 
     *One header pragma, and no more.* ``PRAGMA user_version`` forces the pager to take its shared
@@ -139,7 +156,7 @@ def recover_hot_journal(source: Path) -> str:
     One consequence is worth stating rather than discovering. Closing the last connection to a
     WAL-mode database checkpoints and removes its ``-wal``, so a source that reaches this function
     carrying uncommitted-to-main frames comes out of it with those frames folded in. That is
-    lossless -- measured -- and it is the same fold ``staging.quiesce`` performs a moment later on
+    lossless (measured) and it is the same fold ``staging.quiesce`` performs a moment later on
     the restore path; but it does mean the hot-journal branch is the one path on which a backup
     changes its source, and the ``journal_recovery`` field exists so that is never a silent fact.
     """
@@ -180,11 +197,10 @@ def _snapshot_failed(source: Path, error: BaseException, journal_recovery: str) 
     return KaizenDenied(
         "DENIED_DB_SNAPSHOT_FAILED",
         {
-            "db_path": str(source),
+            "db_path": shown_path(source),
             "reason": str(error)[:300],
             "journal_recovery": journal_recovery,
-            "required_action": _JOURNAL_ACTIONS.get(
-                journal_recovery, "resolve the read fault on the source database and rerun K3"),
+            "required_action": _journal_action(journal_recovery),
         },
         exit_code=2,
     )
@@ -200,7 +216,7 @@ def snapshot_control_db(source: Path, target: Path) -> dict[str, Any]:
     ``readable`` takes the consistent ``VACUUM INTO`` copy. ``malformed`` preserves the source bytes
     verbatim instead: a rescue tool that discards a corrupt database has destroyed the only evidence
     a later forensic restore could work from, and ``VACUUM INTO`` cannot succeed on one anyway. An
-    absent source is a refusal, not a classification -- a database missing where one was expected is
+    absent source is a refusal, not a classification, a database missing where one was expected is
     a fault to report, never a thing to replace.
 
     The one retry is the hot-journal branch, and it is deliberately reached only *after* the
@@ -213,10 +229,9 @@ def snapshot_control_db(source: Path, target: Path) -> dict[str, Any]:
         raise KaizenDenied(
             "DENIED_DB_ABSENT",
             {
-                "db_path": str(source),
+                "db_path": shown_path(source),
                 "required_action": (
-                    "there is nothing to back up at this path; confirm the workspace root and "
-                    "volume before creating a database here with K1"
+                    word('core.manage.database.snapshot_absent', reconcile_command=command('manage', 'database', 'reconcile'))
                 ),
             },
             exit_code=2,
@@ -245,7 +260,7 @@ def snapshot_control_db(source: Path, target: Path) -> dict[str, Any]:
 def file_entry(path: Path, **extra: Any) -> dict[str, Any]:
     """The manifest's per-file record: rooted relative path, content hash, size, then role facts."""
     return {
-        "path": repo_relative(path),
+        "path": stored_path(path),
         "sha256": file_sha256(path),
         "bytes": path.stat().st_size,
         **extra,
@@ -256,7 +271,7 @@ def snapshot_schema_status(snapshot: Path) -> dict[str, Any]:
     """The schema stamp read OUT OF THE SNAPSHOT, tolerant of a database that cannot be read.
 
     Reading the snapshot rather than the source keeps the live database opened exactly once, and
-    records the schema state the backup actually contains -- which is what a later restore has to
+    records the schema state the backup actually contains, which is what a later restore has to
     classify against. ``schema_status()`` cannot be used: it runs through ``connect()``.
     """
     expected = {
@@ -275,9 +290,9 @@ def snapshot_schema_status(snapshot: Path) -> dict[str, Any]:
         finally:
             conn.close()
     except sqlite3.Error as error:
-        return {"readable": False, "reason": str(error)[:300], **expected}
+        return {"readable": False, "reason": shown_error(error)[:300], **expected}
     if row is None:
-        return {"readable": False, "reason": "schema_version row missing", **expected}
+        return {"readable": False, "reason": word('runtime.database_lifecycle.answer.schema_version_row_missing'), **expected}
     try:
         version_matches = int(row[0]) == SCHEMA_VERSION
     except (TypeError, ValueError):
@@ -299,7 +314,7 @@ def snapshot_corpora(snapshot: Path) -> tuple[list[dict[str, Any]], str | None]:
     """Corpus rows read from the snapshot, plus a reason when the registry cannot be read.
 
     ``vector_registry.list_corpora`` cannot be used: it goes through ``db.fetch_all``, whose first
-    statement is ``ensure_schema()``. That is the second of the three write-gate reaches on the K3
+    statement is ``ensure_schema()``. That is the second of the three write-gate reaches on the backup
     path, and it is inside the shard loop rather than at its head.
     """
     try:
@@ -311,43 +326,8 @@ def snapshot_corpora(snapshot: Path) -> tuple[list[dict[str, Any]], str | None]:
         finally:
             conn.close()
     except sqlite3.Error as error:
-        return [], str(error)[:300]
+        return [], shown_error(error)[:300]
     return [{"corpus_id": row[0], "shard_path": row[1]} for row in rows], None
-
-
-def read_only_table_counts(source: Path,
-                           tables: Sequence[Any]) -> tuple[dict[str, int], dict[str, str]]:
-    """``COUNT(*)`` per declared table over ONE ``mode=ro`` connection, plus what could not be counted.
-
-    ``db.table_count`` cannot be used: it goes through ``db.fetch_one``, whose first statement is
-    ``ensure_schema()``. That is the same write-gate reach ``snapshot_corpora`` exists to avoid, and
-    like that one it sits inside a loop rather than at its head, so closing only the head leaves it
-    raising on exactly the databases the operation exists to describe.
-
-    A table this database does not have is a FACT about a behind or damaged one, not a reason to
-    abandon the manifest describing it. It is therefore named with its fault beside the counts that
-    did succeed -- never dropped, and never reported as a zero, which would be a claim about rows
-    nobody read. Table names come from the engine's own ``schema_manifest()['tables']`` and are
-    interpolated as trusted identifiers, exactly as ``db.table_count`` interpolates them.
-    """
-    counts: dict[str, int] = {}
-    uncounted: dict[str, str] = {}
-    conn = None
-    try:
-        conn = open_readonly(source)
-        for table in tables:
-            name = str(table)
-            try:
-                counts[name] = int(conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
-            except sqlite3.Error as error:
-                uncounted[name] = str(error)[:200]
-    except sqlite3.Error as error:
-        for table in tables:
-            uncounted.setdefault(str(table), str(error)[:200])
-    finally:
-        if conn is not None:
-            conn.close()
-    return counts, uncounted
 
 
 def snapshot_shards(corpora: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict], list[dict]]:
@@ -355,20 +335,19 @@ def snapshot_shards(corpora: list[dict[str, Any]], out_dir: Path) -> tuple[list[
 
     Three branches, tried in order, with the OS lock as the only authority:
 
-    1. a funnel answers ``vector/snapshot`` -- the one process allowed to open the shard (ARC-054)
+    1. a funnel answers ``vector/snapshot``: the one process allowed to open the shard
        writes a consistent copy of it and the file is moved into the backup;
-    2. no funnel answers and the per-corpus lifetime lock can be taken -- the shard is byte-copied
+    2. no funnel answers and the per-corpus lifetime lock can be taken: the shard is byte-copied
        while that lock is HELD, so a funnel starting mid-copy loses the lock and exits instead;
-    3. neither -- the shard is omitted and marked ``rebuild_required`` (shard content is derived
-       data, ARC-051).
+    3. neither: the shard is omitted and marked ``rebuild_required`` (shard content is derived
+       data, KAI-314).
 
-    What is gone is the old ``funnel_is_live()`` ping followed by ``shutil.copy2``. That was unsound
-    in both directions: a funnel could start inside the gap and the copy would tear, and a live
-    funnel made a perfectly copyable shard skip. Worse, ``funnel_is_live`` reports False on a
-    ``KaizenDenied``, so ungating this path without replacing it would make a genuinely live funnel
-    read as not-live on exactly the drifted database this task exists to serve.
+    A ``funnel_is_live()`` ping followed by ``shutil.copy2`` would be unsound in both directions: a
+    funnel could start inside the gap and the copy would tear, and a live funnel would make a
+    perfectly copyable shard skip. Worse, ``funnel_is_live`` reports False on a ``KaizenDenied``, so
+    it would read a genuinely live funnel as not-live on a drifted database.
     """
-    from .. import vector_store
+    from .. import vector_store_maintenance
     # The private name is deliberate: this must be the SAME primitive the funnel itself loses to
     # (vector_funnel.run_funnel claims it before opening the shard), because a second implementation
     # could drift from it and the whole guarantee is that the two cannot disagree.
@@ -383,7 +362,7 @@ def snapshot_shards(corpora: list[dict[str, Any]], out_dir: Path) -> tuple[list[
         if not source.exists():
             continue
         target = out_dir / source.name
-        entry, reason = _snapshot_via_funnel(vector_store, corpus_id, source, target)
+        entry, reason = _snapshot_via_funnel(vector_store_maintenance, corpus_id, source, target)
         if entry is None:
             entry, reason = _copy_under_lifetime_lock(
                 _claim_lifetime_lock, funnel_runtime_dir(corpus_id), source, target, reason
@@ -391,7 +370,7 @@ def snapshot_shards(corpora: list[dict[str, Any]], out_dir: Path) -> tuple[list[
         if entry is None:
             omitted.append({
                 "corpus_id": corpus_id,
-                "shard_path": repo_relative(source),
+                "shard_path": stored_path(source),
                 "rebuild_required": True,
                 "reason": reason,
             })
@@ -401,23 +380,23 @@ def snapshot_shards(corpora: list[dict[str, Any]], out_dir: Path) -> tuple[list[
     return files, omitted
 
 
-def _snapshot_via_funnel(vector_store: Any, corpus_id: str, source: Path,
+def _snapshot_via_funnel(maintenance: Any, corpus_id: str, source: Path,
                          target: Path) -> tuple[dict[str, Any] | None, str]:
     """Branch 1. Any failure returns to the caller for the lock branch rather than raising.
 
     Broad by intent: a funnel that is absent, unreachable, mid-shutdown, busy, or refusing is the
-    same fact for this decision -- "no consistent copy came from the owner" -- and every one of them
+    same fact for this decision ("no consistent copy came from the owner") and every one of them
     must fall through to a branch that is safe rather than abort the whole backup.
     """
     name = f"{source.name}.snapshot-{secrets.token_hex(4)}"
     staged = source.parent / name
     try:
-        reply = vector_store.snapshot_shard(corpus_id, name, shard_path=source)
+        reply = maintenance.snapshot_shard(corpus_id, name, shard_path=source)
         staged = source.parent / str(reply.get("name") or name)
         os.replace(staged, target)
-    except Exception as error:  # noqa: BLE001 -- see docstring; the fallback branch is the safe one
+    except Exception as error:  # noqa: BLE001 (see docstring; the fallback branch is the safe one)
         _discard(staged)
-        return None, f"no funnel snapshot: {type(error).__name__}: {str(error)[:160]}"
+        return None, f"no funnel snapshot: {type(error).__name__}: {shown_error(error)[:160]}"
     return file_entry(target, role="shard", snapshot="funnel"), ""
 
 
@@ -425,9 +404,9 @@ def _copy_under_lifetime_lock(claim: Any, runtime_dir: Path, source: Path, targe
                               reason: str) -> tuple[dict[str, Any] | None, str]:
     """Branch 2/3. The lock is the verdict: unobtainable means a funnel owns or may own the shard."""
     try:
-        runtime_dir.mkdir(parents=True, exist_ok=True)
+        ensure_data_folder(runtime_dir)
     except OSError as error:
-        return None, f"{reason}; funnel runtime dir unavailable: {str(error)[:160]}"
+        return None, f"{reason}; funnel runtime dir unavailable: {shown_error(error)[:160]}"
     authority, lock = claim(runtime_dir)
     if lock is None:
         return None, f"{reason}; funnel lifetime lock is held, so the shard may be opened at any moment"
@@ -435,7 +414,7 @@ def _copy_under_lifetime_lock(claim: Any, runtime_dir: Path, source: Path, targe
         shutil.copy2(source, target)
     except OSError as error:
         _discard(target)
-        return None, f"{reason}; shard copy failed: {str(error)[:160]}"
+        return None, f"{reason}; shard copy failed: {shown_error(error)[:160]}"
     finally:
         lock.close()
         authority.close()
@@ -457,8 +436,8 @@ def source_commit() -> str | None:
     ``git rev-parse`` is unavailable here by contract: ``tests/test_import_guard.py`` bans
     ``subprocess`` anywhere under ``kaizen_components/`` outside its allowlist, ``database_lifecycle``
     is not on it, and the guard walks the whole AST so a lazy import inside a function is still a
-    violation. The ENGINE tree rather than ``REPO_ROOT`` is the right source: this field records
-    which code produced the snapshot, which is why it sits beside ``tool_version``.
+    violation. The field records which code produced the snapshot, which is why it sits beside
+    ``tool_version``.
     """
     git_dir = _git_dir()
     if git_dir is None:
@@ -504,9 +483,9 @@ def _git_dir() -> Path | None:
 def new_backup_dir(root: Path) -> Path:
     """Claim a fresh, empty backup directory under ``root``.
 
-    The UTC-second stamp is not unique on its own. Two backups inside one second landed in the same
-    directory, where ``VACUUM INTO`` refused with "output file already exists" and the operator saw
-    ``DENIED_DB_READ_RETRY_EXHAUSTED`` -- a retry code for a collision that no retry could clear.
+    The UTC-second stamp is not unique on its own. Two backups inside one second would land in the
+    same directory, where ``VACUUM INTO`` refuses with "output file already exists" and the operator
+    would see ``DENIED_DB_READ_RETRY_EXHAUSTED``, a retry code for a collision no retry can clear.
     ``mkdir`` without ``exist_ok`` is the claim, so two racing processes cannot both take one stamp.
     """
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -521,24 +500,24 @@ def new_backup_dir(root: Path) -> Path:
     raise KaizenDenied(
         "DENIED_DB_BACKUP_DIR_UNAVAILABLE",
         {
-            "backup_root": repo_relative(root),
+            "backup_root": stored_path(root),
             "stamp": stamp,
-            "required_action": "prune existing backups for this timestamp and rerun K3",
+            "required_action": word('core.manage.database.backup_collision', backup_command=command('manage', 'database', 'backup')),
         },
         exit_code=2,
     )
 
 
 def write_manifest(out_dir: Path, manifest: dict[str, Any]) -> tuple[str, str]:
-    """Write manifest v2 and its detached hash; return the rooted manifest path and that hash.
+    """Write the manifest and its detached hash; return the rooted manifest path and that hash.
 
     The hash is detached rather than embedded because a manifest cannot contain its own digest. It
-    follows the ARC-057 rule that a manifest whose hash does not recompute must be refused, which is
-    what the K4 restore path will check before trusting a single path inside this file.
+    follows the rule that a manifest whose hash does not recompute must be refused, which is
+    what the restore path will check before trusting a single path inside this file.
     """
     manifest_path = out_dir / MANIFEST_NAME
-    raw = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    raw = (json_text(manifest, indent=2) + "\n").encode("utf-8")
     manifest_path.write_bytes(raw)
     digest = hashlib.sha256(raw).hexdigest()
-    manifest_path.with_name(MANIFEST_NAME + ".sha256").write_text(digest + "\n", encoding="utf-8")
-    return repo_relative(manifest_path), digest
+    manifest_path.with_name(MANIFEST_NAME + ".sha256").write_text(digest + "\n", encoding="utf-8", newline="\n")
+    return stored_path(manifest_path), digest

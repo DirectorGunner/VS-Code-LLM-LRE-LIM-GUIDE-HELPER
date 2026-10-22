@@ -2,13 +2,13 @@
 
 Drives a local ComfyUI server over its stdlib-HTTP API to produce reproducible,
 recorded assets. The agent authors the workflow JSON; durable runs go through
-``run_workflow`` (Y1), which captures a replayable record (graph hash + stored
-workflow artifact + seed + checkpoints + output hashes) in ``generative_runs``,
-registers each output in ``artifacts``, and writes a gateway + trace event.
+``run_workflow``, which captures a replayable record (graph hash + stored
+workflow artifact + seed + checkpoints + output hashes) in ``generative_runs``
+and registers each output in ``artifacts``.
 
 ComfyUI is an OPTIONAL, capability-activated backend: the external server is the
 dependency (this client is stdlib ``urllib`` only), so an unreachable server fails
-gracefully with ``DENIED_BACKEND_UNAVAILABLE``. ``--dry-run`` records a ``queued``
+gracefully with ``DENIED_BACKEND_UNAVAILABLE``. A ``dry_run`` payload field records a ``queued``
 run from the workflow alone, with no network call (testing without a GPU/server).
 """
 
@@ -29,7 +29,7 @@ from .backends.http_retry import http_request
 from .db import fetch_all, fetch_one, get_setting, new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import file_sha256, utc_text_hash, validate_text_fields
-from .paths import GENERATED_ROOT, REPO_ROOT, repo_relative, resolve_user_path
+from .paths import GENERATED_ROOT, TOOL_ROOT, resolve_user_path
 from .redaction import assert_redacted
 from .schemas import validate_record
 from .task_records import _text_arg

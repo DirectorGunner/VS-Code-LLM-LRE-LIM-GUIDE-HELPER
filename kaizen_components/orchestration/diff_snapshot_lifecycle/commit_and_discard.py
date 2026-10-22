@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Sequence, TYPE_CHECKING
+
 from ..diff_snapshot_support import (
     DENIED_SNAPSHOT_INVALID,
     DENIED_STALE,
@@ -14,10 +16,17 @@ from ..diff_snapshot_support import (
     _sha256,
     copy,
     difflib,
+    PreparedDiff,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.workspace_path_authority import WorkspacePathAuthority
+    from kaizen_components.orchestration.diff_snapshots_shared import DiffSnapshotManagerShared
+else:
+    DiffSnapshotManagerShared = object
 
-class DiffSnapshotCommitAndDiscard:
+
+class DiffSnapshotCommitAndDiscard(DiffSnapshotManagerShared):
 
     def discard(self, approval_id: str) -> None:
         with self._lock:

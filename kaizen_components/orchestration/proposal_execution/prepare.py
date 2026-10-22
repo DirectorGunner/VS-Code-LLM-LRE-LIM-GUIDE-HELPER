@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Mapping, Sequence, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from .. import proposal_executor_support as _limits
 from ..proposal_executor_support import (
     DENIED_APPROVAL_BODY_INVALID,
@@ -23,8 +26,13 @@ from ..proposal_executor_support import (
     os,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.proposal_executor_shared import WorkspaceProposalExecutorShared
+else:
+    WorkspaceProposalExecutorShared = object
 
-class ProposalExecutorPrepare:
+
+class ProposalExecutorPrepare(WorkspaceProposalExecutorShared):
 
     def __init__(
         self,
@@ -59,7 +67,7 @@ class ProposalExecutorPrepare:
             raise ProposalExecutionError(
                 DENIED_TOOL_UNSUPPORTED,
                 mismatches=({"path": "", "reason": "exact_removal_unsupported"},),
-                required_action="apply existing-file proposals on the supported Windows workspace plane",
+                required_action=word('runtime.orchestration.required_action.apply_existing_file_proposals'),
             )
         baselines: list[_Baseline] = []
         read_total = 0
@@ -282,12 +290,12 @@ class ProposalExecutorPrepare:
                             }
         except ProposalExecutionError as error:
             outcome = self._denied(error.code, False, error.mismatches)
-        except Exception as error:  # noqa: BLE001 -- only safe structured state reaches provider surfaces
+        except Exception as error:  # noqa: BLE001 (only safe structured state reaches provider surfaces)
             try:
                 partial_apply = mutation_started and bool(
                     self._base_mismatches(proposal["changes"], baselines)
                 )
-            except Exception:  # noqa: BLE001 -- exact application extent is unavailable
+            except Exception:  # noqa: BLE001 (exact application extent is unavailable)
                 partial_apply = mutation_started
             exact_rows = [
                 item for item in self._safe_final_mismatches(proposal["changes"], baselines)

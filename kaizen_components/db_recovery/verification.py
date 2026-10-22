@@ -1,19 +1,24 @@
-"""Manifest, content-hash, integrity, and schema verification for a restore plan (plan task 2.2).
+"""Manifest, content-hash, integrity, and schema verification for a restore plan.
 
 Nothing here trusts a recorded fact when the artefact itself can be asked. The manifest is admitted
-only after its detached hash recomputes (the ARC-057 rule the backup writer already follows), every
+only after its detached hash recomputes (the rule the backup writer already follows), every
 listed file is re-hashed rather than believed, and the schema stamp is read out of the backed-up
-control database rather than lifted from the manifest's ``schema`` block -- a disagreement between
+control database rather than lifted from the manifest's ``schema`` block, a disagreement between
 the two is itself evidence.
 
 Every database is opened ``file:...?mode=ro&immutable=1``. ``immutable=1`` is not merely a speed
 choice: a plain ``mode=ro`` open of a WAL-mode database *creates* ``-wal`` and ``-shm`` beside it
 (measured), which would make planning a mutation and make a second plan refuse the sidecar the
-first one left. It is also the semantically correct question -- the plan verifies exactly the bytes
+first one left. It is also the semantically correct question, the plan verifies exactly the bytes
 the manifest hashed, and a write-ahead log beside a snapshot is not among them.
 """
 
 from __future__ import annotations
+
+from kaizen_components import message_display as display
+from kaizen_components.payload_display import owned_payload
+
+from kaizen_components.language_text import word, command
 
 import json
 import sqlite3
@@ -23,12 +28,12 @@ from typing import Any
 from ..db_schema import MIGRATION_ID, SCHEMA_VERSION, schema_manifest
 from ..denials import KaizenDenied
 from ..hashing import file_sha256, utc_text_hash
+from ..paths import shown_error, shown_path
 
 # Restated rather than imported from ``database_lifecycle.backup_snapshot`` so restore verification
 # remains independent of the write-plane package. A test guards the two literals against drift by
 # reading the writer as text instead of importing it.
 MANIFEST_NAME = "backup-manifest.json"
-SUPPORTED_MANIFEST_VERSION = 2
 
 
 def _deny(code: str, **fields: Any) -> KaizenDenied:
@@ -46,24 +51,24 @@ def open_immutable(path: Path) -> sqlite3.Connection:
 
 
 def load_manifest(backup_dir: Path) -> tuple[dict[str, Any], str]:
-    """Admit the backup manifest only if it is present, hash-verified, parseable, and version 2."""
+    """Admit the backup manifest only if it is present, hash-verified, parseable, and
+    shaped with a files inventory."""
     manifest_path = backup_dir / MANIFEST_NAME
     detached_path = manifest_path.with_name(MANIFEST_NAME + ".sha256")
     if not manifest_path.is_file():
         raise _deny(
             "DENIED_RESTORE_MANIFEST_MISSING",
-            backup_dir=str(backup_dir),
+            backup_dir=shown_path(backup_dir),
             expected=MANIFEST_NAME,
-            required_action="restore only from a directory a K3 backup produced",
+            required_action=word('core.manage.restore.verification.manifest_missing', command_backup=command('manage', 'database', 'backup')),
         )
     if not detached_path.is_file():
         raise _deny(
             "DENIED_RESTORE_MANIFEST_UNHASHED",
-            backup_dir=str(backup_dir),
+            backup_dir=shown_path(backup_dir),
             expected=detached_path.name,
             required_action=(
-                "a manifest with no detached hash cannot be trusted; use a backup taken by the "
-                "current engine"
+                word('core.manage.restore.verification.manifest_unhashed')
             ),
         )
     raw = manifest_path.read_bytes()
@@ -72,12 +77,11 @@ def load_manifest(backup_dir: Path) -> tuple[dict[str, Any], str]:
     if actual != recorded:
         raise _deny(
             "DENIED_RESTORE_MANIFEST_TAMPERED",
-            backup_dir=str(backup_dir),
+            backup_dir=shown_path(backup_dir),
             recorded_sha256=recorded,
             actual_sha256=actual,
             required_action=(
-                "the manifest does not match its own hash; preserve this backup as evidence and "
-                "restore from another one"
+                word('core.manage.restore.verification.manifest_changed')
             ),
         )
     try:
@@ -85,19 +89,16 @@ def load_manifest(backup_dir: Path) -> tuple[dict[str, Any], str]:
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise _deny(
             "DENIED_RESTORE_MANIFEST_MALFORMED",
-            backup_dir=str(backup_dir),
-            reason=str(error)[:200],
-            required_action="restore from a backup whose manifest parses",
+            backup_dir=shown_path(backup_dir),
+            reason=shown_error(error)[:200],
+            required_action=word('core.manage.restore.verification.manifest_parse'),
         ) from error
-    if not isinstance(manifest, dict) or manifest.get("version") != SUPPORTED_MANIFEST_VERSION:
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
         raise _deny(
-            "DENIED_RESTORE_MANIFEST_VERSION",
-            backup_dir=str(backup_dir),
-            found=manifest.get("version") if isinstance(manifest, dict) else None,
-            supported=SUPPORTED_MANIFEST_VERSION,
+            "DENIED_RESTORE_MANIFEST_SHAPE",
+            backup_dir=shown_path(backup_dir),
             required_action=(
-                "this engine restores manifest v2 only; a v1 backup records absolute paths and no "
-                "detached hash, so it cannot be verified"
+                word('core.manage.restore.verification.manifest_shape')
             ),
         )
     return manifest, actual
@@ -114,7 +115,7 @@ def integrity_of(path: Path) -> str:
         finally:
             conn.close()
     except sqlite3.Error as error:
-        return str(error)[:200]
+        return shown_error(error)[:200]
     return str(row[0]).lower() if row else "no integrity_check result"
 
 
@@ -168,9 +169,9 @@ def classify_schema(stamp: dict[str, Any] | None) -> dict[str, Any]:
     """Classify a backup's control schema against this engine. A newer one is refused outright.
 
     ``older_compatible`` is deliberately not a blocker: an older database restores byte for byte and
-    any forward migration is a separately gated act. ``drifted`` is likewise not a blocker -- a
-    manifest hash that no longer recomputes is reconciled by the next ordinary ``K1`` after the
-    restore, and refusing the rescue over it would recreate the very deadlock task 2.1 removed.
+    any forward migration is a separately gated act. ``drifted`` is likewise not a blocker, a
+    manifest hash that no longer recomputes is reconciled by the next ordinary reconcile after the
+    restore, and refusing the rescue over it would recreate the very deadlock the rescue ladder removed.
     """
     expected = utc_text_hash(schema_manifest())
     result: dict[str, Any] = {
@@ -199,8 +200,7 @@ def classify_schema(stamp: dict[str, Any] | None) -> dict[str, Any]:
             backup_schema_version=version,
             engine_schema_version=SCHEMA_VERSION,
             required_action=(
-                "this backup was written by a newer engine; upgrade the engine before restoring, "
-                "and never downgrade a database by restoring it into an older one"
+                word('core.manage.restore.verification.schema_newer')
             ),
         )
     if version < SCHEMA_VERSION:
@@ -217,14 +217,14 @@ def classify_schema(stamp: dict[str, Any] | None) -> dict[str, Any]:
 
 def validate_database(path: Path, *, expected_sha256: str | None = None,
                       control: bool = False) -> dict[str, Any]:
-    """Reopen a database read-only and answer one question: is this usable right now? (task 2.3)
+    """Reopen a database read-only and answer one question: is this usable right now?
 
     Deliberately not ``schema_status`` or ``integrity_scan``. Both bind to the process-global
     ``DB_PATH``, and ``integrity_scan`` additionally calls ``ensure_schema``, which denies a behind
-    schema and a drifted manifest -- the exact states a restore exists to repair. Validating a
-    restore through the engine's write gate would recreate one step further along the deadlock task
-    2.1 removed: the restore would succeed, the check would refuse it, and the rollback would throw
-    away a good database.
+    schema and a drifted manifest, the exact states a restore exists to repair. Validating a
+    restore through the engine's write gate would recreate the deadlock one step further along: the
+    restore would succeed, the check would refuse it, and the rollback would throw away a good
+    database.
 
     Three questions instead, in the order that makes the first failure the informative one. Are
     these the bytes that were verified? Does SQLite consider the file sound? And, for a control
@@ -232,7 +232,7 @@ def validate_database(path: Path, *, expected_sha256: str | None = None,
     """
     path = Path(path)
     result: dict[str, Any] = {
-        "path": str(path),
+        "path": shown_path(path),
         "exists": path.is_file(),
         "sha256": None,
         "sha256_match": None,
@@ -240,18 +240,21 @@ def validate_database(path: Path, *, expected_sha256: str | None = None,
         "valid": False,
     }
     if not result["exists"]:
-        result["reason"] = "no database is at the path the restore installed it to"
-        return result
+        message = display.text('core.manage.restore_display.missing')
+        result["reason"] = message.canonical
+        return owned_payload(result, reason=message)
     result["sha256"] = file_sha256(path)
     if expected_sha256 is not None:
         result["sha256_match"] = result["sha256"] == expected_sha256
     result["integrity"] = integrity_of(path)
     if result["sha256_match"] is False:
-        result["reason"] = "the installed bytes are not the bytes that were verified"
-        return result
+        message = display.text('core.manage.restore_display.bytes')
+        result["reason"] = message.canonical
+        return owned_payload(result, reason=message)
     if result["integrity"] != "ok":
-        result["reason"] = "SQLite integrity_check did not return ok"
-        return result
+        message = display.text('core.manage.restore_display.integrity')
+        result["reason"] = message.canonical
+        return owned_payload(result, reason=message)
     if control:
         try:
             schema = classify_schema(read_schema_stamp(path))
@@ -261,8 +264,9 @@ def validate_database(path: Path, *, expected_sha256: str | None = None,
             return result
         result["schema"] = schema
         if schema["classification"] in ("unreadable", "incompatible_migration"):
-            result["reason"] = f"the restored control schema is {schema['classification']}"
-            return result
+            message = display.text('core.manage.restore_display.schema', classification=display.capture(schema['classification']))
+            result["reason"] = message.canonical
+            return owned_payload(result, reason=message)
     result["valid"] = True
     return result
 
@@ -284,7 +288,6 @@ def read_corpora(path: Path) -> list[dict[str, Any]]:
 
 __all__ = [
     "MANIFEST_NAME",
-    "SUPPORTED_MANIFEST_VERSION",
     "classify_schema",
     "integrity_of",
     "load_manifest",

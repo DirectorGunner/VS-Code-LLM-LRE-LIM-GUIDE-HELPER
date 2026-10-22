@@ -1,6 +1,17 @@
-"""Bounded top-level function fragments for kaizen_components.comfyui."""
+"""Workflow transport and recording: endpoint resolution, submit, wait, fetch, and the run record.
+
+Every entry point takes one payload mapping. A leaf builds that mapping from its declared body and
+nothing else reaches these functions, so the same call works from a leaf, from another library
+function, and from a test without an argparse namespace in between.
+"""
 
 from __future__ import annotations
+
+from typing import Any
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
+from kaizen_components.paths import shown_error, shown_path, stored_path
 
 from ..comfyui_support import (
     GENERATED_ROOT,
@@ -12,7 +23,6 @@ from ..comfyui_support import (
     _POLL_TIMEOUT,
     _PROBE_TIMEOUT,
     _SUBMIT_TIMEOUT,
-    _text_arg,
     assert_redacted,
     file_sha256,
     http_request,
@@ -21,7 +31,6 @@ from ..comfyui_support import (
     new_id,
     now,
     os,
-    repo_relative,
     resolve_user_path,
     time,
     urllib,
@@ -32,9 +41,9 @@ from ..comfyui_support import (
 def _slug(name: str) -> str:
     """Return a lowercase filesystem-safe label with a default fallback."""
     return "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in name.strip().lower()) or "default"
-def _endpoint(args: Any) -> str:
-    """Resolve endpoint precedence from argument, environment, then loopback default."""
-    raw = getattr(args, "endpoint", None) or os.environ.get("KAIZEN_COMFYUI_URL") or _DEFAULT_URL
+def _endpoint(payload: dict[str, Any]) -> str:
+    """Resolve endpoint precedence from the payload, the environment, then the loopback default."""
+    raw = payload.get("endpoint") or os.environ.get("KAIZEN_COMFYUI_URL") or _DEFAULT_URL
     url = raw.rstrip("/")
     _require_loopback(url)
     return url
@@ -55,18 +64,18 @@ def _require_loopback(url: str) -> None:
             "DENIED_COMFYUI_ENDPOINT_NON_LOOPBACK",
             {
                 "endpoint": url,
-                "required_action": "use an http://localhost, http://127.0.0.0/8, or http://[::1] ComfyUI endpoint",
+                "required_action": word('core.manage.comfy.endpoint_loopback'),
             },
             exit_code=2,
         )
-def _timeout_arg(args: Any, name: str, default: float) -> float:
-    """Return a positive timeout argument without treating explicit zero as absent."""
-    raw = getattr(args, name, None)
+def _timeout_arg(payload: dict[str, Any], name: str, default: float) -> float:
+    """Return a positive timeout field without treating an explicit zero as absent."""
+    raw = payload.get(name)
     value = default if raw is None else float(raw)
     if value <= 0:
         raise KaizenDenied(
             "DENIED_TIMEOUT_INVALID",
-            {"argument": name.replace("_", "-"), "value": value, "required_action": "pass a positive timeout in seconds"},
+            {"field": name, "value": value, "required_action": word('core.manage.comfy.positive_timeout')},
             exit_code=2,
         )
     return value
@@ -77,7 +86,7 @@ def _backend_unreachable(url: str, error: Exception) -> KaizenDenied:
             "backend": "comfyui",
             "endpoint": url,
             "reason": str(error),
-            "required_action": "start ComfyUI (see setup/COMFYUI.md) or pass --endpoint; default is http://127.0.0.1:8188",
+            "required_action": word('core.manage.comfy.backend_unreachable', field_endpoint=word("field.endpoint")),
         },
         exit_code=2,
     )
@@ -100,7 +109,7 @@ def probe(url: str, *, timeout: float = 5.0) -> dict[str, Any]:
         stats = _http_json(f"{url}/system_stats", timeout=timeout)
     except KaizenDenied:
         raise
-    except Exception as error:  # noqa: BLE001 -- any failure means "unreachable"
+    except Exception as error:  # noqa: BLE001 (any failure means "unreachable")
         raise _backend_unreachable(url, error) from error
     return stats if isinstance(stats, dict) else {}
 def fetch_object_info(url: str, *, timeout: float = 30.0) -> dict[str, Any]:
@@ -109,7 +118,7 @@ def fetch_object_info(url: str, *, timeout: float = 30.0) -> dict[str, Any]:
         info = _http_json(f"{url}/object_info", timeout=timeout)
     except KaizenDenied:
         raise
-    except Exception as error:  # noqa: BLE001 -- any failure means "unreachable"
+    except Exception as error:  # noqa: BLE001 (any failure means "unreachable")
         raise _backend_unreachable(url, error) from error
     return info if isinstance(info, dict) else {}
 def validate_workflow(url: str, workflow: dict[str, Any]) -> dict[str, Any]:
@@ -126,7 +135,7 @@ def validate_workflow(url: str, workflow: dict[str, Any]) -> dict[str, Any]:
         raise KaizenDenied(
             "DENIED_WORKFLOW_NODES_UNKNOWN",
             {"unknown_class_types": unknown,
-             "required_action": "install the missing custom nodes in the managed runtime or fix the workflow graph"},
+             "required_action": word('core.manage.comfy.nodes_missing')},
             exit_code=2,
         )
     missing: list[dict[str, str]] = []
@@ -150,15 +159,14 @@ def validate_workflow(url: str, workflow: dict[str, Any]) -> dict[str, Any]:
             "DENIED_ASSET_MISSING",
             {"missing_assets": missing,
              "expected_dir": "the managed runtime's models/ subdir matching the input (e.g. models/checkpoints)",
-             "required_action": "owner approval required before any model download; consult the model-candidate "
-                                "registry (S2/S3) for source URL + license, place the approved file, then restart the runtime"},
+             "required_action": word('core.manage.comfy.model_approval')},
             exit_code=2,
         )
     return {"nodes": len(workflow), "unknown_class_types": [], "missing_assets": []}
-def comfy_doctor(args: Any) -> dict[str, Any]:
-    """Y5: probe the configured ComfyUI endpoint; the capability gate."""
-    url = _endpoint(args)
-    stats = probe(url, timeout=_timeout_arg(args, "probe_timeout", _PROBE_TIMEOUT))
+def comfy_doctor(payload: dict[str, Any]) -> dict[str, Any]:
+    """Probe the configured ComfyUI endpoint. This is the capability gate the runtime reconcile reports."""
+    url = _endpoint(payload)
+    stats = probe(url, timeout=_timeout_arg(payload, "probe_timeout", _PROBE_TIMEOUT))
     system = stats.get("system", {}) if isinstance(stats, dict) else {}
     return {
         "status": "OK",
@@ -169,27 +177,27 @@ def comfy_doctor(args: Any) -> dict[str, Any]:
         "comfyui_version": system.get("comfyui_version"),
         "python_version": system.get("python_version"),
     }
-def _load_workflow(args: Any) -> dict[str, Any]:
-    src = getattr(args, "payload_json_file", None) or getattr(args, "path", None)
+def _load_workflow(payload: dict[str, Any]) -> dict[str, Any]:
+    src = payload.get("path")
     if not src:
         raise KaizenDenied(
             "DENIED_PATH_REQUIRED",
-            {"required_action": "pass --path (ComfyUI prompt JSON) or --payload-json-file"},
+            {"field": "path", "required_action": word('core.manage.comfy.workflow_path', field_path=word("field.path"))},
             exit_code=2,
         )
-    path = resolve_user_path(str(src), require_file=True, repo_only=True)
+    path = resolve_user_path(str(src), require_file=True)
     try:
         workflow = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as error:
         raise KaizenDenied(
             "DENIED_JSON_INVALID",
-            {"path": str(path), "reason": str(error), "required_action": "supply valid ComfyUI prompt JSON"},
+            {"path": shown_path(path), "reason": shown_error(error), "required_action": word('core.manage.comfy.workflow_json')},
             exit_code=2,
         ) from error
     if not isinstance(workflow, dict) or not workflow:
         raise KaizenDenied(
             "DENIED_WORKFLOW_TYPE",
-            {"required_action": "ComfyUI prompt JSON must be a non-empty JSON object (the API 'prompt' graph)"},
+            {"required_action": word('core.manage.comfy.workflow_object')},
             exit_code=2,
         )
     return workflow
@@ -219,7 +227,7 @@ def _extract_run_meta(workflow: dict[str, Any]) -> tuple[str | None, list[str]]:
     return (seeds[0] if seeds else None), sorted(set(models))
 def submit(url: str, workflow: dict[str, Any], client_id: str, *, timeout: float = 30.0) -> str:
     """POST the prompt graph and return its id; map rejection separately from unreachability."""
-    body = json.dumps({"prompt": workflow, "client_id": client_id}).encode("utf-8")
+    body = json_text({"prompt": workflow, "client_id": client_id}).encode("utf-8")
     try:
         resp = _http_json(f"{url}/prompt", data=body, timeout=timeout)
     except KaizenDenied:
@@ -228,7 +236,8 @@ def submit(url: str, workflow: dict[str, Any], client_id: str, *, timeout: float
         detail = error.read().decode("utf-8", "replace") if error.fp else ""
         raise KaizenDenied(
             "DENIED_WORKFLOW_REJECTED",
-            {"endpoint": url, "http_status": error.code, "reason": detail[:500], "required_action": "fix the workflow graph; ComfyUI rejected it"},
+            {"endpoint": url, "http_status": error.code, "reason": detail[:500],
+             "required_action": word('runtime.comfyui_workflows.required_action.comfyui_rejected_graph_fix')},
             exit_code=2,
         ) from error
     except Exception as error:  # noqa: BLE001
@@ -237,7 +246,7 @@ def submit(url: str, workflow: dict[str, Any], client_id: str, *, timeout: float
     if not prompt_id:
         raise KaizenDenied(
             "DENIED_WORKFLOW_REJECTED",
-            {"endpoint": url, "response": resp, "required_action": "ComfyUI did not return a prompt_id"},
+            {"endpoint": url, "response": resp, "required_action": word('runtime.comfyui_workflows.required_action.comfyui_did_return_prompt')},
             exit_code=2,
         )
     return str(prompt_id)
@@ -257,7 +266,8 @@ def wait(url: str, prompt_id: str, *, timeout: float = 300.0) -> dict[str, Any]:
         time.sleep(1.0)
     raise KaizenDenied(
         "DENIED_RUN_TIMEOUT",
-        {"prompt_id": prompt_id, "timeout_s": timeout, "required_action": "raise --timeout or check the ComfyUI queue"},
+        {"prompt_id": prompt_id, "timeout_s": timeout,
+         "required_action": word('runtime.comfyui_workflows.required_action.raise_timeout_field_check')},
         exit_code=1,
     )
 def fetch_outputs(url: str, entry: dict[str, Any], dest_dir: Path, *, timeout: float = 120.0) -> list[Path]:
@@ -294,48 +304,53 @@ def fetch_outputs(url: str, entry: dict[str, Any], dest_dir: Path, *, timeout: f
                 target.write_bytes(data)
                 saved.append(target)
     return saved
-def _insert_artifact(conn: Any, *, artifact_id: str, created: str, task_id: str | None, kind: str, path: Path, summary: str, is_test: int = 0) -> None:
+def _insert_artifact(conn: Any, *, artifact_id: str, created: str, task_id: str | None, kind: str, path: Path, summary: str) -> None:
     """Inserts one `artifacts` row; hashes the file if present (sha256+bytes), else nulls; stores repo-relative path; empty body. Idempotency/caller-transaction expectation (must run inside `write_tx`)."""
-    from ..legacy_test_rows import reject_legacy_test_write
 
-    is_test = reject_legacy_test_write(is_test)
     sha = file_sha256(path) if path.is_file() else None
     size = path.stat().st_size if path.is_file() else None
-    rel = repo_relative(path)
+    rel = stored_path(path)
     content_hash = utc_text_hash({"id": artifact_id, "path": rel, "sha256": sha})
     conn.execute(
-        "INSERT INTO artifacts (id, created_at, task_id, kind, path, sha256, bytes, summary, body, content_hash, is_test) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (artifact_id, created, task_id, kind, rel, sha, size, summary, "", content_hash, is_test),
+        "INSERT INTO artifacts (id, created_at, task_id, kind, path, sha256, bytes, summary, body, content_hash) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (artifact_id, created, task_id, kind, rel, sha, size, summary, "", content_hash),
     )
-def run_workflow(args: Any) -> dict[str, Any]:
-    """Y1: submit + record a reproducible ComfyUI run (or `--dry-run` to record without a server)."""
-    from ..legacy_test_rows import product_row_flag
+def run_workflow(payload: dict[str, Any]) -> dict[str, Any]:
+    """Submit and record a reproducible ComfyUI run, or record one from the workflow alone.
 
-    product_row_flag(args)
-    url = _endpoint(args)
-    dry_run = bool(getattr(args, "dry_run", False))
-    validate = bool(getattr(args, "validate", False))
+    A dry run writes the same replayable record with no network call, which is how the recording
+    path is proven on a machine with no server and no GPU.
+    """
+
+    url = _endpoint(payload)
+    dry_run = bool(payload.get("dry_run"))
+    validate = bool(payload.get("validate"))
     if dry_run and validate:
-        raise KaizenDenied("DENIED_FLAG_CONFLICT", {"required_action": "--validate needs a live server; drop --dry-run"}, exit_code=2)
-    workflow = _load_workflow(args)
+        raise KaizenDenied(
+            "DENIED_FIELD_CONFLICT",
+            {"fields": ["validate", "dry_run"],
+             "required_action": word('runtime.comfyui_workflows.required_action.validate_needs_live_server')},
+            exit_code=2,
+        )
+    workflow = _load_workflow(payload)
     workflow_hash = utc_text_hash(workflow)
-    template = _slug(getattr(args, "template", None) or "default")
+    template = _slug(payload.get("template") or "default")
     seed, models = _extract_run_meta(workflow)
 
-    summary = _text_arg(args, "summary", f"ComfyUI run ({template}).")
+    summary = str(payload.get("summary") or f"ComfyUI run ({template}).")
     assert_redacted({"summary": summary, "template": template})
     validate_text_fields({"summary": summary, "body": ""})
 
-    run_id = new_id("gr")
+    run_id = new_id("gen")
     created = now()
     dest_dir = GENERATED_ROOT / template
     dest_dir.mkdir(parents=True, exist_ok=True)
 
-    # Store the workflow itself as a replayable artifact (so Y4 can re-submit it).
+    # Store the workflow itself as a replayable artifact, so a replay re-submits this exact graph.
     workflow_artifact_id = new_id("a")
     workflow_path = dest_dir / f"{run_id}-workflow.json"
-    workflow_path.write_text(json.dumps(workflow, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    workflow_path.write_text(json_text(workflow, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
     prompt_id: str | None = None
     status = "queued"
@@ -344,24 +359,24 @@ def run_workflow(args: Any) -> dict[str, Any]:
     runtime_profile: str | None = None
 
     if not dry_run:
-        stats = probe(url, timeout=_timeout_arg(args, "probe_timeout", _PROBE_TIMEOUT))
+        stats = probe(url, timeout=_timeout_arg(payload, "probe_timeout", _PROBE_TIMEOUT))
         system = stats.get("system", {}) if isinstance(stats, dict) else {}
         runtime_profile = f"comfyui={system.get('comfyui_version')};python={system.get('python_version')}"
         if validate:
             validate_workflow(url, workflow)
         started = time.monotonic()
         prompt_id = submit(url, workflow, uuid.uuid4().hex, timeout=_SUBMIT_TIMEOUT)
-        entry = wait(url, prompt_id, timeout=_timeout_arg(args, "timeout", 300.0))
+        entry = wait(url, prompt_id, timeout=_timeout_arg(payload, "timeout", 300.0))
         output_paths = fetch_outputs(url, entry, dest_dir, timeout=_FETCH_TIMEOUT)
         latency_ms = int((time.monotonic() - started) * 1000)
         run_status = (entry.get("status") or {}).get("status_str") if isinstance(entry.get("status"), dict) else None
         status = "failed" if run_status == "error" else ("completed" if output_paths else "completed_no_output")
 
-    route = getattr(args, "route", None) or "api"
+    route = payload.get("route") or "api"
     from kaizen_components.comfyui_workflows.record_ops import _record_run
 
     return _record_run(
-        args=args, url=url, workflow_hash=workflow_hash, template=template, status=status,
+        payload=payload, url=url, workflow_hash=workflow_hash, template=template, status=status,
         prompt_id=prompt_id, output_paths=output_paths, latency_ms=latency_ms, seed=seed, models=models,
         dest_dir=dest_dir, workflow_path=workflow_path, workflow_artifact_id=workflow_artifact_id,
         run_id=run_id, created=created, summary=summary, route=route, runtime_profile=runtime_profile,

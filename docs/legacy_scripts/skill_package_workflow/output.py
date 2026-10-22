@@ -20,10 +20,12 @@ from skill_package_prompt_base import (
     SUBAGENT_REVIEW_POLICIES,
     TARGET_AGENTS,
     re,
+    OrderedDict,
 )
 from skill_package_prompt_support import (
     REQUIRED_FIELDS,
     SLUG_RE,
+    RunEntry,
 )
 def build_output(settings: OrderedDict[str, str], run: RunEntry, run_number: int) -> str:
     """Wrap the generated prompt in terminal markers and verify it."""
@@ -77,7 +79,6 @@ REQUIRED_PROMPT_SUBSTRINGS = (
     "by topic",          # organize references by topic, not by source (#6)
     "verify_",           # the mandated ground-truth verifier script (#4)
     "second model",      # the output cross-check fragment (#10)
-    "usage monitoring",  # the usage-monitoring section (#17)
     "tooling discipline",  # native-tools/no-ad-hoc-shell editing rule (#18)
     "skill-drafting",
     "staged collaboration gates",
@@ -152,24 +153,6 @@ def verify_prompt(run: RunEntry, prompt: str) -> None:
     required = list(REQUIRED_PROMPT_SUBSTRINGS) + list(
         DIGEST_ONLY_SUBSTRINGS if license_mode == "digest" else INSPIRATION_ONLY_SUBSTRINGS
     )
-    # Usage method follows the EXECUTING agent (derived from target_agents), not the ship-to set.
-    executor = "Claude" if run.target_agents in ("Claude", "both") else "Codex"
-    if executor == "Claude":
-        required.append("api/oauth/usage")   # Claude usage endpoint (#17)
-        required.append("oauth-2025-04-20")  # Claude OAuth beta header for usage endpoint (#17)
-        required.append("five_hour")         # known Claude usage window (#17)
-    else:
-        required.append("ratelimits/read")                    # Codex app-server usage method (#17)
-        required.append("codex_usage_check.py")               # bundled Codex usage checker (#17)
-        required.append("codex_usage_bridge.cmd")             # one-click user bridge launcher (#17)
-        required.append("--login")                            # explicit Codex authentication option (#17)
-        required.append("--app-server-url")                   # sandbox-compatible user app-server bridge (#17)
-        required.append("--repo-local-home")                  # repo-local credential persistence option (#17)
-        required.append("--run-bridge")                       # visible bridge lifecycle mode (#17)
-        required.append("--login-if-needed")                  # bridge first-run auth preflight (#17)
-        required.append("ai/work/.gitignore")                 # repo-local credential safety guard (#17)
-        required.append("usedpercent")                        # Codex usage field (#17)
-        required.append("enable device code authorization")   # Codex device-code prerequisite (#17)
     if build_needs_ledger(run):
         required.append("resumable ledger")  # large/multi-batch build progress ledger (#19)
     if any(src.is_url() for src in run.sources):

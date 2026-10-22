@@ -1,0 +1,223 @@
+{
+  "_kaizen_language_pack": {
+    "kind": "language_pack",
+    "language": "spanish",
+    "schema_version": 1,
+    "role": "provenance"
+  },
+  "language": "spanish",
+  "locale": "es-419",
+  "status": "convenience_translation",
+  "documents": [
+    {
+      "source": "docs/BOOTSTRAP.md",
+      "destination": "docs/languages/spanish/BOOTSTRAP.md",
+      "source_sha256": "d6f5ba1098eb2145516883e0c5b8e774109b8dd9c13bc478158aa4d554b135a4",
+      "translation_sha256": "493eb567ad63de3295d8ec1bb0f53602bb314f4c0ef72076b82056cda659c016"
+    },
+    {
+      "source": "docs/CLAIMS.md",
+      "destination": "docs/languages/spanish/CLAIMS.md",
+      "source_sha256": "b71a959252cd5789e4f684a14741662ba09661d34fcf908651f5af20a46a85f5",
+      "translation_sha256": "0ed6d6b896c3ea823f7560121cd8686e3d40bfa128712e56ae8828547469cb75"
+    },
+    {
+      "source": "docs/COMPACTION.md",
+      "destination": "docs/languages/spanish/COMPACTION.md",
+      "source_sha256": "38b9b411be07a4f00b985d610b3f34cf8d9c9a19eb41d16254cee1649f66c002",
+      "translation_sha256": "ded5c1011b24b9c7c0fce2fd31c5c6695539b9fb67575e1b2aaed316f870ef36"
+    },
+    {
+      "source": "docs/DB_SCHEMA_FLEET.md",
+      "destination": "docs/languages/spanish/DB_SCHEMA_FLEET.md",
+      "source_sha256": "226596bedc7acc1401efc9c0c0539da5733544346640771c820ea99f039744c4",
+      "translation_sha256": "04188ac577e75d7fb91fb09512f08575c1456c6e54fb5b953a9e7d7fdd088bd7"
+    },
+    {
+      "source": "docs/DB_SCHEMA_KAIZEN.md",
+      "destination": "docs/languages/spanish/DB_SCHEMA_KAIZEN.md",
+      "source_sha256": "d4a3aa74c33476a7e98adfde7ba665b0be79c067c327a47264833db1eb3315f7",
+      "translation_sha256": "6eb27a4d5f9edf7173b7a1ddea0390064658972169f8333db8f2c3901be588bb"
+    },
+    {
+      "source": "docs/DB_SCHEMA_VECTOR.md",
+      "destination": "docs/languages/spanish/DB_SCHEMA_VECTOR.md",
+      "source_sha256": "d4548395ef9500c04aea12202821567bdaf56efaed5f978b65f3e1f2c72d065b",
+      "translation_sha256": "2a787a0288056152621a87c40df4419d50997ce30f54de9dfc5e782ec746ae6d"
+    },
+    {
+      "source": "docs/DEFINITIONS.md",
+      "destination": "docs/languages/spanish/DEFINITIONS.md",
+      "source_sha256": "fd4967baf62c6ac0e096ee5411c6e26fd1e880aeeceba9567c418196231c9e43",
+      "translation_sha256": "c0cdf08358a118797a91ce2c7e2d9027c31ed38f9157880732a161b8bdcf490d"
+    },
+    {
+      "source": "docs/EMBEDDING_BENCHMARK.md",
+      "destination": "docs/languages/spanish/EMBEDDING_BENCHMARK.md",
+      "source_sha256": "bd147cb617266ccdd21b3a3d42fe91b8c6bbd73f0dd3fcbe37e5a0347eaf4fe8",
+      "translation_sha256": "036fcd0b7e40736784611a8a1aad640741d689f63b694ff08992277b181775a3"
+    },
+    {
+      "source": "docs/EXTENSION_config.md",
+      "destination": "docs/languages/spanish/EXTENSION_config.md",
+      "source_sha256": "06655671c7ecadf9f8c2ed2107c15cdab21e084a9d11eccaa16c882143accc19",
+      "translation_sha256": "01decdb8875a48f159a11373a1ce21c0b72e4ef6be672eb6fb585dcc7b401d5d"
+    },
+    {
+      "source": "docs/EXTENSION_layout.html",
+      "destination": "docs/languages/spanish/EXTENSION_layout.html",
+      "source_sha256": "743a896b235c7ef940e59b90944207f34dd45ecf1955ac24f58c109509c7fc01",
+      "translation_sha256": "36e3cecd08818251dce25c88652e338d4b8ec63dba4f2e9472776606851a866d"
+    },
+    {
+      "source": "docs/EXTENSION_protocols.md",
+      "destination": "docs/languages/spanish/EXTENSION_protocols.md",
+      "source_sha256": "e31ef4978e490aac3fb6bd69d9586c2b85ed7ea2e18ad0550212e9264a6446a8",
+      "translation_sha256": "c1e82ae9a68f959c249f2a9be266bffc3e2e00beafd688844ecc8919c9e89b42"
+    },
+    {
+      "source": "docs/EXTENSION_reference.md",
+      "destination": "docs/languages/spanish/EXTENSION_reference.md",
+      "source_sha256": "a1d732bc3de22a68f3c4ebecafd1a4421eee2d131358a7231db8088abaa28428",
+      "translation_sha256": "e1317b4a6267b1773708e0ee0569b89cabe0ea5e81922a25307fcd0f2f06a308"
+    },
+    {
+      "source": "docs/EXTENSION_security.md",
+      "destination": "docs/languages/spanish/EXTENSION_security.md",
+      "source_sha256": "69bae19cb3575d3970a60971217a5a7f082619e46f12619831450f1ea50952b5",
+      "translation_sha256": "88e450f40c601d2009fa06b2298929fefa7bc4d6c0400d80cbb33236496e47f7"
+    },
+    {
+      "source": "docs/EXTENSION_structure.md",
+      "destination": "docs/languages/spanish/EXTENSION_structure.md",
+      "source_sha256": "99ea27fb89edb60cfcc99f3cb05ff390eb3d0c0e60e23e085b46b205644506de",
+      "translation_sha256": "17b8e56864f4f29566b6cb74bf190db1886ecc963c4039c137940484c83b2ee7"
+    },
+    {
+      "source": "docs/FLEET_exchange.md",
+      "destination": "docs/languages/spanish/FLEET_exchange.md",
+      "source_sha256": "11a1d47d45216b3e2a40ebff1b0ecd90766393f75ef1c54d202a004d396c5081",
+      "translation_sha256": "8656cbe86ffcde186776f6845880c04da65fc1fa9f035ddc5b353d23be976369"
+    },
+    {
+      "source": "docs/FLEET_lifecycle.md",
+      "destination": "docs/languages/spanish/FLEET_lifecycle.md",
+      "source_sha256": "a41ffe64155f698586a70ca66f946e897958adfd8d1c5224c8e45887e5d4f446",
+      "translation_sha256": "b91a34021458a6e4521a86fb72d7788ad62a2a6b1e84ec1c1d5ede0b5edbdcfe"
+    },
+    {
+      "source": "docs/FLEET_storage.md",
+      "destination": "docs/languages/spanish/FLEET_storage.md",
+      "source_sha256": "9da269c6f6fb84109be8cb606a6051da49deeae33adadcbf16b266c66e0ffea9",
+      "translation_sha256": "acc840c2f7363ba8cf90e61740b3275c6efd4f8c87c0efe420027485d404ee66"
+    },
+    {
+      "source": "docs/KAIZEN_definitions.md",
+      "destination": "docs/languages/spanish/KAIZEN_definitions.md",
+      "source_sha256": "1ce62aa1d535fdc4b1d7aa5e3ae74004da884a8132ed0025adb6505729be5aac",
+      "translation_sha256": "bd3cf9062fe67fb0b2feb3cc3f398a60914a7914a3483707b1afaeec9d577859"
+    },
+    {
+      "source": "docs/KAIZEN_governance.md",
+      "destination": "docs/languages/spanish/KAIZEN_governance.md",
+      "source_sha256": "2c4f3303c8a8ed31242776188ac77a8f343a2b9bcc1524f86573f57102fb8b0d",
+      "translation_sha256": "beaafd8515aafbc0e16528259dbabae1dcd46175e58afb744051a98558b7c177"
+    },
+    {
+      "source": "docs/KAIZEN_planning.md",
+      "destination": "docs/languages/spanish/KAIZEN_planning.md",
+      "source_sha256": "b846fbc1955af06cc3ecb8ba56b72f0b0ce109f6908a3cfa3a92474164a75279",
+      "translation_sha256": "2a2939457d6dbfaf7e12559d621997fe8fe3cac499ea60f97203bcee7a8ce5de"
+    },
+    {
+      "source": "docs/RULES_critical.md",
+      "destination": "docs/languages/spanish/RULES_critical.md",
+      "source_sha256": "8277f340da7217b307dc9d0807639eea48bd9ac97ceb93052a17d176db927b6a",
+      "translation_sha256": "86706410e57627a453362c9f335e53abb09d0c36b830f79fc3ae60fcbb031b00"
+    },
+    {
+      "source": "docs/KAIZEN_records.md",
+      "destination": "docs/languages/spanish/KAIZEN_records.md",
+      "source_sha256": "50312f2245788961c46120b9d2069f63c8e933849292301cf84b8efc5092e5f3",
+      "translation_sha256": "113a300f0b14755b40331945c75678e7d15b099a37048c6e54bb60aa2ddb2c65"
+    },
+    {
+      "source": "docs/KAIZEN_standards.md",
+      "destination": "docs/languages/spanish/KAIZEN_standards.md",
+      "source_sha256": "3673e243b55f1cf31722c98d2761a96ee454ae38b66632d83ad179d1f00ff66f",
+      "translation_sha256": "10b0623a9649122d8966c8caa5e2d45ee199803845dbe107ec7436c115336a49"
+    },
+    {
+      "source": "docs/KAIZEN_SYSTEM.md",
+      "destination": "docs/languages/spanish/KAIZEN_SYSTEM.md",
+      "source_sha256": "cee98d6f5cc037f162c678d2cae64ab2138be9ea61a58d58015b476a15374cae",
+      "translation_sha256": "bf3650ce7c374e4dfbf7aef20bd03c6780d33a6fe2f2b22105f18fff206cfc5b"
+    },
+    {
+      "source": "docs/legacy_scripts/skill_package_prompt_builder.md",
+      "destination": "docs/languages/spanish/legacy_scripts/skill_package_prompt_builder.md",
+      "source_sha256": "50ee701ba8db5a2faa93aee3a58e7b7e03778f61555c86530607b5af6da5b64f",
+      "translation_sha256": "e387bc3bb487757c4252e59060c9da31529df77d2584e58da9a4cc21de73d259"
+    },
+    {
+      "source": "docs/old_frameworks/better_skill_framework.md",
+      "destination": "docs/languages/spanish/old_frameworks/better_skill_framework.md",
+      "source_sha256": "c9e47a4cbb1de5711feaff3c6a61e5484214a877023f3844cbdf780aa86f80ad",
+      "translation_sha256": "84c12441f9050e8af51c88f4e85aa3c169a830f4a71dc1b5e8d7612196d28d75"
+    },
+    {
+      "source": "docs/old_frameworks/README.md",
+      "destination": "docs/languages/spanish/old_frameworks/README.md",
+      "source_sha256": "7358762f9ea24bc0786f7c3469c52f886ee844533fee386a823c45b9602c3f6a",
+      "translation_sha256": "0824e01bd52cac79f9fdb6e2c8f58b0d23e5eda7f491a13a1d28cd20509fd1a2"
+    },
+    {
+      "source": "docs/old_frameworks/three_layer_scaffolding_method_for_LLM_LRE_FIM_integration.md",
+      "destination": "docs/languages/spanish/old_frameworks/three_layer_scaffolding_method_for_LLM_LRE_FIM_integration.md",
+      "source_sha256": "b0e6064411f07d109a55b4adabf6d3aa93f8a0f7409a04004cb4b3976df9196c",
+      "translation_sha256": "a2529ebc40db173771b7de9f4504c22432f358d541725b79eff63b4156bb6db0"
+    },
+    {
+      "source": "docs/research/qwen3-code-line-vector-benchmark.md",
+      "destination": "docs/languages/spanish/research/qwen3-code-line-vector-benchmark.md",
+      "source_sha256": "00cbab84fdc163a8e734d2943ee4da9e70e6a0bbdba88c0ff01687d1ec666c38",
+      "translation_sha256": "ddcecec2eac611d30950c71b92667a7b91aa96bd6d3e3f8619a2a522f8fd4812"
+    },
+    {
+      "source": "docs/research/turso-vs-sqlite3.md",
+      "destination": "docs/languages/spanish/research/turso-vs-sqlite3.md",
+      "source_sha256": "4faba3d5931109b3574026f59f5626f3e141714cc968b083f4010ad2f21a407d",
+      "translation_sha256": "e1c82dcd4580cde57a78778df27125a58bf2f85fea443000b88cb03fe015052e"
+    },
+    {
+      "source": "docs/SKILLS_governance.md",
+      "destination": "docs/languages/spanish/SKILLS_governance.md",
+      "source_sha256": "a6afb0e40294fffa54ca5dff002c1c41378802fee84462007e6949e4c52255f2",
+      "translation_sha256": "639e16f9acf527b1651cb42e5c76b8b00b7ce5053c893b0c768511de6a7baa42"
+    },
+    {
+      "source": "CONTRIBUTING.md",
+      "destination": "docs/languages/spanish/CONTRIBUTING.md",
+      "source_sha256": "b7e0fd41573bcaa5c3afeffc27bfd0d6565d75fc0e16ec98fe34aebefbbd1b38",
+      "translation_sha256": "705381966c3c629fbc4571b0bde54ee8f730042d00dc4dc9ef79d274debe8b9f"
+    },
+    {
+      "source": "README.md",
+      "destination": "docs/languages/spanish/README.md",
+      "source_sha256": "243bf3eb2cbb3a5958e51dc37c57ac6f1b136720aca409da27cb3a46655c5881",
+      "translation_sha256": "f2bbcf60ac652a8c667cf54ff8d3f1482493eb39cf3b4b1e63df5aa06a4343bb"
+    },
+    {
+      "source": "SECURITY.md",
+      "destination": "docs/languages/spanish/SECURITY.md",
+      "source_sha256": "7d48e508a32dfb06ec5ccedbc085879a5718e23d6d4e29213e789065227b4ec8",
+      "translation_sha256": "b504c75f6a5ef27631d9a799b9d206b65351b10d7050939bb036398ee80ec245"
+    },
+    {
+      "source": "setup/SETUP.md",
+      "destination": "docs/languages/spanish/setup/SETUP.md",
+      "source_sha256": "28164328fba031630c5156c18d898eb97a183f43c79df8176d1619400d7806b8",
+      "translation_sha256": "7de36ddc5ce3e60e883d7e4cd4a61b9d575f08946511d41fb9455154f9eca8be"
+    }
+  ]
+}

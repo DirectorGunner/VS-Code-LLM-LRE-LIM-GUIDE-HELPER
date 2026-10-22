@@ -1,8 +1,8 @@
-"""Proof that nothing is holding the databases a restore would replace (plan task 2.2).
+"""Proof that nothing is holding the databases a restore would replace.
 
 Two owners can be live when a restore is proposed: the supervisor daemon, which holds the control
 database, and a per-corpus vector funnel, which is the only process allowed to open a shard
-(ARC-054). Both are proven absent the way this repository already decides ownership -- a *published
+. Both are proven absent the way this repository already decides ownership, a *published
 identity plus a live pid*, never a pid alone, and for the funnel the lifetime lock as well, because
 the lock is the one signal a starting process cannot race past.
 
@@ -33,8 +33,7 @@ def _pid_alive(pid: int) -> bool:
 
     ``tests/test_import_guard.py`` bans ``subprocess`` everywhere under ``kaizen_components``
     outside ``backends/``, ``orchestration/`` and ``fleet/``, and the guard walks the whole AST, so
-    a lazy import would not help. ``code_vectors/legacy_reset.py:19`` reaches the same predicate the
-    same way.
+    a lazy import would not help.
     """
     from ..orchestration.children import pid_alive
 
@@ -75,7 +74,7 @@ def engine_absence(pidfile: Path) -> dict[str, Any]:
     """Whether a supervisor daemon currently holds this workspace's pidfile.
 
     Mirrors ``fleet/store.py``'s ``daemon_is_live``: an unreadable or malformed pidfile is not a
-    live daemon, and a recorded pid that no longer exists is not one either -- waiting on a recycled
+    live daemon, and a recorded pid that no longer exists is not one either, waiting on a recycled
     pid number turns a completed shutdown into a permanent refusal.
     """
     result: dict[str, Any] = {"live": False, "pid": None}

@@ -12,7 +12,10 @@ import os
 import urllib.request
 from typing import Any, Callable
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
+from ..paths import shown_error
 from .http_retry import http_request
 from .openai_compat import OpenAICompatClient
 
@@ -28,7 +31,7 @@ class OllamaEmbeddingBackend:
         self.client = OpenAICompatClient(self.base_url, api_key=api_key)
 
     def embed(self, texts: list[str], *, is_query: bool = False) -> list[list[float]]:
-        """Per-text vectors, empty-in→empty-out; `is_query`+`KAIZEN_EMBED_QUERY_PROMPT` prefix; `/v1`→native fallback semantics (ties to F1)."""
+        """Per-text vectors, empty-in→empty-out; `is_query`+`KAIZEN_EMBED_QUERY_PROMPT` prefix; `/v1`→native fallback semantics."""
         if not texts:
             return []
         # Ollama embedders have no prompt config; honor an explicit query-instruction override only.
@@ -46,11 +49,11 @@ class OllamaEmbeddingBackend:
         return self._native_embed(texts)
 
     def _native_embed(self, texts: list[str]) -> list[list[float]]:
-        """Pre-`/v1` Ollama fallback; per-text `/api/embeddings` call; raises `DENIED_BACKEND_UNAVAILABLE` on transport/parse failure (see A1 gap)."""
+        """Pre-`/v1` Ollama fallback; per-text `/api/embeddings` call; raises `DENIED_BACKEND_UNAVAILABLE` on transport/parse failure."""
         root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
         vectors: list[list[float]] = []
         for text in texts:
-            data = json.dumps({"model": self.model, "prompt": text}).encode("utf-8")
+            data = json_text({"model": self.model, "prompt": text}).encode("utf-8")
             headers = {"Content-Type": "application/json"}
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
@@ -64,8 +67,8 @@ class OllamaEmbeddingBackend:
                     "DENIED_BACKEND_UNAVAILABLE",
                     {
                         "base_url": self.base_url,
-                        "reason": str(error),
-                        "required_action": f"start Ollama (see setup/OLLAMA.md) and run `ollama pull {self.model}`",
+                        "reason": shown_error(error),
+                        "required_action": word('runtime.backends.required_action.start_ollama_setup_run', model=self.model),
                     },
                     exit_code=2,
                 ) from error
@@ -76,8 +79,8 @@ class OllamaEmbeddingBackend:
                     "DENIED_BACKEND_MALFORMED",
                     {
                         "base_url": self.base_url,
-                        "reason": "native response was not JSON",
-                        "required_action": "check the Ollama endpoint and model",
+                        "reason": word('runtime.backends.answer.native_response_json'),
+                        "required_action": word('runtime.backends.required_action.check_ollama_endpoint_model'),
                     },
                     exit_code=2,
                 ) from error
@@ -89,8 +92,8 @@ class OllamaEmbeddingBackend:
                     "DENIED_BACKEND_MALFORMED",
                     {
                         "base_url": self.base_url,
-                        "reason": "native response omitted a numeric embedding list",
-                        "required_action": "check the Ollama endpoint and model",
+                        "reason": word('runtime.backends.answer.native_response_omitted_numeric'),
+                        "required_action": word('runtime.backends.required_action.check_ollama_endpoint_model'),
                     },
                     exit_code=2,
                 )
@@ -144,3 +147,29 @@ class OllamaTextBackend:
             "base_url": self.base_url,
             "ok": True,
         }
+
+
+def advertised_models(base_url: str, *, timeout: float = 10.0) -> list[str]:
+    """The model ids an OpenAI-compatible endpoint lists at GET <base_url>/models, in its order.
+
+    A transport failure propagates from the shared retrying opener, and an answer that is not a JSON
+    object with a data list raises DENIED_BACKEND_MALFORMED."""
+    request = urllib.request.Request(base_url.rstrip("/") + "/models", headers={"Accept": "application/json"})
+    raw = http_request(request, timeout=timeout)
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = None
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise KaizenDenied(
+            "DENIED_BACKEND_MALFORMED",
+            {
+                "base_url": base_url,
+                "path": "/models",
+                "reason": word('runtime.backends.answer.answer_json_object_data'),
+                "required_action": word('runtime.backends.required_action.endpoint_answered_but_openai'),
+            },
+            exit_code=2,
+        )
+    return [row["id"] for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)]

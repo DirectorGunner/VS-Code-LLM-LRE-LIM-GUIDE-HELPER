@@ -1,4 +1,4 @@
-"""Workspace-local immutable artifacts with bounded retention metadata."""
+"""Immutable artifacts beneath the project data root's runtime folder, with bounded retention metadata."""
 
 from __future__ import annotations
 

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "reprose-discovery-roots",
+  "subject_roots": [
+    {
+      "path": "work/vc/staged-skills",
+      "depth": 1
+    }
+  ],
+  "campaign_roots": [
+    {
+      "path": "generation/reprose/campaigns",
+      "depth": 2
+    }
+  ]
+}

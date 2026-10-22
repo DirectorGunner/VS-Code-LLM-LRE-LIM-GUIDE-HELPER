@@ -1,12 +1,14 @@
 """In-process GLiNER2 PII scanner (opt-in, no server).
 
-Activated via ``KAIZEN_PII_MODEL`` / ``KAIZEN_PII_BACKEND``. An ADVISORY NER that augments -- never
-replaces -- the deterministic regex redaction gate. The heavy import is deferred to first use; when
+Activated via ``KAIZEN_PII_MODEL`` / ``KAIZEN_PII_BACKEND``. An ADVISORY NER that augments (never
+replaces) the deterministic regex redaction gate. The heavy import is deferred to first use; when
 the opt-in extra is not installed the backend denies cleanly (pointing at ``requirements-pytorch.txt``).
 Returns entity spans (label + char offsets); the caller hashes spans and never stores raw PII.
 """
 
 from __future__ import annotations
+
+from kaizen_components.language_text import word
 
 import contextlib
 import io
@@ -15,6 +17,7 @@ import threading
 from typing import Any
 
 from ..denials import KaizenDenied
+from ..paths import shown_error
 from .transformers_backend import _resolve_device as _resolve_torch_device
 
 
@@ -73,27 +76,27 @@ class Gliner2PiiBackend:
         try:
             with _quiet():
                 from gliner2 import GLiNER2
-        except Exception as error:  # noqa: BLE001 -- extra not installed
+        except Exception as error:  # noqa: BLE001 (extra not installed)
             raise KaizenDenied(
                 "DENIED_BACKEND_UNAVAILABLE",
                 {
                     "backend": self.name,
-                    "reason": str(error),
-                    "required_action": "install the opt-in extra: pip install -r requirements-pytorch.txt (see setup/PYTORCH.md)",
+                    "reason": shown_error(error),
+                    "required_action": word('core.manage.provider.pii_dependency'),
                 },
                 exit_code=2,
             ) from error
         try:
             with _quiet():
                 self._model_obj = GLiNER2.from_pretrained(self.model)
-        except Exception as error:  # noqa: BLE001 -- bad model name / download failure
+        except Exception as error:  # noqa: BLE001 (bad model name / download failure)
             raise KaizenDenied(
                 "DENIED_BACKEND_MODEL",
                 {
                     "backend": self.name,
                     "model": self.model,
-                    "reason": str(error),
-                    "required_action": "check the model name; first use downloads weights (set HF_HOME -- see setup/PYTORCH.md)",
+                    "reason": shown_error(error),
+                    "required_action": word('core.manage.provider.pii_model'),
                 },
                 exit_code=2,
             ) from error
@@ -107,7 +110,7 @@ class Gliner2PiiBackend:
                     try:
                         target.to("cuda")
                         break
-                    except Exception:  # noqa: BLE001 -- move unsupported -> stay on CPU
+                    except Exception:  # noqa: BLE001 (move unsupported -> stay on CPU)
                         continue
         return self._model_obj
 

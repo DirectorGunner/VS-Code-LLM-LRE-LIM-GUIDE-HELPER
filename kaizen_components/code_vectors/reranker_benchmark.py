@@ -1,6 +1,8 @@
-"""Database-free Q12 reranker activation benchmark and exact-context proof."""
+"""Database-free code-vector reranker activation benchmark and exact-context proof."""
 
 from __future__ import annotations
+
+from kaizen_components import message_display as display
 
 import math
 import time
@@ -55,7 +57,7 @@ def _measure(
     *,
     maximum_batch_size: int = 16,
     include_scores: bool = False,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     lengths = [runtime.token_count(query, document) for document in documents]
     batches = reranker_batches(lengths, maximum_batch_size=maximum_batch_size)
     padded_tokens = sum(max(lengths[index] for index in batch) * len(batch) for batch in batches)
@@ -71,7 +73,7 @@ def _measure(
     peak_allocated = int(torch.cuda.max_memory_allocated())
     peak_reserved = int(torch.cuda.max_memory_reserved())
     if len(scores) != len(documents) or not all(math.isfinite(score) for score in scores):
-        raise RuntimeError("reranker returned missing or non-finite scores")
+        raise display.exception(RuntimeError, 'runtime.manage.vector_runtime.benchmark.scores')
     result: dict[str, object] = {
         "candidate_count": len(documents),
         "batch_count": len(batches),
@@ -110,13 +112,11 @@ def _candidate_documents(count: int = 256) -> list[str]:
 def _exact_context_document(runtime: Any, query: str) -> tuple[str, int]:
     base = runtime.token_count(query, "")
     if base >= MODEL_CONTEXT_LIMIT:
-        raise RuntimeError("reranker wrapper leaves no document-token capacity")
+        raise display.exception(RuntimeError, 'runtime.manage.vector_runtime.benchmark.capacity')
     document = " x" * (MODEL_CONTEXT_LIMIT - base)
     count = runtime.token_count(query, document)
     if count != MODEL_CONTEXT_LIMIT:
-        raise RuntimeError(
-            f"exact-context construction produced {count} tokens, expected {MODEL_CONTEXT_LIMIT}"
-        )
+        raise display.exception(RuntimeError, 'runtime.manage.vector_runtime.benchmark.exact_context', count=display.capture(count), limit=display.capture(MODEL_CONTEXT_LIMIT))
     return document, count
 
 
@@ -142,7 +142,7 @@ def run_reranker_hardware_benchmark(runtime: Any) -> dict[str, object]:
             "passed": passed,
         })
     if not all(bool(control["passed"]) for control in controls):
-        raise RuntimeError("one or more reranker quality controls failed")
+        raise display.exception(RuntimeError, 'runtime.manage.vector_runtime.benchmark.quality')
 
     documents = _candidate_documents()
     throughput = []

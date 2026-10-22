@@ -1,0 +1,41 @@
+"""Explicit formatted consumers under the core.manage.* message keys, one module per key family."""
+
+from .core_formats_manage_backend_messages import CORE_MANAGE_BACKEND_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_bootstrap_messages import CORE_MANAGE_BOOTSTRAP_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_capability_store import CORE_MANAGE_CAPABILITY_STORE_FORMAT_KEYS
+from .core_formats_manage_catalog import CORE_MANAGE_CATALOG_FORMAT_KEYS
+from .core_formats_manage_comfy import CORE_MANAGE_COMFY_FORMAT_KEYS
+from .core_formats_manage_generation_messages import CORE_MANAGE_GENERATION_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_integrity_messages import CORE_MANAGE_INTEGRITY_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_machine_messages import CORE_MANAGE_MACHINE_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_monitor_messages import CORE_MANAGE_MONITOR_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_projection_messages import CORE_MANAGE_PROJECTION_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_publication_messages import CORE_MANAGE_PUBLICATION_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_restore import CORE_MANAGE_RESTORE_FORMAT_KEYS
+from .core_formats_manage_restore_display import CORE_MANAGE_RESTORE_DISPLAY_FORMAT_KEYS
+from .core_formats_manage_skills import CORE_MANAGE_SKILLS_FORMAT_KEYS
+from .core_formats_manage_source_messages import CORE_MANAGE_SOURCE_MESSAGES_FORMAT_KEYS
+from .core_formats_manage_source_workflow import CORE_MANAGE_SOURCE_WORKFLOW_FORMAT_KEYS
+from .core_formats_manage_vector_build import CORE_MANAGE_VECTOR_BUILD_FORMAT_KEYS
+from .core_formats_manage_vector_funnel import CORE_MANAGE_VECTOR_FUNNEL_FORMAT_KEYS
+
+CORE_MANAGE_FORMAT_KEYS = frozenset().union(
+    CORE_MANAGE_BACKEND_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_BOOTSTRAP_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_CAPABILITY_STORE_FORMAT_KEYS,
+    CORE_MANAGE_CATALOG_FORMAT_KEYS,
+    CORE_MANAGE_COMFY_FORMAT_KEYS,
+    CORE_MANAGE_GENERATION_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_INTEGRITY_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_MACHINE_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_MONITOR_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_PROJECTION_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_PUBLICATION_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_RESTORE_FORMAT_KEYS,
+    CORE_MANAGE_RESTORE_DISPLAY_FORMAT_KEYS,
+    CORE_MANAGE_SKILLS_FORMAT_KEYS,
+    CORE_MANAGE_SOURCE_MESSAGES_FORMAT_KEYS,
+    CORE_MANAGE_SOURCE_WORKFLOW_FORMAT_KEYS,
+    CORE_MANAGE_VECTOR_BUILD_FORMAT_KEYS,
+    CORE_MANAGE_VECTOR_FUNNEL_FORMAT_KEYS,
+)

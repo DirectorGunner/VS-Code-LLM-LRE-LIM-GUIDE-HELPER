@@ -1,0 +1,119 @@
+schema_version = 1
+
+[[rules]]
+id = "cpp.examples.fluent_tail"
+revision = 1
+description = "Preserve a fluent-call example whose receiver opener was omitted by extraction."
+rationale = "A closed receiver followed by a member invocation identifies an incomplete code example."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "match"
+pattern = '''[ \t]*[A-Za-z_][A-Za-z0-9_:]*\)[ \t]*\.[A-Za-z_][A-Za-z0-9_]*\('''
+whole_unit = true
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.fluent_example"
+reason = "Keep the incomplete receiver, member calls, and code comments exact."
+[[rules.fixtures]]
+name = "builder"
+input = "WidgetBuilder) .OnChanged() // A callback for changes"
+protected = ["WidgetBuilder) .OnChanged() // A callback for changes"]
+[[rules.fixtures]]
+name = "another_builder"
+input = "QueryBuilder) .WithFilter() // Adds a predicate"
+protected = ["QueryBuilder) .WithFilter() // Adds a predicate"]
+[[rules.fixtures]]
+name = "narrative"
+input = "The builder (with a callback) responds to changes."
+protected = []
+rewrite = ["The builder (with a callback) responds to changes."]
+
+[[rules]]
+id = "cpp.examples.annotated_vector_assignment"
+revision = 1
+description = "Preserve a vector-register assignment with typed metadata fields."
+rationale = "An indexed component, numbered value, and keyed literal metadata form a structured compiler record."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = '''\b[A-Za-z_][A-Za-z0-9_]*\[[0-9]+\]\.[xyzwrgba]{1,4}[ \t]*=[ \t]*#[0-9]+(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*(?:"[^"\r\n]*"|\.[xyzwrgba]{1,4}))+'''
+[rules.effect]
+action = "preserve"
+content_kind = "compiler.assignment_record"
+reason = "The assignment and its metadata fields are literal compiler data."
+[[rules.fixtures]]
+name = "record"
+input = 'Registers[2].x = #1 Label = "Value" Kind = "Scalar" Channels = .x'
+protected = ['Registers[2].x = #1 Label = "Value" Kind = "Scalar" Channels = .x']
+[[rules.fixtures]]
+name = "other_fields"
+input = 'Buffer[0].xy = #23 Description="Position" Format="Pair" Swizzle=.xy'
+protected = ['Buffer[0].xy = #23 Description="Position" Format="Pair" Swizzle=.xy']
+[[rules.fixtures]]
+name = "narrative"
+input = "The compiler assigns each component to a register."
+protected = []
+rewrite = ["The compiler assigns each component to a register."]
+
+[[rules]]
+id = "cpp.examples.annotation_tail"
+revision = 1
+description = "Preserve an extracted annotation followed by an access or type declaration."
+rationale = "The closing annotation delimiter and C++ declaration keyword identify source syntax despite an omitted opener."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "match"
+pattern = '''[ \t]*[A-Z_][A-Z0-9_]{2,}(?:[ \t]*,[^()\r\n]+)?\)[ \t]+(?:public|protected|private|enum|class|struct)\b'''
+whole_unit = true
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.annotated_declaration"
+reason = "Preserve the annotation and declaration as code."
+[[rules.fixtures]]
+name = "enum"
+input = "ENUM_OPTIONS) enum class Status const char* ToText(Status value)"
+protected = ["ENUM_OPTIONS) enum class Status const char* ToText(Status value)"]
+[[rules.fixtures]]
+name = "constructor"
+input = "DECLARE_KIND, BaseNode, PUBLIC_API) public NodeType(const NodeType&)"
+protected = ["DECLARE_KIND, BaseNode, PUBLIC_API) public NodeType(const NodeType&)"]
+[[rules.fixtures]]
+name = "narrative"
+input = "The annotation describes a public interface."
+protected = []
+rewrite = ["The annotation describes a public interface."]
+
+[[rules]]
+id = "cpp.examples.memory_layout"
+revision = 1
+description = "Preserve a memory-layout record with repeated typed fields."
+rationale = "Fixed-width types and brace-delimited field labels distinguish layout data from narrative."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "match"
+pattern = '''[ \t]*(?:(?:u?int(?:8|16|32|64)(?:_t)?)[ \t]+\{[A-Za-z_][A-Za-z0-9_]*\}[ \t]*,[ \t]*){2,}'''
+whole_unit = true
+[rules.effect]
+action = "preserve"
+content_kind = "memory.layout"
+reason = "Keep field types, names, layout markers, and annotations exact."
+[[rules.fixtures]]
+name = "record"
+input = "uint32 {Id}, uint16 {Count}, (padding) Item[Capacity]"
+protected = ["uint32 {Id}, uint16 {Count}, (padding) Item[Capacity]"]
+[[rules.fixtures]]
+name = "other_types"
+input = "int8_t {Tag}, uint64_t {Length}, < points to the payload"
+protected = ["int8_t {Tag}, uint64_t {Length}, < points to the payload"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Use uint32 {Count} when documenting the record."
+protected = []
+rewrite = ["Use uint32 {Count} when documenting the record."]

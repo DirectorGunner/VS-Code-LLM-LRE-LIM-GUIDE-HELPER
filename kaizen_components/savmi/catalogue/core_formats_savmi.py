@@ -1,0 +1,28 @@
+"""Explicit formatted consumers under the core.savmi.* message keys."""
+
+CORE_SAVMI_FORMAT_KEYS = frozenset({
+    'core.savmi.allocation_errors.allocation.duplicate',
+    'core.savmi.allocation_errors.allocation.exhausted',
+    'core.savmi.allocation_errors.allocation.reconciliation',
+    'core.savmi.allocation_errors.campaign.name',
+    'core.savmi.allocation_errors.containment.absolute',
+    'core.savmi.allocation_errors.containment.outside',
+    'core.savmi.allocation_errors.containment.redirect',
+    'core.savmi.allocation_errors.directory.physical',
+    'core.savmi.allocation_errors.directory.redirect',
+    'core.savmi.allocation_errors.label.allocated',
+    'core.savmi.allocation_errors.label.root',
+    'core.savmi.allocation_errors.root.missing',
+    'core.savmi.allocation_errors.root.physical',
+    'core.savmi.allocation_errors.subject.device',
+    'core.savmi.allocation_errors.subject.grammar',
+    'core.savmi.allocation_errors.subject.length',
+    'core.savmi.retained_errors.conflict',
+    'core.savmi.retained_errors.mismatch',
+    'core.savmi.schema.bound_type',
+    'core.savmi.schema.enum',
+    'core.savmi.schema.maximum',
+    'core.savmi.schema.minimum',
+    'core.savmi.schema.required',
+    'core.savmi.schema.type',
+})

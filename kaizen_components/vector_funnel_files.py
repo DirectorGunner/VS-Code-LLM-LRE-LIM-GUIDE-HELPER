@@ -6,14 +6,22 @@ import json
 import os
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from .code_vectors.shard_schema import ensure_shard_schema
 from .denials import KaizenDenied
+from .paths import shown_error
 from .vector_funnel_contract import (
     SHARD_PRAGMAS, _configure_connection_temp, _deny, _require_mutation_schema,
     _require_read_schema,
 )
+
+if TYPE_CHECKING:
+    from kaizen_components.vector_funnel_shared import FunnelServiceShared
+else:
+    FunnelServiceShared = object
 
 SHARD_FILE_NAME_LIMIT = 128
 STAGING_SUFFIX = ".staging-"
@@ -27,12 +35,12 @@ def _reserved_shard_name(value: str, shard_name: str) -> bool:
     """True for every name the funnel owns: the shard, the engine's sidecars, and this module's own
     cutover artefacts.
 
-    Reserving only ``shard_name`` left the whole derived namespace open, and the sweeps that resolve
-    a cutover at the next funnel start are what made that dangerous. Both halves were measured on a
-    real funnel. With the shard MISSING, a snapshot named ``<shard>.retired-<hex>`` was the single
-    unambiguous candidate and was renamed ONTO the shard â€” a caller-supplied database installed as
-    the corpus. With the shard PRESENT, the same name was deleted as litter, silently discarding the
-    artefact a backup was about to store. ``<shard>-wal`` is refused for a plainer reason: a
+    The whole derived namespace is reserved, not just ``shard_name``, because the sweeps that
+    resolve a cutover at the next funnel start read it. With the shard MISSING, a snapshot named
+    ``<shard>.retired-<hex>`` is the single
+    unambiguous candidate, so an unreserved one is renamed ONTO the shard: a caller-supplied database installed as
+    the corpus. With the shard PRESENT the same name is litter, so an unreserved one is deleted
+    along with the artefact a backup was about to store. ``<shard>-wal`` is refused for a plainer reason: a
     database written there sits exactly where the live shard's log belongs.
     """
     if value in (shard_name, shard_name + SWAP_JOURNAL_SUFFIX):
@@ -46,14 +54,14 @@ def _shard_file_name(args: dict[str, Any], field: str, code: str, shard_name: st
     """One bounded bare filename in the shard's own directory, or a coded denial.
 
     ``..`` is refused explicitly rather than left to the bare-name rule: ``Path("..").name`` is
-    ``".."``, so a relative-parent name passes "the name equals its own basename" and used to be
-    caught only incidentally, by the destination already existing.
+    ``".."``, so a relative-parent name passes "the name equals its own basename" and nothing
+    else on this path would catch it.
     """
     value = args.get(field)
     if not isinstance(value, str) or not value or len(value) > SHARD_FILE_NAME_LIMIT:
         raise KaizenDenied(
             code,
-            {"field": field, "expected": f"bare filename of 1..{SHARD_FILE_NAME_LIMIT} characters",
+            {"field": field, "expected": word('runtime.core.answer.bare_filename_characters', limit=SHARD_FILE_NAME_LIMIT),
              "received": str(value)[:120]},
             exit_code=2,
         )
@@ -62,7 +70,7 @@ def _shard_file_name(args: dict[str, Any], field: str, code: str, shard_name: st
         raise KaizenDenied(
             code,
             {"field": field,
-             "expected": "a bare filename beside the shard, outside the shard's own namespace",
+             "expected": word('runtime.core.answer.bare_filename_beside_shard'),
              "received": value[:120]},
             exit_code=2,
         )
@@ -73,7 +81,7 @@ def _verify_shard_copy(path: Path) -> dict[str, Any] | None:
     """Prove a freshly written shard copy is a complete standalone database, or refuse it.
 
     Two jobs in one open, because both need the same connection. ``integrity_check`` is what makes
-    the artefact a *consistent* copy rather than whatever the write produced -- K3 stores this file
+    the artefact a *consistent* copy rather than whatever the write produced, the backup stores this file
     against its hash and never reads it again until a restore needs it. The checkpoint then folds
     the log this probe's own open created, so what the caller moves is a single file: a main
     database plus a stray ``-wal`` is both an incomplete snapshot and litter in the shard directory.
@@ -82,13 +90,13 @@ def _verify_shard_copy(path: Path) -> dict[str, Any] | None:
 
     # Existence first, and it is not a formality: ``turso.connect`` CREATES a missing database, so a
     # probe that simply opened the path would manufacture the very file it is meant to verify and
-    # then certify it. Measured on this handler before the check existed â€” a ``VACUUM INTO`` whose
-    # output landed elsewhere produced ``{"status": "OK", "bytes": 0, "sha256": "e3b0c442â€¦"}``, the
+    # then certify it. A ``VACUUM INTO`` whose output landed elsewhere would report
+    # ``{"status": "OK", "bytes": 0, "sha256": "e3b0c442..."}``, the
     # hash of empty input, under the caller's name. This is what makes an ``OK`` here a statement
     # about bytes the VACUUM actually wrote.
     if not path.is_file() or path.stat().st_size == 0:
         return _deny("DENIED_VECTOR_SNAPSHOT_INTEGRITY",
-                     error="the copy was not written to the path the funnel named")
+                     error=word('runtime.core.answer.copy_written_path_funnel'))
     try:
         probe = turso.connect(str(path), isolation_level=None)
         _configure_connection_temp(probe)
@@ -98,7 +106,7 @@ def _verify_shard_copy(path: Path) -> dict[str, Any] | None:
         finally:
             probe.close()
     except Exception as error:
-        return _deny("DENIED_VECTOR_SNAPSHOT_INTEGRITY", error=str(error)[:300])
+        return _deny("DENIED_VECTOR_SNAPSHOT_INTEGRITY", error=shown_error(error)[:300])
     for suffix in ("-wal", "-shm"):
         sidecar = path.parent / (path.name + suffix)
         if sidecar.exists():
@@ -124,7 +132,7 @@ def sweep_retired_shards(shard_path: Path) -> dict[str, Any]:
 
     With the shard PRESENT the cutover completed and a retired file is litter. It is deleted here
     rather than by the funnel that made it, because on Windows pyturso's closed-connection handle
-    keeps the file delete-pending until that process exits â€” the funnel that retired a shard is the
+    keeps the file delete-pending until that process exits: the funnel that retired a shard is the
     one process that can never unlink it, and the next one is the first that can.
 
     With the shard MISSING the process died between the two renames and the retired file is the
@@ -217,7 +225,7 @@ def _record_swap_intent(shard_path: Path, retired: Path, candidate: Path) -> Pat
     connection's handle, so the funnel that retires a shard is the one process that can never unlink
     it, and a later interrupted cutover finds the previous one's litter still beside it.
     ``sweep_retired_shards`` is right to refuse to guess between them, but refusing leaves the shard
-    NAME empty, and ``FunnelService`` then creates a database there â€” the corpus comes back looking
+    NAME empty, and ``FunnelService`` then creates a database there, and the corpus comes back looking
     healthy and empty rather than broken.
 
     A write rather than a rename, deliberately: ``tests/_crash_seams.py``'s ``SWAP_PHASES`` locates
@@ -225,8 +233,8 @@ def _record_swap_intent(shard_path: Path, retired: Path, candidate: Path) -> Pat
     the ordinals its drills are pinned to.
     """
     journal = _swap_journal(shard_path)
-    journal.write_text(json.dumps({"retired": retired.name, "replacement": candidate.name}),
-                       encoding="utf-8")
+    journal.write_text(json_text({"retired": retired.name, "replacement": candidate.name}),
+                       encoding="utf-8", newline="\n")
     return journal
 
 
@@ -235,8 +243,8 @@ def resolve_swap_journal(shard_path: Path) -> dict[str, Any]:
 
     Runs ahead of ``sweep_retired_shards`` and answers the case that sweep cannot: the retired file
     is identified by NAME rather than by being the only candidate, so litter beside it changes
-    nothing. A shard already in place means the cutover ended â€” installed, or rolled back by the
-    funnel itself â€” and the intent is spent.
+    nothing. A shard already in place means the cutover ended, installed or rolled back by the
+    funnel itself, and the intent is spent.
 
     The journal is a marker, never an instruction. Only a name this funnel could itself have
     minted is acted on, so a hand-written journal cannot make the next start install a database of
@@ -283,7 +291,7 @@ def _move_quietly(source: Path, target: Path) -> None:
     except OSError:
         pass
 
-class FunnelFileMixin:
+class FunnelFileMixin(FunnelServiceShared):
     """Funnel-owned PRAGMA, snapshot, swap, and reopen operations."""
 
     def _pragma(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -294,21 +302,21 @@ class FunnelFileMixin:
         return {"status": "OK", "value": row[0] if row else None}
 
     def _snapshot(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Funnel-owned VERIFIED shard copy for K3 (ARC-054): the one process allowed to open this
+        """Funnel-owned VERIFIED shard copy for the backup: the one process allowed to open this
         shard writes a standalone ``VACUUM INTO`` copy of it, under the dispatch lock that already
         serializes every other op, so no writer can tear the output.
 
-        The destination is a bare name in the shard's own directory, never a path -- the same rule
+        The destination is a bare name in the shard's own directory, never a path, the same rule
         ``_swap``'s replacement obeys, and for the same reason: a token-holding client must not be
         able to make the funnel write anywhere on the machine. The caller moves the finished file
         wherever its backup lives.
 
         Writing under a staging name the FUNNEL mints buys two properties at once. The request never
-        becomes SQL text: pyturso 0.6.1 accepts no bound parameter in ``VACUUM INTO`` -- it is a
-        parse error -- so the funnel naming its own destination is the only construction that keeps
+        becomes SQL text: pyturso 0.6.1 accepts no bound parameter in ``VACUUM INTO``, it is a
+        parse error, so the funnel naming its own destination is the only construction that keeps
         the caller's name out of the statement. And the copy is integrity-checked BEFORE it is
         renamed into place, so the name the caller asked for never exists holding bytes nobody
-        verified: K3 moves this file into a backup on the strength of its hash alone.
+        verified: the backup takes this file on the strength of its hash alone.
         """
         from .hashing import file_sha256
 
@@ -321,14 +329,13 @@ class FunnelFileMixin:
             f"{self.shard_path.name}{STAGING_SUFFIX}{secrets.token_hex(8)}")
         # Turso requires a string literal here rather than a bound parameter, and there is no
         # escaping to fall back on. Measured under 0.6.1: ``VACUUM INTO 'o''quote.db'`` is accepted
-        # and writes a file named ``o''quote.db`` â€” the doubling is never undone â€” while the
+        # and writes a file named ``o''quote.db``, the doubling is never undone, while the
         # undoubled form ends the literal early and is a syntax error. An apostrophe anywhere in the
         # path is therefore inexpressible, and the honest answer is a coded refusal rather than a
         # copy written to a name this funnel would never look at.
         if "'" in str(staging):
             return _deny("DENIED_VECTOR_SNAPSHOT_PATH", path=str(self.shard_path.parent),
-                         required_action="move the corpus to a path without an apostrophe: "
-                                         "pyturso 0.6.1 cannot express one in VACUUM INTO")
+                         required_action=word('runtime.core.required_action.move_corpus_path_without'))
         literal = str(staging)
         try:
             self.conn.execute(f"VACUUM INTO '{literal}'")
@@ -347,9 +354,9 @@ class FunnelFileMixin:
         return refusal
 
     def _swap(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Funnel-owned bulk-rebuild cutover (ARC-054): quiesce -> close -> replace -> reopen.
+        """Funnel-owned bulk-rebuild cutover: quiesce -> close -> replace -> reopen.
 
-        The builder writes its replacement next to the shard (name only, same directory â€” never a
+        The builder writes its replacement next to the shard (name only, same directory, never a
         path); a non-funnel rename over the open shard handle would violate exclusivity and fails
         on Windows outright. Validation is fail-closed: any pre-replace failure leaves the current
         shard serving. WAL sidecars are checkpointed and removed on both files before the replace
@@ -359,7 +366,7 @@ class FunnelFileMixin:
         which returning a generic error is useful here: a failed replace has rolled back and the old
         shard is serving; a failed reopen means this daemon no longer owns anything and must retire
         so a successor can. ``retired_pending`` counts the retired copies Windows would not let this
-        process unlink -- the next funnel start sweeps them (``sweep_retired_shards``)."""
+        process unlink, the next funnel start sweeps them (``sweep_retired_shards``)."""
         import turso
 
         _require_mutation_schema(args)
@@ -384,7 +391,7 @@ class FunnelFileMixin:
             if not verdict or str(verdict[0]).lower() != "ok":
                 return _deny("DENIED_VECTOR_SWAP_INTEGRITY", result=str(verdict))
         except Exception as error:
-            return _deny("DENIED_VECTOR_SWAP_INVALID", error=str(error)[:300])
+            return _deny("DENIED_VECTOR_SWAP_INVALID", error=shown_error(error)[:300])
         self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         self.conn.close()
         retired = self.shard_path.parent / (
@@ -393,7 +400,7 @@ class FunnelFileMixin:
         try:
             self._replace_shard(candidate, retired)
         except OSError as error:
-            replace_error = str(error)[:300]
+            replace_error = shown_error(error)[:300]
         finally:
             # Reopened whether or not the replace worked: a rolled-back cutover must leave a funnel
             # that still serves the shard it never replaced.
@@ -402,8 +409,7 @@ class FunnelFileMixin:
             return unusable
         if replace_error is not None:
             return _deny("DENIED_VECTOR_SWAP_REPLACE", error=replace_error,
-                         required_action="the live shard was rolled back and is serving; retry the "
-                                         "swap once whatever held the replacement has released it")
+                         required_action=word('runtime.core.required_action.live_shard_rolled_back'))
         residue = sweep_retired_shards(self.shard_path)
         return {"status": "OK", "swapped": True,
                 "shard_bytes": self.shard_path.stat().st_size if self.shard_path.exists() else 0,
@@ -451,16 +457,16 @@ class FunnelFileMixin:
     def _reopen_shard(self) -> dict[str, Any] | None:
         """Reopen after the cutover, or retire this funnel with a coded terminal denial.
 
-        ARC-054 ends the swap at "reopen"; a daemon that cannot complete it holds the corpus's
+        The swap ends at "reopen"; a daemon that cannot complete it holds the corpus's
         lifetime lock while owning nothing. Setting ``stop_event`` is what releases that lock, and
-        releasing it is what lets a successor open the shard â€” which is the only way one usable
+        releasing it is what lets a successor open the shard, which is the only way one usable
         owner survives this failure.
         """
         import turso
 
         # A reopen must never CREATE the shard. When both cutover renames fail the shard NAME is
         # empty and the retired copy is the corpus; connecting here would fabricate an empty
-        # database under the corpus's own name, and the next funnel start â€” seeing a shard present â€”
+        # database under the corpus's own name, and the next funnel start, seeing a shard present,
         # would delete that retired copy as litter. Retiring instead preserves both the journal and
         # the retired file, which is what the successor recovers from.
         if not self.shard_path.exists():
@@ -471,21 +477,20 @@ class FunnelFileMixin:
             _configure_connection_temp(self.conn)
             ensure_shard_schema(self.conn, self.corpus_type)
         except Exception as error:
-            return self._retire(str(error)[:300])
+            return self._retire(shown_error(error)[:300])
         return None
 
     def _retire(self, error: str) -> dict[str, Any]:
         """Answer every later operation with one coded denial, and release the lifetime lock.
 
         ``stop_event`` is the release, and releasing is the only thing that lets a successor open
-        the shard â€” which is how "preserve one usable owner" survives a funnel that owns nothing.
+        the shard, which is how "preserve one usable owner" survives a funnel that owns nothing.
         """
         self.unusable = _deny(
             "DENIED_VECTOR_SHARD_UNUSABLE",
             corpus_id=self.corpus_id,
             error=error,
-            required_action="this funnel is retiring; retry the operation, which starts a "
-                            "successor that opens the shard",
+            required_action=word('runtime.core.required_action.funnel_retiring_retry_operation'),
         )
         self.stop_event.set()
         return self.unusable

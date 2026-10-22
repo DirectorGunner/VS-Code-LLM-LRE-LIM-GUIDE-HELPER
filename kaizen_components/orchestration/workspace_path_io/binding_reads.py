@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Iterator, Self, TYPE_CHECKING
+
 from ..workspace_path_support import (
+    FileIdentity,
     Path,
     StableRead,
     WorkspacePathError,
@@ -21,8 +24,13 @@ from ..workspace_path_support import (
     threading,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.workspace_path_authority_shared import WorkspacePathAuthorityShared
+else:
+    WorkspacePathAuthorityShared = object
 
-class WorkspacePathAuthorityBindingReadsPart:
+
+class WorkspacePathAuthorityBindingReadsPart(WorkspacePathAuthorityShared):
     """Bind one lexical workspace root and perform only handle-anchored file operations."""
 
     def __init__(self, workspace_root: str | os.PathLike[str]) -> None:
@@ -44,7 +52,7 @@ class WorkspacePathAuthorityBindingReadsPart:
             self.close()
             raise
 
-    def __enter__(self) -> "WorkspacePathAuthority":
+    def __enter__(self) -> Self:
         self._ensure_open()
         return self
 
@@ -52,7 +60,7 @@ class WorkspacePathAuthorityBindingReadsPart:
         self.close()
 
     @contextmanager
-    def exclusive(self) -> Iterator["WorkspacePathAuthority"]:
+    def exclusive(self) -> Iterator[Self]:
         """Hold this authority's process-local critical section across multiple operations."""
 
         with self._lock:
@@ -132,8 +140,8 @@ class WorkspacePathAuthorityBindingReadsPart:
                 raise
             except OSError as error:
                 # ``O_DIRECTORY|O_NOFOLLOW`` answers a symlinked component with ENOTDIR or ELOOP.
-                # Callers filter on WorkspacePathError -- and the Windows branch already raises it
-                # for the same conditions -- so a raw OSError must not escape this binding.
+                # Callers filter on WorkspacePathError (and the Windows branch already raises it
+                # for the same conditions) so a raw OSError must not escape this binding.
                 raise WorkspacePathError("workspace root could not be secured") from error
             return descriptor
         except Exception:
@@ -240,7 +248,7 @@ class WorkspacePathAuthorityBindingReadsPart:
             else:
                 handle = self._open_posix_process_lock(parts, identity)
             try:
-                from ..claude_runtime import _try_file_lock
+                from ..workspace_path_support import _try_file_lock
 
                 _try_file_lock(handle)
             except Exception:

@@ -28,11 +28,16 @@ from script_prompt_base import (
     ONLINE_BANNED_TOKENS,
     OPENING_MARKER,
     Path,
-    REPO_ROOT,
+    TOOL_ROOT,
     RISK_GUIDANCE,
     SCRIPT_STEM,
     datetime,
     os,
+    OrderedDict,
+)
+from script_prompt_support import (
+    RunEntry,
+    SessionEntry,
 )
 def ask_run(
     settings: OrderedDict[str, str],
@@ -88,9 +93,9 @@ def to_repo_relative_path(value: str) -> str:
     path = Path(raw)
     if path.is_absolute():
         try:
-            relative = path.resolve().relative_to(REPO_ROOT)
+            relative = path.resolve().relative_to(TOOL_ROOT)
         except ValueError:
-            relative = Path(os.path.relpath(path, REPO_ROOT))
+            relative = Path(os.path.relpath(path, TOOL_ROOT))
     else:
         relative = path
     return relative.as_posix()
@@ -128,7 +133,7 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry) -> str:
             return META_ONLINE_TEMPLATE.format(
                 llm_name=run.llm_name, kaizen_summary=KAIZEN_SUMMARY
             )
-        memory_file_abs = str(REPO_ROOT / memory_file_for(run.llm_name))
+        memory_file_abs = str(TOOL_ROOT / memory_file_for(run.llm_name))
         return META_EXTENSION_TEMPLATE.format(
             llm_name=run.llm_name,
             memory_file_abs=memory_file_abs,
@@ -154,7 +159,7 @@ def build_prompt(settings: OrderedDict[str, str], run: RunEntry) -> str:
     }
     if run.llm_target == "online":
         return NEW_SCRIPT_ONLINE_TEMPLATE.format(**fields)
-    memory_file_abs = str(REPO_ROOT / memory_file_for(run.llm_name))
+    memory_file_abs = str(TOOL_ROOT / memory_file_for(run.llm_name))
     prompt_archive_path, result_log_path = build_workflow_paths(settings, run)
     return NEW_SCRIPT_EXTENSION_TEMPLATE.format(
         memory_file_abs=memory_file_abs,

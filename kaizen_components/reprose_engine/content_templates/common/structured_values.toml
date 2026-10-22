@@ -1,0 +1,204 @@
+schema_version = 1
+
+[[rules]]
+id = "common.structured.json_member"
+revision = 1
+description = "Preserve a whole line that is a JSON member or a line of only brackets."
+rationale = "A quoted key, a colon and a typed value, or a bare bracket line, is data syntax, whatever the schema."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+(?:
+  "(?:[^"\\\r\n]|\\.)*+"[ \t]*:[ \t]*
+  (?:"(?:[^"\\\r\n]|\\.)*+"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null
+    |[\[{](?:[^\r\n]*+(?<=[\]}][ \t]*,?[ \t]*))?)
+  [ \t]*,?
+| [\[{]
+| [\]}]{1,4}[ \t]*,?
+)
+[ \t]*
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "structured.json"
+reason = "Keys, values and brackets must remain exact."
+[[rules.fixtures]]
+name = "string"
+input = '"name": "player",'
+protected = ['"name": "player",']
+[[rules.fixtures]]
+name = "array"
+input = '  "size": [32, 32],'
+protected = ['  "size": [32, 32],']
+[[rules.fixtures]]
+name = "literal"
+input = '"enabled": true'
+protected = ['"enabled": true']
+[[rules.fixtures]]
+name = "object_start"
+input = '"options": {'
+protected = ['"options": {']
+[[rules.fixtures]]
+name = "bracket_line"
+input = "  ],"
+protected = ["  ],"]
+[[rules.fixtures]]
+name = "mixed"
+input = '"name": "player" sets the label'
+protected = []
+rewrite = ['"name": "player" sets the label']
+[[rules.fixtures]]
+name = "narrative"
+input = '"Hello": a greeting in English.'
+protected = []
+rewrite = ['"Hello": a greeting in English.']
+
+[[rules]]
+id = "common.structured.yaml_mapping"
+revision = 1
+description = "Preserve a whole line that is a YAML key with a typed value or block indicator, or a compound key alone."
+rationale = "A lowercase key, a colon and a quoted, numeric, boolean, bracketed or symbol-bearing value is data syntax."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*(?:-[ \t]+)?
+(?:[a-z_][A-Za-z0-9_.-]*[ \t]*:[ \t]+
+   (?:"(?:[^"\\\r\n]|\\.)*+"|'[^'\r\n]*'
+   |-?[0-9][0-9_.]*(?:[eE][-+]?[0-9]+)?|true|false|null|yes|no|on|off|~
+   |[\[{][^\#\r\n]*+(?<=[\]}][ \t]*)
+   |[|>][-+]?[0-9]?
+   |[&*!][\w./:-]+
+   |(?=[^\s\#]*[^A-Za-z\s\#])[^\s\#][^\s]*+)
+ | [a-z][A-Za-z0-9]*[_.-][A-Za-z0-9_.-]*[ \t]*:)
+(?:[ \t]+\#[^\r\n]*)?[ \t]*
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "structured.yaml"
+reason = "Keys, values and indicators must remain exact."
+[[rules.fixtures]]
+name = "token"
+input = "name: my-app"
+protected = ["name: my-app"]
+[[rules.fixtures]]
+name = "version"
+input = "  version: 1.2.0  # pinned"
+protected = ["  version: 1.2.0  # pinned"]
+[[rules.fixtures]]
+name = "list_item"
+input = "- image: base:22.04"
+protected = ["- image: base:22.04"]
+[[rules.fixtures]]
+name = "nested_block"
+input = "build_settings:"
+protected = ["build_settings:"]
+[[rules.fixtures]]
+name = "block_scalar"
+input = "run: |"
+protected = ["run: |"]
+[[rules.fixtures]]
+name = "flow_sequence"
+input = "ports: [8080, 8443]"
+protected = ["ports: [8080, 8443]"]
+[[rules.fixtures]]
+name = "fragment_value"
+input = "source: docs/guide.md#setup"
+protected = ["source: docs/guide.md#setup"]
+[[rules.fixtures]]
+name = "mixed"
+input = "enabled: true for every user"
+protected = []
+rewrite = ["enabled: true for every user"]
+[[rules.fixtures]]
+name = "prose_value"
+input = "note: read the guide first"
+protected = []
+rewrite = ["note: read the guide first"]
+[[rules.fixtures]]
+name = "label_line"
+input = "author:"
+protected = []
+rewrite = ["author:"]
+[[rules.fixtures]]
+name = "linked_prose"
+input = "texture: [Texture](types.md#texture) Functions that accept this type:"
+protected = []
+rewrite = ["texture: [Texture](types.md#texture) Functions that accept this type:"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Note: the value is optional."
+protected = []
+rewrite = ["Note: the value is optional."]
+
+[[rules]]
+id = "common.structured.toml_line"
+revision = 1
+description = "Preserve a whole line that is a TOML table header or a key with a typed value."
+rationale = "A bracketed table name, or a bare, dotted or quoted key with a typed value, is data syntax."
+[rules.scope]
+containers = ["line", "table_cell"]
+[rules.match]
+kind = "regex"
+mode = "fullmatch"
+flags = 64
+pattern = '''
+[ \t]*
+(?:
+  \[\[?[ \t]*(?:[A-Za-z0-9_-]+|"[^"\r\n]*")(?:[ \t]*\.[ \t]*(?:[A-Za-z0-9_-]+|"[^"\r\n]*"))*+[ \t]*\]\]?
+| (?:[A-Za-z0-9_-]+|"[^"\r\n]*"|'[^'\r\n]*')(?:[ \t]*\.[ \t]*(?:[A-Za-z0-9_-]+|"[^"\r\n]*"))*+[ \t]*=[ \t]*
+  (?:"{3}[^\r\n]*|'{3}[^\r\n]*|"(?:[^"\\\r\n]|\\.)*+"|'[^'\r\n]*'
+  |[-+]?(?:[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][-+]?[0-9_]+)?|0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+|inf|nan)
+  |true|false
+  |[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[Tt ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:[Zz]|[-+][0-9]{2}:[0-9]{2})?)?
+  |[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?
+  |[\[{][^\#\r\n]*+(?<=[\]}][ \t]*)|\[)
+)
+[ \t]*(?:\#[^\r\n]*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "structured.toml"
+reason = "Table names, keys and values must remain exact."
+[[rules.fixtures]]
+name = "table"
+input = "[tool.settings]"
+protected = ["[tool.settings]"]
+[[rules.fixtures]]
+name = "array_table"
+input = "[[items]]"
+protected = ["[[items]]"]
+[[rules.fixtures]]
+name = "number"
+input = "max-size = 1_024"
+protected = ["max-size = 1_024"]
+[[rules.fixtures]]
+name = "boolean"
+input = "enabled = true  # on by default"
+protected = ["enabled = true  # on by default"]
+[[rules.fixtures]]
+name = "datetime"
+input = "created = 1979-05-27T07:32:00Z"
+protected = ["created = 1979-05-27T07:32:00Z"]
+[[rules.fixtures]]
+name = "quoted_key"
+input = "\"display name\" = 'literal'"
+protected = ["\"display name\" = 'literal'"]
+[[rules.fixtures]]
+name = "mixed"
+input = "enabled = true for every user"
+protected = []
+rewrite = ["enabled = true for every user"]
+[[rules.fixtures]]
+name = "narrative"
+input = "Enabled = whether the feature runs"
+protected = []
+rewrite = ["Enabled = whether the feature runs"]

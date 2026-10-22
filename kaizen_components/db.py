@@ -1,4 +1,4 @@
-"""Provide Kaizen database connections, schema lifecycle, bounded retries, integrity checks, backups, and exports."""
+"""Provide Kaizen database connections, schema lifecycle, bounded retries, integrity checks, and backups."""
 
 from __future__ import annotations
 
@@ -13,23 +13,17 @@ from .db_support import (
     DDL,
     INDEXES,
     KaizenDenied,
-    MANIFEST_ROOT,
     MIGRATION_ID,
     Path,
     REFERENCES,
     SCHEMA_VERSION,
     TOOL_VERSION,
-    _PROVIDER_IO_COLUMNS,
-    _PROVIDER_IO_LEGACY_TABLE,
     annotations,
     datetime,
     file_sha256,
     is_retryable,
     json,
-    migrate_inventory_revision_schema,
-    migrate_reranker_full_context_schema,
     os,
-    repo_relative,
     retry_delay,
     schema_manifest,
     seed_default_corpora,
@@ -40,31 +34,24 @@ from .db_support import (
     uuid,
     with_retry,
 )
-from .database_lifecycle.schema_lifecycle import (
-    _apply_additive_columns,
-    _drop_relocated_vector_tables,
-    _execute_idempotent_ddl,
-    _migrate,
-    _migrate_provider_io_entries,
-    _provider_io_projection_text,
-    _stored_schema_version,
+from .database_lifecycle.schema_connections import (
     allocate_agent_event_sequence,
     connect,
     connect_readonly,
-    ensure_schema,
-    get_active_embedding_model,
-    get_setting,
-    initialize,
     new_id,
     now,
-    schema_status,
+)
+from .database_lifecycle.schema_initialize import initialize
+from .database_lifecycle.schema_lifecycle import ensure_schema, schema_status
+from .database_lifecycle.schema_settings import (
+    get_active_embedding_model,
+    get_setting,
     set_active_embedding_model,
     set_setting,
 )
 from .database_lifecycle.integrity_report import integrity_domain
 from .database_lifecycle.queries_and_integrity import (
     backup_db,
-    export_manifest,
     fetch_all,
     fetch_one,
     integrity_scan,
@@ -86,7 +73,6 @@ __all__ = [
     "DDL",
     "INDEXES",
     "KaizenDenied",
-    "MANIFEST_ROOT",
     "MIGRATION_ID",
     "Path",
     "REFERENCES",
@@ -99,7 +85,6 @@ __all__ = [
     "connect_readonly",
     "datetime",
     "ensure_schema",
-    "export_manifest",
     "fetch_all",
     "fetch_one",
     "file_sha256",
@@ -110,13 +95,10 @@ __all__ = [
     "integrity_scan",
     "is_retryable",
     "json",
-    "migrate_inventory_revision_schema",
-    "migrate_reranker_full_context_schema",
     "new_id",
     "now",
     "os",
     "read_retry",
-    "repo_relative",
     "restamp_manifest",
     "retry_delay",
     "schema_difference_report",

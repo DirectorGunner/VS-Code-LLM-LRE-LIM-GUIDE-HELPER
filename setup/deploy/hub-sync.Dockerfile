@@ -1,8 +1,8 @@
 # Kaizen hub: tursodb sync-server leg (see docker-compose.hub.yml).
 #
-# Self-contained build — no external registry image is assumed for tursodb. Before building, place the
+# Self-contained build: no external registry image is assumed for tursodb. Before building, place the
 # tursodb release binary for THIS host's architecture next to this Dockerfile as ./tursodb
-# (Linux x86_64 or ARM64 — the ARM64 artifact exists, which is what makes a GB10-class hub possible).
+# (Linux x86_64 or ARM64; the ARM64 artifact exists, which is what makes a GB10-class hub possible).
 FROM debian:bookworm-slim@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818
 COPY tursodb /usr/local/bin/tursodb
 COPY hub-sync-entrypoint.sh /usr/local/bin/hub-sync-entrypoint

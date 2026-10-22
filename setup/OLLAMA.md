@@ -1,12 +1,11 @@
 # Ollama Model Backend
 
-Ollama is an optional local model backend for `B*` / `model-*` operations. It can provide:
+Ollama is an optional local model backend. It can provide:
 
-- embeddings for `E3` chunk embeddings and `E4 --semantic`;
-- advisory text via `B2 model-run`;
-- advisory LLM-as-judge scoring against a rubric via `B4 model-judge` / `O4 lab-evaluate` (a signal, never a gate).
+- the text model that drives the engine's local-LLM adapter;
+- advisory LLM-as-judge verdicts from `improve lab run`, which judges a lab contract's proposals against its lab cases (a signal, never a gate).
 
-With nothing configured, the harness stays deterministic and local: recursive chunking plus lexical search, no model network calls.
+With nothing configured, the harness stays deterministic and local, with no model network calls.
 
 ## Install
 
@@ -37,7 +36,7 @@ bash setup/install-ollama.sh --plan-only --no-network --no-external-actions --no
 bash setup/install-ollama.sh --self-test --no-network --no-external-actions --no-user-env-writes
 ```
 
-Command logs and setup state live under `$DEVROOT/agent-kaizen-setup/`.
+Command logs and setup state live under `$KAIZEN/setup/logs/` and `$KAIZEN/setup/state/`.
 
 ## Configure
 
@@ -50,17 +49,10 @@ KAIZEN_LLM_BASE_URL=http://127.0.0.1:11434/v1
 
 Remote OpenAI-compatible endpoints can be used by setting the corresponding `*_BASE_URL` and `*_API_KEY` environment variables. API keys are read from the environment only and are never stored.
 
-Each model embeds into its own vector space, so vectors from different models are not comparable and a mixed query returns meaningless matches (not slightly-worse ones). Kaizen keeps a separate index per model and ranks each query against a single active model, so switching embedders is a rolling, reversible re-index — `B3 --model <new>` builds the new index while the old one serves, `B7 --activate --model <new>` flips retrieval, and `B7 --activate --model <old>` rolls back. Until the active model is indexed, `E4 --semantic` denies with `DENIED_EMBED_INDEX_ABSENT`. See [`setup/PYTORCH.md`](PYTORCH.md) for why and for the full upgrade flow.
-
-For the best current embedder, prefer the in-process `sentence-transformers` default (`codefuse-ai/F2LLM-v2-1.7B`, apache-2.0, instruction-tuned; see [`setup/PYTORCH.md`](PYTORCH.md) and the retrieval benchmark in [`docs/EMBEDDING_BENCHMARK.md`](../docs/EMBEDDING_BENCHMARK.md)). Ollama does not apply the model's query instruction (which the in-process path does automatically), so the in-process backend is preferred for retrieval quality; the example above uses the closest fresh GGUF for Ollama-only setups. The chat model (`Qwen/Qwen3.5-9B`, apache-2.0, GGUF Q4_K_M ~5.7 GB, ~8–11 GB VRAM) doubles as the LLM-as-judge model (`B4` / `O4`); a runner-up is `allenai/Olmo-3-7B-Instruct`. The judge is advisory only — it never gates acceptance.
+The chat model (`Qwen/Qwen3.5-9B`, apache-2.0, GGUF Q4_K_M ~5.7 GB, ~8 to 11 GB VRAM) doubles as the LLM-as-judge model of `improve lab run`; a runner-up is `allenai/Olmo-3-7B-Instruct`. The judge is advisory only: it never gates acceptance.
 
 ## Verify
 
 ```powershell
-python kaizen.py B1 --json
-python kaizen.py E3 --id <doc-id> --json
-python kaizen.py E4 --query "..." --semantic --json
-python kaizen.py B3 --json
-python kaizen.py B2 --prompt "Summarize ..." --json
-python kaizen.py B4 --prompt "candidate output" --query "must be terse" --json
+python kaizen.py manage model probe --output_json   # loads each configured backend and probes each enabled endpoint
 ```

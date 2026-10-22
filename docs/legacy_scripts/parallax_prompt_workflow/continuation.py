@@ -40,6 +40,8 @@ from parallax_prompt_support import (
     START_MODES,
     datetime,
     replace,
+    ContinueSession,
+    OrderedDict,
 )
 def pick_mode_history(history: list[HistoryEntry]) -> tuple[str | None, HistoryEntry | None]:
     """Offer mode-specific history choices for the first question.

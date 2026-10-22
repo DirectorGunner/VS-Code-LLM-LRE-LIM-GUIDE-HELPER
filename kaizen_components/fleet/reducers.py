@@ -1,22 +1,22 @@
-"""PURE reducers over coord_event row dicts (v8 M9, plan §B.1 / §B.2, ledger #20 / #24).
+"""PURE reducers over coord_event row dicts.
 
 No DB, no imports beyond stdlib. Every reducer is DETERMINISTIC under reordering and duplication of
 its input: it sorts internally by ``(created_at, id)`` and dedupes by ``id`` first, then folds. This is
-the §6 fleet CI invariant -- two synthetic node_ids' interleaved/reordered/duplicated events reduce to
-IDENTICAL projections on every node -- and the reason the store NEVER caches reduced state across a
-``pull()`` (ledger #24): it re-runs these fresh after every pull.
+the fleet CI invariant (two synthetic node_ids' interleaved/reordered/duplicated events reduce to
+IDENTICAL projections on every node) and the reason the store NEVER caches reduced state across a
+``pull()``: it re-runs these fresh after every pull.
 
-Coordinator + lease are MAX-EPOCH-WINS (ledger #20): a later-CREATED batch carrying a LOWER epoch (a
+Coordinator + lease are MAX-EPOCH-WINS: a later-CREATED batch carrying a LOWER epoch (a
 hub restored from an old snapshot) must NOT displace a higher epoch already seen. Coordinator ties use
 ``(epoch, created_at, id)``; lease ties additionally use ``grant_seq``. Leases are a reducer PROJECTION of
 coord_events, never a mutable mutex row.
 
-M10a semantics (plan §B.2 / §B.3, this session):
+Core semantics:
 
 - **claimed-vs-granted (coordinator).** A ``claimed`` is a REQUEST; a ``granted`` is the AUTHORITY. So a
   bare higher-epoch ``claimed`` (a CONTESTED claim against a live holder) does NOT win: ``granted`` is
   the sole authoritative hold, and ``claimed`` counts ONLY as a bootstrap fallback when NO ``granted``
-  exists at any epoch. This is the correct §B.3 reading (the claim is the request, the grant is the
+  exists at any epoch. This is the correct reading (the claim is the request, the grant is the
   authority) and is what keeps ``claim_coordinator`` non-displacing in shadow mode.
 - **payload.to_node (coordinator).** A grantor appends ``coordinator/granted`` when TRANSFERRING to
   another node; the row's ``node_id`` is the APPENDING (old) node, so the new holder is read from
@@ -32,16 +32,16 @@ M10a semantics (plan §B.2 / §B.3, this session):
   ``node_id``.
 - **expiry (lease).** A grant may carry ``payload.expires_at`` (ISO). When a ``now`` (ISO str) is passed
   and ``now > expires_at``, the reduced state is "expired" (holder None) even with no explicit
-  ``lease/expired`` event -- expiry is a pure function of the clock, so both replicas reduce identically
+  ``lease/expired`` event, expiry is a pure function of the clock, so both replicas reduce identically
   for the same ``now``. ``sweep_expired`` (coordination.py) later materializes an explicit event.
 
-M10b passthroughs (plan §B.2 / §B.3, this session) -- record-level surfacing only; enforcement lives in
+Passthroughs, record-level surfacing only; enforcement lives in
 :mod:`fleet.coordination`, not here (the reducers stay pure and never refuse):
 
-- **payload.mode (lease).** The grant's advisory|authoritative mode (default advisory when absent, the
-  M9/M10a shape) is surfaced so a reader distinguishes a CP mutex grant from an AP best-effort hint.
+- **payload.mode (lease).** The grant's advisory|authoritative mode (default advisory when absent)
+  is surfaced so a reader distinguishes a CP mutex grant from an AP best-effort hint.
 - **payload.iso / iso_sentinel (coordinator).** When the winning coordinator event was minted isolated
-  (§B.3 iso: sentinel), ``iso: true`` (+ the sentinel) is surfaced; reconcile is M15.
+  (the iso: sentinel), ``iso: true`` (+ the sentinel) is surfaced; reconcile happens on reconnect.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from typing import Any
 
 
 def _canonical(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Dedupe by id, then sort by ``(created_at, id)`` -- the single normalization every reducer runs
+    """Dedupe by id, then sort by ``(created_at, id)``, the single normalization every reducer runs
     so its output is independent of input order and duplication."""
     seen: dict[str, dict[str, Any]] = {}
     for event in events:
@@ -76,7 +76,7 @@ def _epoch(event: dict[str, Any]) -> int:
 
 
 def max_epoch(events: list[dict[str, Any]]) -> int:
-    """Highest ``epoch`` across all events (-1 when none carry an epoch). The watermark input."""
+    """Highest ``epoch`` across all events (-1 when none carry an epoch). The max_seen_epoch input."""
     highest = -1
     for event in events:
         highest = max(highest, _epoch(event))
@@ -86,7 +86,7 @@ def max_epoch(events: list[dict[str, Any]]) -> int:
 def reduce_nodes(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Fold node/heartbeat events into last-known per node_id: ``{node_id: {node_id, role,
     tailnet_name, last_registered_at, last_heartbeat, retired}}``. Later (created_at, id) wins per
-    field -- registration sets role/tailnet_name; heartbeat advances last_heartbeat; a node/retired
+    field, registration sets role/tailnet_name; heartbeat advances last_heartbeat; a node/retired
     marks retired. Deterministic: driven off the canonical (deduped, sorted) sequence."""
     nodes: dict[str, dict[str, Any]] = {}
     for event in _canonical(events):
@@ -108,7 +108,7 @@ def reduce_nodes(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         )
         if kind == "node":
             if marker in ("registered", "updated"):
-                payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+                payload = carried if isinstance(carried := event.get("payload"), dict) else {}
                 entry["role"] = payload.get("role", entry["role"])
                 entry["tailnet_name"] = payload.get("tailnet_name", entry["tailnet_name"])
                 entry["last_registered_at"] = event.get("created_at")
@@ -123,24 +123,24 @@ def reduce_nodes(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def _coordinator_holder(event: dict[str, Any]) -> Any:
     """The node a coordinator event confers the role on: ``payload.to_node`` (a grantor transferring to
     another node) when present, else the event's own ``node_id`` (self-grant on vacancy)."""
-    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    payload = carried if isinstance(carried := event.get("payload"), dict) else {}
     to_node = payload.get("to_node")
     return to_node if to_node else event.get("node_id")
 
 
 def _coordinator_mode(event: dict[str, Any]) -> str:
     """Return payload.mode when in {roaming,pinned}, else default "roaming"."""
-    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    payload = carried if isinstance(carried := event.get("payload"), dict) else {}
     mode = payload.get("mode")
     return mode if mode in ("roaming", "pinned") else "roaming"
 
 
 def reduce_coordinator(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """MAX-EPOCH-WINS coordinator projection (ledger #20) with M10a claimed-vs-granted semantics.
+    """MAX-EPOCH-WINS coordinator projection with claimed-vs-granted semantics.
 
     ``granted`` is the SOLE authoritative hold; ``claimed`` is a REQUEST that counts ONLY when NO
     ``granted`` exists at any epoch (bootstrap). So a contested higher-epoch ``claimed`` against a live
-    granted holder does NOT displace it (§B.3: the claim is the request, the grant is the authority).
+    granted holder does NOT displace it (the claim is the request, the grant is the authority).
 
     The winner is the highest-epoch authoritative event NOT released at that same epoch. A release
     permanently fences every same-epoch re-grant; producers must advance the epoch before granting again.
@@ -184,10 +184,10 @@ def reduce_coordinator(events: list[dict[str, Any]]) -> dict[str, Any]:
                 "mode": _coordinator_mode(event),
                 "id": event.get("id"),
             }
-            # §B.3 iso: sentinel passthrough (M10b): a record-level marker that the winning authority
+            # iso: sentinel passthrough: a record-level marker that the winning authority
             # was minted isolated (no hub reconcile). Surfaced only when the winning event carries it;
-            # reconcile is M15.
-            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            # reconcile happens on reconnect.
+            payload = carried if isinstance(carried := event.get("payload"), dict) else {}
             if payload.get("iso"):
                 best["iso"] = True
                 if payload.get("iso_sentinel"):
@@ -198,10 +198,10 @@ def reduce_coordinator(events: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _grant_seq(event: dict[str, Any], payload: dict[str, Any] | None = None) -> int:
-    """The grantor-local monotonic ``payload.grant_seq`` (default 0) -- the secondary sort key that
+    """The grantor-local monotonic ``payload.grant_seq`` (default 0), the secondary sort key that
     orders same-``(scope, epoch)`` grants so a renew (grant_seq+1) wins over its predecessor."""
     if payload is None:
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
     try:
         value = payload.get("grant_seq")
         return int(value) if value is not None else 0
@@ -213,7 +213,7 @@ def reduce_lease(events: list[dict[str, Any]], *, now: str | None = None) -> dic
     """Per-scope_key lease projection (MAX-EPOCH-WINS + grant_seq + expiry).
 
     For each scope_key the winner is the top ``lease/granted`` ranked by
-    ``(epoch, grant_seq, created_at, id)`` -- grant_seq (``payload.grant_seq``, default 0) is the
+    ``(epoch, grant_seq, created_at, id)``, grant_seq (``payload.grant_seq``, default 0) is the
     grantor-local monotonic secondary key so a renew re-granting at the SAME epoch with grant_seq+1 wins.
     The holder is ``payload.holder`` when present (the appender is the grantor, granting on behalf of a
     holder node), else the event's ``node_id``.
@@ -221,7 +221,7 @@ def reduce_lease(events: list[dict[str, Any]], *, now: str | None = None) -> dic
     State resolution is grant_seq-aware so a NEW grant at the SAME epoch after a release/expiry takes the
     scope cleanly (expiry releases): a release/revoke/expired at ``(scope, epoch)`` frees the winning
     grant only when the released grant_seq >= the winner's grant_seq. A release-side event carrying NO
-    ``payload.grant_seq`` frees ANY grant at that epoch (a sentinel high seq -- the M9 shape). Otherwise,
+    ``payload.grant_seq`` frees ANY grant at that epoch (a sentinel high seq). Otherwise,
     when ``now`` (ISO str) is given and the grant carries a ``payload.expires_at`` with ``now >
     expires_at``, the state is ``expired`` (holder None); else ``held``. Expiry is a pure clock function,
     so both replicas reduce identically for the same ``now``.
@@ -230,7 +230,7 @@ def reduce_lease(events: list[dict[str, Any]], *, now: str | None = None) -> dic
     id}}``."""
     canonical = _canonical(events)
     # (scope_key, epoch) -> highest released grant_seq (a release without grant_seq => sentinel that
-    # frees any grant at that epoch, matching the M9 shape). A grant at (scope, epoch, seq) is freed only
+    # frees any grant at that epoch). A grant at (scope, epoch, seq) is freed only
     # when released_up_to[(scope, epoch)] >= seq.
     _RELEASE_ALL = 1 << 62
     released_up_to: dict[tuple[str, int], int] = {}
@@ -241,7 +241,7 @@ def reduce_lease(events: list[dict[str, Any]], *, now: str | None = None) -> dic
             scope = event.get("scope_key")
             if scope is None:
                 continue
-            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            payload = carried if isinstance(carried := event.get("payload"), dict) else {}
             seq = _grant_seq(event, payload) if payload.get("grant_seq") is not None else _RELEASE_ALL
             key = (scope, _epoch(event))
             released_up_to[key] = max(released_up_to.get(key, -1), seq)
@@ -255,7 +255,7 @@ def reduce_lease(events: list[dict[str, Any]], *, now: str | None = None) -> dic
         if scope is None:
             continue
         epoch = _epoch(event)
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         grant_seq = _grant_seq(event, payload)
         key = (epoch, grant_seq, str(event.get("created_at") or ""), str(event.get("id") or ""))
         if scope not in best_key or key > best_key[scope]:
@@ -277,8 +277,8 @@ def reduce_lease(events: list[dict[str, Any]], *, now: str | None = None) -> dic
                 "expires_at": expires_at,
                 "id": event.get("id"),
             }
-            # M10b lease-mode passthrough: the grant's advisory|authoritative mode (default advisory for
-            # M9/M10a grants that carried none), so a reader can tell a CP mutex from an AP best-effort
+            # lease-mode passthrough: the grant's advisory|authoritative mode (default advisory for
+            # a grant that carries none), so a reader can tell a CP mutex from an AP best-effort
             # hint. Record-level only; the mutex enforcement lives in coordination.grant/renew_lease.
             mode = payload.get("mode")
             entry["mode"] = mode if mode in ("advisory", "authoritative") else "advisory"
@@ -287,7 +287,7 @@ def reduce_lease(events: list[dict[str, Any]], *, now: str | None = None) -> dic
 
 
 def reduce_conflicts(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """Fork / merge-conflict blocking-span projection (v8 M12, plan §B.4).
+    """Fork / merge-conflict blocking-span projection.
 
     A ``conflict/detected`` row opens a blocking span; it stays OPEN until a LATER ``conflict/resolved``
     whose ``payload.source_conflict_id`` equals its id closes it. Returns ``{open: [...], resolved_count:
@@ -296,7 +296,7 @@ def reduce_conflicts(events: list[dict[str, Any]]) -> dict[str, Any]:
 
     Deterministic under reorder/duplication like every reducer here: it folds over the canonical
     (deduped, ``(created_at, id)``-sorted) sequence, so a detected/resolved pair reduces identically
-    regardless of arrival order (a resolved seen before its detected still closes it -- membership, not
+    regardless of arrival order (a resolved seen before its detected still closes it, membership, not
     sequence, decides)."""
     canonical = _canonical(events)
     resolved_ids: set[str] = set()
@@ -310,7 +310,7 @@ def reduce_conflicts(events: list[dict[str, Any]]) -> dict[str, Any]:
             eid = event.get("id")
             if eid is None:
                 continue
-            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            payload = carried if isinstance(carried := event.get("payload"), dict) else {}
             detected[str(eid)] = {
                 "id": eid,
                 "scope_key": event.get("scope_key"),
@@ -320,7 +320,7 @@ def reduce_conflicts(events: list[dict[str, Any]]) -> dict[str, Any]:
                 "recommendation": payload.get("recommendation"),
             }
         elif marker == "resolved":
-            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            payload = carried if isinstance(carried := event.get("payload"), dict) else {}
             source = payload.get("source_conflict_id")
             resolved_count += 1
             if source is not None:
@@ -330,11 +330,11 @@ def reduce_conflicts(events: list[dict[str, Any]]) -> dict[str, Any]:
     return {"open": open_entries, "resolved_count": resolved_count}
 
 
-# Dispatch lifecycle ranking (v8 M14, plan §B.5). The state is the lifecycle-LATEST marker with
+# Dispatch lifecycle ranking. The state is the lifecycle-LATEST marker with
 # TERMINAL-WINS: once a dispatch reaches a terminal marker (completed/failed/canceled) a stray later
 # non-terminal marker (a duplicate/reordered requested/accepted) NEVER reopens it. Non-terminal markers
 # order by this lifecycle rank; a terminal marker outranks every non-terminal. Two terminals at the same
-# dispatch (should not happen -- the engine gates transitions) tiebreak by (created_at, id) like every
+# dispatch (should not happen, the engine gates transitions) tiebreak by (created_at, id) like every
 # reducer here, so the fold stays deterministic under reorder/duplication.
 _DISPATCH_RANK: dict[str, int] = {
     "requested": 0,
@@ -348,7 +348,7 @@ _DISPATCH_TERMINAL = frozenset({"completed", "failed", "canceled"})
 
 
 def reduce_dispatches(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Per-dispatch remote-dispatch projection (v8 M14, plan §B.5), keyed by ``payload.dispatch_id``.
+    """Per-dispatch remote dispatch projection, keyed by ``payload.dispatch_id``.
 
     Folds dispatch-kind events (markers requested/accepted/started/completed/failed/canceled) into one
     entry per ``dispatch_id``. The reduced ``state`` is the lifecycle-latest marker with TERMINAL-WINS:
@@ -370,10 +370,10 @@ def reduce_dispatches(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]
         if event.get("event_kind") != "dispatch":
             continue
         marker = event.get("marker")
-        rank = _DISPATCH_RANK.get(marker)
+        rank = _DISPATCH_RANK.get(marker) if isinstance(marker, str) else None
         if rank is None:
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         dispatch_id = payload.get("dispatch_id")
         if not dispatch_id:
             continue
@@ -408,7 +408,7 @@ def reduce_dispatches(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]
         key = (rank, str(event.get("created_at") or ""), str(event.get("id") or ""))
         prior = best_key.get(dispatch_id)
         # Terminal-wins: a terminal marker already recorded is never displaced by a later non-terminal,
-        # even one that sorts later by (created_at, id) -- rank is the primary key and terminal rank (3)
+        # even one that sorts later by (created_at, id), rank is the primary key and terminal rank (3)
         # tops every non-terminal, so this is already handled by the (rank, ...) comparison. The only
         # extra guard: among the SAME rank the higher (created_at, id) wins (deterministic tiebreak).
         if prior is None or key > prior:

@@ -1,0 +1,7 @@
+schema_version = 1
+default = "cpp-api"
+mandatory_rules = []
+
+[profiles]
+common = ["common"]
+"cpp-api" = ["common", "cpp"]

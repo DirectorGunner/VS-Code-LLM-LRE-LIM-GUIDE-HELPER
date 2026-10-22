@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from kaizen_components.language_text import word
 from ..session_reads_support import (
     Mapping,
     _CAPABILITY_ENGINE_ORDER,
@@ -12,9 +13,15 @@ from ..session_reads_support import (
     read_managed_ollama_models,
     shutil,
 )
-from .session_queries import (
-    _db_exists,
-)
+
+
+def _db_exists() -> bool:
+    """True when the local DB file is already present. A zero-process READ must never initialize it."""
+    from ...paths import DB_PATH
+
+    return DB_PATH.exists()
+
+
 def _offline_provider_targets(
     engines: list[dict[str, Any]],
     persisted_targets: Mapping[str, Mapping[str, Any]] | None = None,
@@ -63,16 +70,16 @@ def _offline_provider_targets(
                         if last_known else "DENIED_EXTENSION_RUNTIME_UNREGISTERED"
                     ),
                     "message": (
-                        f"{label} was detected by the last provider discovery; live window registration is pending."
-                        if last_known else f"{label} requires a live window registration."
+                        word('runtime.orchestration.answer.detected_last_provider_discovery', label=label)
+                        if last_known else word('runtime.orchestration.answer.requires_live_window_registration', label=label)
                     ),
                 },
                 "observation": {
                     "state": "unavailable",
                     "code": "DENIED_EXTENSION_RUNTIME_UNREGISTERED",
                     "message": (
-                        f"{label} was detected previously, but visible capture requires a live window registration."
-                        if last_known else f"{label} visible capture requires a live window registration."
+                        word('runtime.orchestration.answer.detected_previously_but_visible', label=label)
+                        if last_known else word('runtime.orchestration.answer.visible_capture_requires_live', label=label)
                     ),
                 },
                 "drivable": False,
@@ -87,8 +94,8 @@ def _offline_provider_targets(
                 "state": "available" if detected else "unavailable",
                 "code": "PROVIDER_CLI_DETECTED" if detected else "DENIED_CLI_UNAVAILABLE",
                 "message": (
-                    f"{label} is detected; start Agent Kaizen to drive it."
-                    if detected else f"{label} was not detected on PATH."
+                    word('runtime.orchestration.answer.detected_start_agent_drive', label=label)
+                    if detected else word('runtime.orchestration.answer.detected_path', label=label)
                 ),
             }
             if exact is None and not detected:
@@ -103,7 +110,7 @@ def _offline_provider_targets(
                 "observation": {
                     "state": "unavailable",
                     "code": "DENIED_OBSERVE_CAPTURE_UNAVAILABLE",
-                    "message": "A PATH match alone does not prove a live provider-visible capture channel.",
+                    "message": word('runtime.orchestration.answer.path_match_alone_prove'),
                 },
                 "drivable": False,
                 "auth_modes": list(source.get("auth_modes") or []),
@@ -116,7 +123,7 @@ def _offline_provider_targets(
             availability = dict(source.get("availability") or {
                 "state": "unavailable",
                 "code": "DENIED_TRANSFORMERS_RUNTIME_UNAVAILABLE",
-                "message": "No persisted Transformers model catalog is available.",
+                "message": word('runtime.orchestration.answer.persisted_transformers_model_catalog'),
             })
             drivable = bool(exact is not None and source.get("drivable") is True and models
                             and availability.get("state") == "available")
@@ -128,7 +135,7 @@ def _offline_provider_targets(
                 "availability": availability,
                 "observation": {
                     "state": "unavailable", "code": "DENIED_OBSERVE_NOT_APPLICABLE",
-                    "message": "In-process local runtimes use governed direct transport.",
+                    "message": word('runtime.orchestration.answer.process_local_runtimes_use'),
                 },
                 "drivable": drivable,
                 "auth_modes": list(source.get("auth_modes") or ["none"]),
@@ -161,14 +168,14 @@ def _offline_provider_targets(
                     if pointer is not None else "DENIED_LOCAL_RUNTIME_NOT_MANAGED"
                 ),
                 "message": (
-                    f"{label} is selected; start the runtime if needed, then Discover providers."
-                    if pointer is not None else f"No DEVROOT-managed {label} runtime is selected."
+                    word('runtime.orchestration.answer.selected_start_runtime_needed', label=label)
+                    if pointer is not None else word('runtime.orchestration.answer.devroot_managed_runtime_selected', label=label)
                 ),
             },
             "observation": {
                 "state": "unavailable",
                 "code": "DENIED_OBSERVE_NOT_APPLICABLE",
-                "message": "Local runtimes use governed direct transport.",
+                "message": word('runtime.orchestration.answer.local_runtimes_use_governed'),
             },
             "drivable": False,
             "auth_modes": list(source.get("auth_modes") or ["none"]),
@@ -177,26 +184,26 @@ def _offline_provider_targets(
         })
     return targets
 def _validate_workspace_root(workspace_root: Any) -> dict[str, Any] | None:
-    """C9 shape: a nonempty bounded ``workspace_root`` string is required. ``None`` means valid."""
+    """Capability read shape: a nonempty bounded ``workspace_root`` string is required. ``None`` means valid."""
     if not isinstance(workspace_root, str) or not workspace_root.strip() or len(workspace_root) > 4096 or "\x00" in workspace_root:
         return {
             "status": "DENIED",
             "code": "DENIED_CAPABILITY_WORKSPACE_ROOT",
-            "required_action": "provide --workspace-root as a bounded nonempty absolute path",
+            "required_action": word('runtime.orchestration.required_action.name_workspace_root_bounded'),
         }
     return None
 def capability_snapshot_read(args: dict[str, Any]) -> dict[str, Any]:
     """Return the persisted capability catalog in the ``session/capabilities`` wire shape from a pure DB read
-    (C9, zero processes; ARC-039 / ARC-023).
+    (zero processes; EXT-237 / EXT-209).
 
-    Contract: the SAME wire shape the loopback ``session/capabilities`` handler serves --
-    ``{"status": "OK", "engines": [...], "workspace_targeting": {...}}`` -- so the extension hydrates the
+    Contract: the SAME wire shape the loopback ``session/capabilities`` handler serves,
+    ``{"status": "OK", "engines": [...], "workspace_targeting": {...}}``, so the extension hydrates the
     composer identically from the daemon or from this daemon-less read after any reinstall/reload. Engines are
     ordered ``local_llm, codex, claude`` (the daemon hydration order) and each carries its recorded
-    ``probed_at`` so the UIX-035 age label and UIX-022 welcome hydration work from either source. Only engines
-    with a persisted snapshot are emitted -- no pending/placeholder rows are invented here (there is no daemon
+    ``probed_at`` so the age label and welcome hydration work from either source. Only engines
+    with a persisted snapshot are emitted, no pending/placeholder rows are invented here (there is no daemon
     to probe them), and NO engine is marked available-for-send beyond what the snapshot recorded (truthful
-    availability, UIX-034; Send still requires the live engine path). The workspace-root key is casing-normalized
+    availability, EXT-219; Send still requires the live engine path). The workspace-root key is casing-normalized
     (a ``d:\\`` activation finds a ``D:\\``-probed row). A missing DB file, or a workspace with no snapshot yet,
     yields an OK response with an empty ``engines`` list WITHOUT initializing a DB (a zero-process read must not
     create one). Inputs: ``args`` (``{workspace_root}``). Output: the capabilities response dict, or the
@@ -220,11 +227,11 @@ def capability_snapshot_read(args: dict[str, Any]) -> dict[str, Any]:
         }
     try:
         persisted = capability_snapshots.read_snapshots(str(workspace_root))
-    except Exception:  # noqa: BLE001 -- a record-plane fault surfaces a mapped error, never a raw traceback
+    except Exception:  # noqa: BLE001 (a record-plane fault surfaces a mapped error, never a raw traceback)
         return {
             "status": "ERROR",
             "code": "ERROR_CAPABILITY_SNAPSHOT_READ",
-            "required_action": "run K1 integrity before relying on the persisted capability snapshot",
+            "required_action": word('runtime.orchestration.required_action.run_verify_database_check'),
         }
     target_entry = persisted.get(capability_snapshots.PROVIDER_TARGET_SNAPSHOT_ID)
     target_snapshot = target_entry.get("snapshot") if isinstance(target_entry, Mapping) else None
@@ -232,7 +239,9 @@ def capability_snapshot_read(args: dict[str, Any]) -> dict[str, Any]:
     engines: list[dict[str, Any]] = []
     for engine_id in _CAPABILITY_ENGINE_ORDER:
         entry = persisted.get(engine_id)
-        snapshot = entry.get("snapshot") if isinstance(entry, Mapping) else None
+        if not isinstance(entry, Mapping):
+            continue
+        snapshot = entry.get("snapshot")
         if not isinstance(snapshot, Mapping):
             continue
         descriptor = dict(snapshot)

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..supervisor_core import (
     Mapping,
     _BufferedRecorder,
@@ -10,8 +13,15 @@ from ..supervisor_core import (
     secrets,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.session_drive_support import WriterClaimBinding
+    from kaizen_components.orchestration import policy
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorVendorPreflightPart:
+
+class SupervisorVendorPreflightPart(SupervisorShared):
     def _probe_ollama_models(self) -> tuple[list[dict[str, Any]], list[str], str]:
         """Compatibility seam for the strict bounded Ollama catalog parser."""
 
@@ -20,7 +30,7 @@ class SupervisorVendorPreflightPart:
             if binding is None:
                 raise ValueError("Ollama binding unavailable")
             return self._probe_local_platform_models(binding), [], "available"
-        except Exception:  # noqa: BLE001 -- callers receive only stable redacted capability state
+        except Exception:  # noqa: BLE001 (callers receive only stable redacted capability state)
             return [], ["Ollama model catalog is not currently available."], "unavailable"
 
     def _vendor_preflight(
@@ -82,7 +92,7 @@ class SupervisorVendorPreflightPart:
                     raise _VendorPreflightRefused({
                         "status": "DENIED", "code": "DENIED_PROFILE_MISMATCH", "field": key,
                         "requested": effective.get(key), "effective": resolved.get(key),
-                        "required_action": "start a new conversation with the vendor-effective profile",
+                        "required_action": word('runtime.orchestration.supervision.required_action.start_new_conversation_vendor'),
                     })
             for key, requested in (("model", requested_model),
                                    ("reasoning_effort", requested_reasoning_effort)):
@@ -90,12 +100,12 @@ class SupervisorVendorPreflightPart:
                     raise _VendorPreflightRefused({
                         "status": "DENIED", "code": "DENIED_PROFILE_MISMATCH", "field": key,
                         "requested": requested, "effective": resolved.get(key),
-                        "required_action": "start a new conversation with the vendor-effective profile",
+                        "required_action": word('runtime.orchestration.supervision.required_action.start_new_conversation_vendor'),
                     })
             return {"status": "OK", "adapter": adapter, "recorder": recorder, "effective": resolved}
         except _VendorPreflightRefused as refused:
             denial = refused.response
-        except Exception as error:  # noqa: BLE001 -- known adapter errors expose a structured payload
+        except Exception as error:  # noqa: BLE001 (known adapter errors expose a structured payload)
             payload_fn = getattr(error, "payload", None)
             if callable(payload_fn):
                 value = payload_fn()
@@ -113,7 +123,7 @@ class SupervisorVendorPreflightPart:
         denial["engine"] = engine
         return denial
 
-    # --- H0 driven-session ops (§app-server: the daemon DRIVES a local-LLM turn under the ledger) -----
+    # --- driven-session ops (the daemon DRIVES a local-LLM turn under the ledger) ---------------------
 
     def _resolve_provider_target(
         self,
@@ -128,7 +138,7 @@ class SupervisorVendorPreflightPart:
                 or provider_target_id != provider_target_id.strip():
             return None, {
                 "status": "DENIED", "code": "DENIED_PROVIDER_TARGET_INVALID",
-                "required_action": "provider_target_id must be one exact id from session/capabilities",
+                "required_action": word('runtime.orchestration.supervision.required_action.provider_target_id_exact'),
             }
         with self._capabilities_lock:
             engines = copy.deepcopy(self._capabilities or [])
@@ -140,7 +150,7 @@ class SupervisorVendorPreflightPart:
             return None, {
                 "status": "DENIED", "code": "DENIED_PROVIDER_TARGET_MISMATCH",
                 "provider_target_id": provider_target_id, "engine": engine,
-                "required_action": "select a provider target whose engine_id matches the requested engine",
+                "required_action": word('runtime.orchestration.supervision.required_action.select_provider_target_engine'),
             }
         if target.get("drivable") is not True:
             observation = target.get("observation")
@@ -148,7 +158,7 @@ class SupervisorVendorPreflightPart:
                 return None, {
                     "status": "DENIED", "code": "DENIED_PROVIDER_OBSERVE_ONLY",
                     "provider_target_id": provider_target_id,
-                    "required_action": "arm Observe for this surface and prompt in the provider UI",
+                    "required_action": word('runtime.orchestration.supervision.required_action.arm_observe_surface_prompt'),
                 }
             availability = target.get("availability")
             return None, {
@@ -158,7 +168,7 @@ class SupervisorVendorPreflightPart:
                     if isinstance(availability, Mapping) else "DENIED_PROVIDER_TARGET_UNAVAILABLE"
                 ),
                 "provider_target_id": provider_target_id,
-                "required_action": "refresh capabilities and select one available provider target",
+                "required_action": word('runtime.orchestration.supervision.required_action.refresh_capabilities_select_available'),
             }
         return target, None
 
@@ -174,7 +184,7 @@ class SupervisorVendorPreflightPart:
         if resume_lock is None:
             return {
                 "status": "DENIED", "code": "DENIED_SESSION_IDENTITY_MISMATCH",
-                "required_action": "refresh conversation history and select its latest driven run",
+                "required_action": word('runtime.orchestration.supervision.required_action.refresh_conversation_history_select'),
             }
         with resume_lock:
             return self._handle_session_start_admitted(args, continuation)
@@ -188,14 +198,15 @@ class SupervisorVendorPreflightPart:
         if not isinstance(value, Mapping) or set(value) != {"session_id", "agent_run_id"}:
             return None, {
                 "status": "DENIED", "code": "DENIED_CONTINUATION_INVALID", "field": "continuation",
-                "required_action": "continuation must contain only exact session_id and agent_run_id strings",
+                "required_action": word('runtime.orchestration.supervision.required_action.continuation_contain_exact_session'),
             }
         session_id = value.get("session_id")
         agent_run_id = value.get("agent_run_id")
-        if any(not isinstance(item, str) or not item or item != item.strip() for item in (session_id, agent_run_id)):
+        if not isinstance(session_id, str) or not isinstance(agent_run_id, str) \
+                or any(not item or item != item.strip() for item in (session_id, agent_run_id)):
             return None, {
                 "status": "DENIED", "code": "DENIED_CONTINUATION_INVALID", "field": "continuation",
-                "required_action": "continuation identifiers must be non-empty exact strings",
+                "required_action": word('runtime.orchestration.supervision.required_action.continuation_identifiers_non_empty'),
             }
         return {"session_id": session_id, "agent_run_id": agent_run_id}, None
 

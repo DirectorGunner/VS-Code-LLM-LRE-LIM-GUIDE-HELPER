@@ -1,0 +1,179 @@
+# `kaizen_components/savmi/catalogue`
+
+[Up: `kaizen_components/savmi`](../savmi.md) · [Codebase wiki](../../CODEBASE_WIKI.md)
+
+The SAVMI word catalogue serves text from each feature's languages/&lt;language>/.
+
+## Files
+
+- `__init__.py`: The SAVMI word catalogue serves text from each feature's languages/&lt;language>/.
+- `campaign_formats.py`: Explicit formatted consumers in the campaign message namespace.
+- `core_formats.py`: Explicit formatted consumers in the core message namespace, one module per key family.
+- `core_formats_area.py`: Explicit formatted consumers under the area.* message keys.
+- `core_formats_family.py`: Explicit formatted consumers under the family.* message keys.
+- `core_formats_field.py`: Explicit formatted consumers under the field.* message keys.
+- `core_formats_flag.py`: Explicit formatted consumers under the flag.* message keys.
+- `core_formats_graph.py`: Explicit formatted consumers under the graph.* message keys.
+- `core_formats_manage.py`: Explicit formatted consumers under the core.manage.* message keys, one module per key family.
+- `core_formats_manage_backend_messages.py`: Explicit formatted consumers under the core.manage.backend_messages.* message keys.
+- `core_formats_manage_bootstrap_messages.py`: Explicit formatted consumers under the core.manage.bootstrap_messages.* message keys.
+- `core_formats_manage_capability_store.py`: Explicit formatted consumers under the core.manage.capability_store.* message keys.
+- `core_formats_manage_catalog.py`: Explicit formatted consumers under the core.manage.catalog.* message keys.
+- `core_formats_manage_comfy.py`: Explicit formatted consumers under the core.manage.comfy.* message keys.
+- `core_formats_manage_generation_messages.py`: Explicit formatted consumers under the core.manage.generation_messages.* message keys.
+- `core_formats_manage_integrity_messages.py`: Explicit formatted consumers under the core.manage.integrity_messages.* message keys.
+- `core_formats_manage_machine_messages.py`: Explicit formatted consumers under the core.manage.machine_messages.* message keys.
+- `core_formats_manage_monitor_messages.py`: Explicit formatted consumers under the core.manage.monitor_messages.* message keys.
+- `core_formats_manage_projection_messages.py`: Explicit formatted consumers under the core.manage.projection_messages.* message keys.
+- `core_formats_manage_publication_messages.py`: Explicit formatted consumers under the core.manage.publication_messages.* message keys.
+- `core_formats_manage_restore.py`: Explicit formatted consumers under the core.manage.restore.* message keys.
+- `core_formats_manage_restore_display.py`: Explicit formatted consumers under the core.manage.restore_display.* message keys.
+- `core_formats_manage_skills.py`: Explicit formatted consumers under the core.manage.skills.* message keys.
+- `core_formats_manage_source_messages.py`: Explicit formatted consumers under the core.manage.source_messages.* message keys.
+- `core_formats_manage_source_workflow.py`: Explicit formatted consumers under the core.manage.source_workflow.* message keys.
+- `core_formats_manage_vector_build.py`: Explicit formatted consumers under the core.manage.vector_build.* message keys.
+- `core_formats_manage_vector_funnel.py`: Explicit formatted consumers under the core.manage.vector_funnel.* message keys.
+- `core_formats_runtime.py`: Explicit formatted consumers under the runtime.* message keys.
+- `core_formats_savmi.py`: Explicit formatted consumers under the core.savmi.* message keys.
+- `core_formats_scope.py`: Explicit formatted consumers under the core.scope.* message keys.
+- `core_formats_shared_residual.py`: Explicit formatted consumers under the core.shared_residual.* message keys.
+- `core_formats_verb.py`: Explicit formatted consumers under the verb.* message keys.
+- `core_formats_verify.py`: Explicit formatted consumers under the core.verify.* message keys.
+- `owners.py`: Explicit feature owners of replaceable language data.
+- `pack_check.py`: The language pack check, run only when the packs or what they are checked against change.
+- `runtime_formats.py`: Explicit formatted consumers in the runtime message namespace, one module per key family.
+- `runtime_formats_adapt.py`: Explicit formatted consumers under the runtime.adapt.* runtime message keys.
+- `runtime_formats_answer.py`: Explicit formatted consumers under the runtime.&lt;feature>.answer.* runtime message keys.
+- `runtime_formats_daemon.py`: Explicit formatted consumers under the daemon.* runtime message keys.
+- `runtime_formats_discovery.py`: Explicit formatted consumers under the discovery.* runtime message keys.
+- `runtime_formats_flag.py`: Explicit formatted consumers under the flag.* runtime message keys.
+- `runtime_formats_guard.py`: Explicit formatted consumers under the guard.* runtime message keys.
+- `runtime_formats_improve.py`: Explicit formatted consumers under the runtime.improve.* runtime message keys.
+- `runtime_formats_lane.py`: Explicit formatted consumers under the runtime.lane.* runtime message keys.
+- `runtime_formats_launcher.py`: Explicit formatted consumers under the launcher.* runtime message keys.
+- `runtime_formats_manage.py`: Explicit formatted consumers under the runtime.manage.* runtime message keys.
+- `runtime_formats_neutral.py`: Explicit formatted consumers under the runtime.neutral.* runtime message keys.
+- `runtime_formats_recovery.py`: Explicit formatted consumers under the recovery.* runtime message keys.
+- `runtime_formats_required_action.py`: Explicit formatted consumers under the runtime.&lt;feature>.required_action.* runtime message keys.
+- `runtime_formats_rollback.py`: Explicit formatted consumers under the rollback.* runtime message keys.
+- `runtime_formats_savmi.py`: Explicit formatted consumers under the runtime.savmi.* runtime message keys.
+- `runtime_formats_scope.py`: Explicit formatted consumers under the runtime.scope.* runtime message keys.
+- `runtime_formats_template.py`: Explicit formatted consumers under the template.* runtime message keys.
+- `runtime_formats_verify.py`: Explicit formatted consumers under the runtime.verify.* runtime message keys.
+- `shared_formats.py`: Explicit formatted consumers outside the core, runtime, and campaign format modules, one module per key family.
+- `shared_formats_area.py`: Explicit formatted consumers under the area.* message keys.
+- `shared_formats_campaign.py`: Explicit formatted consumers under the campaign.* message keys.
+- `shared_formats_choice.py`: Explicit formatted consumers under the choice.* message keys.
+- `shared_formats_core.py`: Explicit formatted consumers under the core.* message keys.
+- `shared_formats_daemon.py`: Explicit formatted consumers under the daemon.* message keys.
+- `shared_formats_delegation.py`: Explicit formatted consumers under the delegation.* message keys.
+- `shared_formats_deny.py`: Explicit formatted consumers under the deny.* message keys.
+- `shared_formats_doc.py`: Explicit formatted consumers under the doc.* message keys.
+- `shared_formats_engine.py`: Explicit formatted consumers under the engine.* message keys.
+- `shared_formats_error.py`: Explicit formatted consumers under the error.* message keys.
+- `shared_formats_evidence.py`: Explicit formatted consumers under the evidence.* message keys.
+- `shared_formats_example.py`: Explicit formatted consumers under the example.* message keys.
+- `shared_formats_family.py`: Explicit formatted consumers under the family.* message keys.
+- `shared_formats_field.py`: Explicit formatted consumers under the field.* message keys.
+- `shared_formats_flag.py`: Explicit formatted consumers under the flag.* message keys.
+- `shared_formats_help.py`: Explicit formatted consumers under the help.* message keys.
+- `shared_formats_lab.py`: Explicit formatted consumers under the lab.* message keys.
+- `shared_formats_language_map.py`: Explicit formatted consumers under the language_map.* message keys.
+- `shared_formats_operation.py`: Explicit formatted consumers under the operation.* message keys.
+- `shared_formats_prompt.py`: Explicit formatted consumers under the prompt.* message keys.
+- `shared_formats_provider.py`: Explicit formatted consumers under the provider.* message keys.
+- `shared_formats_reference.py`: Explicit formatted consumers under the reference.* message keys.
+- `shared_formats_reprose.py`: Explicit formatted consumers under the reprose.* message keys.
+- `shared_formats_runtime.py`: Explicit formatted consumers under the runtime.* message keys.
+- `shared_formats_template.py`: Explicit formatted consumers under the template.* message keys.
+- `shared_formats_unanswered.py`: Explicit formatted consumers under the unanswered.* message keys.
+- `shared_formats_verb.py`: Explicit formatted consumers under the verb.* message keys.
+- `validation.py`: Pure catalogue admission and token matching, independent of loading and rendering.
+
+## Command areas whose handler reaches this folder
+
+- [`kaizen.py adapt annotation`](../../../CLI/ADAPT/annotation/CLI_ADAPT_annotation.md)
+- [`kaizen.py adapt blocker`](../../../CLI/ADAPT/blocker/CLI_ADAPT_blocker.md)
+- [`kaizen.py adapt delegation`](../../../CLI/ADAPT/delegation/CLI_ADAPT_delegation.md)
+- [`kaizen.py adapt goal`](../../../CLI/ADAPT/goal/CLI_ADAPT_goal.md)
+- [`kaizen.py adapt gotcha`](../../../CLI/ADAPT/gotcha/CLI_ADAPT_gotcha.md)
+- [`kaizen.py adapt learning`](../../../CLI/ADAPT/learning/CLI_ADAPT_learning.md)
+- [`kaizen.py adapt plan`](../../../CLI/ADAPT/plan/CLI_ADAPT_plan.md)
+- [`kaizen.py adapt program`](../../../CLI/ADAPT/program/CLI_ADAPT_program.md)
+- [`kaizen.py adapt research`](../../../CLI/ADAPT/research/CLI_ADAPT_research.md)
+- [`kaizen.py adapt situation`](../../../CLI/ADAPT/situation/CLI_ADAPT_situation.md)
+- [`kaizen.py adapt source`](../../../CLI/ADAPT/source/CLI_ADAPT_source.md)
+- [`kaizen.py adapt task`](../../../CLI/ADAPT/task/CLI_ADAPT_task.md)
+- [`kaizen.py improve annotation`](../../../CLI/IMPROVE/annotation/CLI_IMPROVE_annotation.md)
+- [`kaizen.py improve blocker_eval`](../../../CLI/IMPROVE/blocker_eval/CLI_IMPROVE_blocker_eval.md)
+- [`kaizen.py improve lab`](../../../CLI/IMPROVE/lab/CLI_IMPROVE_lab.md)
+- [`kaizen.py improve lab_case`](../../../CLI/IMPROVE/lab_case/CLI_IMPROVE_lab_case.md)
+- [`kaizen.py improve retrospective`](../../../CLI/IMPROVE/retrospective/CLI_IMPROVE_retrospective.md)
+- [`kaizen.py manage annotation`](../../../CLI/MANAGE/annotation/CLI_MANAGE_annotation.md)
+- [`kaizen.py manage bootstrap`](../../../CLI/MANAGE/bootstrap/CLI_MANAGE_bootstrap.md)
+- [`kaizen.py manage cli`](../../../CLI/MANAGE/cli/CLI_MANAGE_cli.md)
+- [`kaizen.py manage configuration`](../../../CLI/MANAGE/configuration/CLI_MANAGE_configuration.md)
+- [`kaizen.py manage database`](../../../CLI/MANAGE/database/CLI_MANAGE_database.md)
+- [`kaizen.py manage definitions`](../../../CLI/MANAGE/definitions/CLI_MANAGE_definitions.md)
+- [`kaizen.py manage engines`](../../../CLI/MANAGE/engines/CLI_MANAGE_engines.md)
+- [`kaizen.py manage evidence`](../../../CLI/MANAGE/evidence/CLI_MANAGE_evidence.md)
+- [`kaizen.py manage fleet`](../../../CLI/MANAGE/fleet/CLI_MANAGE_fleet.md)
+- [`kaizen.py manage gotcha`](../../../CLI/MANAGE/gotcha/CLI_MANAGE_gotcha.md)
+- [`kaizen.py manage graph`](../../../CLI/MANAGE/graph/CLI_MANAGE_graph.md)
+- [`kaizen.py manage gui`](../../../CLI/MANAGE/gui/CLI_MANAGE_gui.md)
+- [`kaizen.py manage harness`](../../../CLI/MANAGE/harness/CLI_MANAGE_harness.md)
+- [`kaizen.py manage intake`](../../../CLI/MANAGE/intake/CLI_MANAGE_intake.md)
+- [`kaizen.py manage kaizen_session`](../../../CLI/MANAGE/kaizen_session/CLI_MANAGE_kaizen_session.md)
+- [`kaizen.py manage languages`](../../../CLI/MANAGE/languages/CLI_MANAGE_languages.md)
+- [`kaizen.py manage model`](../../../CLI/MANAGE/model/CLI_MANAGE_model.md)
+- [`kaizen.py manage profile`](../../../CLI/MANAGE/profile/CLI_MANAGE_profile.md)
+- [`kaizen.py manage projects`](../../../CLI/MANAGE/projects/CLI_MANAGE_projects.md)
+- [`kaizen.py manage provider_session`](../../../CLI/MANAGE/provider_session/CLI_MANAGE_provider_session.md)
+- [`kaizen.py manage report`](../../../CLI/MANAGE/report/CLI_MANAGE_report.md)
+- [`kaizen.py manage rules`](../../../CLI/MANAGE/rules/CLI_MANAGE_rules.md)
+- [`kaizen.py manage runtime`](../../../CLI/MANAGE/runtime/CLI_MANAGE_runtime.md)
+- [`kaizen.py manage skills`](../../../CLI/MANAGE/skills/CLI_MANAGE_skills.md)
+- [`kaizen.py manage vector`](../../../CLI/MANAGE/vector/CLI_MANAGE_vector.md)
+- [`kaizen.py manage workflow`](../../../CLI/MANAGE/workflow/CLI_MANAGE_workflow.md)
+- [`kaizen.py scope annotation`](../../../CLI/SCOPE/annotation/CLI_SCOPE_annotation.md)
+- [`kaizen.py scope answer`](../../../CLI/SCOPE/answer/CLI_SCOPE_answer.md)
+- [`kaizen.py scope goal`](../../../CLI/SCOPE/goal/CLI_SCOPE_goal.md)
+- [`kaizen.py scope plan`](../../../CLI/SCOPE/plan/CLI_SCOPE_plan.md)
+- [`kaizen.py scope program`](../../../CLI/SCOPE/program/CLI_SCOPE_program.md)
+- [`kaizen.py scope question`](../../../CLI/SCOPE/question/CLI_SCOPE_question.md)
+- [`kaizen.py scope research`](../../../CLI/SCOPE/research/CLI_SCOPE_research.md)
+- [`kaizen.py scope source`](../../../CLI/SCOPE/source/CLI_SCOPE_source.md)
+- [`kaizen.py scope task`](../../../CLI/SCOPE/task/CLI_SCOPE_task.md)
+- [`kaizen.py verify annotation`](../../../CLI/VERIFY/annotation/CLI_VERIFY_annotation.md)
+- [`kaizen.py verify audit`](../../../CLI/VERIFY/audit/CLI_VERIFY_audit.md)
+- [`kaizen.py verify configuration`](../../../CLI/VERIFY/configuration/CLI_VERIFY_configuration.md)
+- [`kaizen.py verify database`](../../../CLI/VERIFY/database/CLI_VERIFY_database.md)
+- [`kaizen.py verify delegation`](../../../CLI/VERIFY/delegation/CLI_VERIFY_delegation.md)
+- [`kaizen.py verify learned`](../../../CLI/VERIFY/learned/CLI_VERIFY_learned.md)
+- [`kaizen.py verify research`](../../../CLI/VERIFY/research/CLI_VERIFY_research.md)
+- [`kaizen.py verify skill`](../../../CLI/VERIFY/skill/CLI_VERIFY_skill.md)
+- [`kaizen.py verify source`](../../../CLI/VERIFY/source/CLI_VERIFY_source.md)
+- [`kaizen.py verify test`](../../../CLI/VERIFY/test/CLI_VERIFY_test.md)
+
+## Calls into other folders, as caller and callee pairs
+
+- [`kaizen_components`](../../kaizen_components.md): 6
+- [`kaizen_components/savmi`](../savmi.md): 2
+
+## Calls from other folders, as caller and callee pairs
+
+- [`tests/records`](../../tests/records.md): 890
+- [`kaizen_components/savmi`](../savmi.md): 63
+- [`kaizen_components/manage`](../manage.md): 56
+- [`kaizen_components/orchestration`](../orchestration.md): 20
+- [`kaizen_components`](../../kaizen_components.md): 18
+- [`kaizen_components/scope`](../scope.md): 14
+- [`kaizen_components/reprose_engine/campaign`](../reprose_engine/campaign.md): 13
+- [`setup`](../../setup.md): 13
+- [`kaizen_components/improve`](../improve.md): 8
+- [`tests/reprose`](../../tests/reprose.md): 8
+- [`kaizen_components/adapt`](../adapt.md): 3
+- [`kaizen_components/verify`](../verify.md): 3
+- [`tests`](../../tests.md): 2
+- [`kaizen_components/reprose_engine/conformance`](../reprose_engine/conformance.md): 1
+- [`kaizen_components/reprose_engine/controllers`](../reprose_engine/controllers.md): 1

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
+
 from .turn_launch import RECEIPT_CONFLICT_CODES
 from . import vendor_runtime
 
@@ -12,32 +17,28 @@ from ..supervisor_core import (
     TURN_TERMINAL,
     _LOOPBACK_RESPONSE_BUDGET,
     _SESSION_ID_MAX_BYTES,
-    agent_runs,
     build_session_list,
-    json,
     normalize_engine,
     session_receipts,
     threading,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorSessionCommandsPart:
+
+class SupervisorSessionCommandsPart(SupervisorShared):
     def _not_live_session_denial(self, agent_run_id: str) -> dict[str, Any]:
-        if self._conversation_run_controller(agent_run_id) == "observed":
-            return {"status": "DENIED", "code": "DENIED_OBSERVED_SESSION_READ_ONLY",
-                    "agent_run_id": agent_run_id,
-                    "required_action": "observed provider runs support session/list and session/events only"}
-        state = self._safe_reduce(agent_run_id)
-        if state is not None and state.get("terminal"):
-            return {"status": "DENIED", "code": "DENIED_SESSION_TERMINAL",
-                    "agent_run_id": agent_run_id, "turn_state": TURN_TERMINAL,
-                    "required_action": "start a new conversation"}
+        # Liveness truth is the in-process registry; a run identity not
+        # registered here has no live conversation on this daemon.
         return {"status": "DENIED", "code": "DENIED_AGENT_RUN_NOT_DRIVEN",
                 "agent_run_id": agent_run_id,
-                "required_action": "start the conversation with session/start on this daemon"}
+                "required_action": word('daemon.session_remedy.not_live')}
 
     def _handle_session_turn(self, args: dict[str, Any]) -> dict[str, Any]:
-        # UIX-035: bracket the deterministic driven-turn steps under scope turn:<agent_run_id> so the
+        # Bracket the deterministic driven-turn steps under scope turn:<agent_run_id> so the
         # composer status strip shows every backend action for the selected model as it happens. The
         # scope carries the caller-supplied run id (bounded/sanitized upstream by loopback framing);
         # an invalid id is denied below but its envelope-validation step still records truthfully.
@@ -50,32 +51,34 @@ class SupervisorSessionCommandsPart:
         self._stage_finish(run_scope, "envelope", envelope_started, "OK")
         agent_run_id = str(args["agent_run_id"])
         run_scope = f"turn:{agent_run_id}"
-        # ARC-068 replay pre-check: a settled receipt short-circuits before anything is reserved,
+        # Replay pre-check: a settled receipt short-circuits before anything is reserved,
         # materialized, or staged. This is an optimisation for the observable case (a client that lost
-        # the response and resubmitted), never the guarantee -- exactly-once is enforced inside the
+        # the response and resubmitted), never the guarantee, exactly-once is enforced inside the
         # claim transaction that commits with the user chat_message.
         client_request_id = args.get("client_request_id")
-        if client_request_id:
+        requested_session_id = args.get("session_id")
+        if client_request_id and isinstance(requested_session_id, str) and requested_session_id:
             replay = session_receipts.replay_outcome(
                 str(client_request_id),
-                session_receipts.turn_request_sha256(agent_run_id, str(args["prompt"])),
+                session_receipts.turn_request_sha256(requested_session_id, str(args["prompt"])),
             )
             if replay is not None:
                 if replay.get("status") == "DENIED":
                     return replay
-                return {"status": "OK", "replayed": True, "agent_run_id": replay["agent_run_id"],
-                        "session_id": replay["session_id"],
+                return {"status": "OK", "replayed": True,
+                        "session_id": replay["session_id"], "turn_id": replay["turn_id"],
+                        "model_execution_id": replay["model_execution_id"],
                         "client_request_id": client_request_id,
                         "receipt_state": replay["state"],
                         **({"code": replay["response_code"]} if replay.get("response_code") else {})}
         session = self._get_driven(agent_run_id)
         if session is None:
             # Conversation continuation: a run this daemon does not hold live may be the latest leg of
-            # a restart-orphaned conversation -- rehydrate it as a NEW linked T5 under the same C1.
+            # a restart-orphaned conversation, rehydrate it as a NEW linked run under the same session.
             resume_lock = self._resume_lock_for_run(agent_run_id)
             if resume_lock is None:
                 return self._not_live_session_denial(agent_run_id)
-            # The second caller waits through the first caller's latest-check, new T5 creation, and live
+            # The second caller waits through the first caller's latest-check, new run creation, and live
             # registration. Its own re-check then sees an older leg and cannot fork the conversation.
             with resume_lock:
                 resumed = self._resume_driven_conversation(
@@ -86,7 +89,7 @@ class SupervisorSessionCommandsPart:
             return self._not_live_session_denial(agent_run_id)
         if (args.get("attachments") or args.get("context_refs")) and session.policy_snapshot is None:
             return {"status": "DENIED", "code": "DENIED_CONTEXT_POLICY",
-                    "required_action": "restart the conversation with a valid frozen policy snapshot"}
+                    "required_action": word('daemon.session_remedy.snapshot_required')}
         reservation, request_claim, reservation_denial = self._reserve_driven_turn(session)
         if reservation_denial is not None:
             return reservation_denial
@@ -98,11 +101,11 @@ class SupervisorSessionCommandsPart:
                 scope_id=session.session_id, args=args,
                 image_enabled=session.image_attachments, context_enabled=session.governed_context,
             )
-        except Exception:  # noqa: BLE001 -- pre-launch artifact faults restore the reserved turn
+        except Exception:  # noqa: BLE001 (pre-launch artifact faults restore the reserved turn)
             self._stage_finish(run_scope, "context", context_started, "DENIED_CONTEXT_INVALID")
             return self._cancel_reserved_turn(session, reservation, request_claim, {
                 "status": "DENIED", "code": "DENIED_CONTEXT_INVALID",
-                "required_action": "retry without invalid attachment or context references",
+                "required_action": word('daemon.session_remedy.context_retry'),
             })
         if artifact_denial is not None:
             self._stage_finish(run_scope, "context", context_started, artifact_denial.get("code"))
@@ -111,7 +114,7 @@ class SupervisorSessionCommandsPart:
             self._stage_finish(run_scope, "context", context_started, "DENIED_CONTEXT_INVALID")
             return self._cancel_reserved_turn(session, reservation, request_claim, {
                 "status": "DENIED", "code": "DENIED_CONTEXT_INVALID",
-                "required_action": "retry without invalid attachment or context references",
+                "required_action": word('daemon.session_remedy.context_retry'),
             })
         self._stage_finish(run_scope, "context", context_started, "OK")
         try:
@@ -123,19 +126,21 @@ class SupervisorSessionCommandsPart:
             launched_code = str(launched.get("code") or "")
             if launched_code in RECEIPT_CONFLICT_CODES:
                 # A racer owns this receipt. Settling it here would terminalize THEIR claim, which is
-                # the one live effect -- settle only a receipt this request actually claimed.
+                # the one live effect, settle only a receipt this request actually claimed.
                 return launched
             session_receipts.settle(
                 client_request_id,
                 state="accepted" if launched.get("status") == "OK" else "terminal",
-                session_id=session.session_id, agent_run_id=agent_run_id,
+                session_id=session.session_id,
+                turn_id=launched.get("turn_id"),
+                model_execution_id=launched.get("model_execution_id"),
                 response_code="OK" if launched.get("status") == "OK" else (launched_code or "DENIED_TURN"),
             )
             return launched
-        except Exception as error:  # noqa: BLE001 -- an accepted turn cannot leave a dangling run
+        except Exception as error:  # noqa: BLE001 (an accepted turn cannot leave a dangling run)
             session_receipts.settle(
                 client_request_id, state="terminal", session_id=session.session_id,
-                agent_run_id=agent_run_id, response_code="ERROR_SESSION_TURN",
+                response_code="ERROR_SESSION_TURN",
             )
             self.log(f"driven turn launch failed ({agent_run_id}): {type(error).__name__}")
             session.mark_terminal()
@@ -157,7 +162,7 @@ class SupervisorSessionCommandsPart:
                 }
             return {"status": "ERROR", "code": "ERROR_SESSION_TURN", "agent_run_id": agent_run_id,
                     "turn_state": TURN_TERMINAL,
-                    "required_action": "the accepted turn failed to launch; start a new conversation"}
+                    "required_action": word('daemon.session_remedy.turn_failed')}
 
     def _handle_session_close(self, args: dict[str, Any]) -> dict[str, Any]:
         denial = self.validate_close_request(args)
@@ -171,11 +176,11 @@ class SupervisorSessionCommandsPart:
         if refusal is not None:
             return {"status": "DENIED", "code": refusal, "agent_run_id": agent_run_id,
                     "turn_state": session.turn_state,
-                    "required_action": "interrupt or kill the active turn before closing"}
+                    "required_action": word('daemon.session_remedy.close_busy', interrupt=word('daemon.session.interrupt'), kill=word('daemon.session.kill'))}
         closed: Any = None
         try:
             closed = session.adapter.close()
-        except Exception as error:  # noqa: BLE001 -- kill below is the final proof attempt
+        except Exception as error:  # noqa: BLE001 (kill below is the final proof attempt)
             self.log(f"driven close failed ({agent_run_id}): {type(error).__name__}")
         close_acknowledged = (
             isinstance(closed, Mapping) and closed.get("status") == "OK" and closed.get("closed") is True
@@ -203,7 +208,7 @@ class SupervisorSessionCommandsPart:
             }, termination_proven=True)
             return {"status": "ERROR", "code": "ERROR_SESSION_CLOSE", "agent_run_id": agent_run_id,
                     "closed": False, "killed": killed, "terminal": True, "turn_state": TURN_TERMINAL,
-                    "required_action": "adapter close failed; start a new conversation"}
+                    "required_action": word('daemon.session_remedy.close_failed')}
         with session.lock:
             result = session.result.as_dict() if session.result is not None else {"status": "OK"}
         self._finalize_driven(agent_run_id, "success", result, termination_proven=True)
@@ -213,8 +218,8 @@ class SupervisorSessionCommandsPart:
     def _handle_session_govern(self, args: dict[str, Any]) -> dict[str, Any]:
         """Route one governed SAVMI action (start|status|close) to the deterministic record layer.
 
-        The engine, not the model, writes the W1 scope record, the per-turn W2 ledger rows, and the
-        Q2 go/no-go (D-v7-04). Free chat carries no binding and is untouched by every branch here.
+        The engine, not the model, writes the task scope record, the per-turn task ledger rows, and the
+        verification go/no-go. Free chat carries no binding and is untouched by every branch here.
         """
         from ..governed_mode import govern_close, govern_start, govern_status
 
@@ -226,7 +231,7 @@ class SupervisorSessionCommandsPart:
         if action == "close":
             return govern_close(args, get_driven=self._get_driven)
         return {"status": "DENIED", "code": "DENIED_GOVERNED_FIELDS",
-                "required_action": "provide action start|status|close"}
+                "required_action": word('runtime.orchestration.supervision.required_action.provide_action_start_status')}
 
     def _handle_session_rating(self, args: dict[str, Any]) -> dict[str, Any]:
         """Atomically set or clear one durable thread's owner review."""
@@ -234,7 +239,7 @@ class SupervisorSessionCommandsPart:
         if not isinstance(args, Mapping) or set(args) != {"session_id", "rating"}:
             return {
                 "status": "DENIED", "code": "DENIED_SESSION_RATING_FIELDS_REQUIRED",
-                "required_action": "provide exactly session_id and rating",
+                "required_action": word('runtime.orchestration.supervision.required_action.provide_exactly_session_id_rating'),
             }
         session_id = args.get("session_id")
         try:
@@ -245,30 +250,30 @@ class SupervisorSessionCommandsPart:
                 or session_id_bytes > _SESSION_ID_MAX_BYTES:
             return {
                 "status": "DENIED", "code": "DENIED_SESSION_RATING_SESSION_INVALID",
-                "required_action": f"session_id must be a non-empty string at most {_SESSION_ID_MAX_BYTES} UTF-8 bytes",
+                "required_action": word('runtime.orchestration.supervision.required_action.session_id_non_empty', max_bytes=_SESSION_ID_MAX_BYTES),
             }
         rating = args.get("rating")
         if rating is not None and rating not in ("poor", "acceptable", "excellent"):
             return {
                 "status": "DENIED", "code": "DENIED_SESSION_RATING_INVALID",
-                "required_action": "rating must be poor|acceptable|excellent|null",
+                "required_action": word('runtime.orchestration.supervision.required_action.rating_poor_acceptable_excellent'),
             }
 
         from ... import db
 
         def mutate(conn: Any, _attempt: int) -> dict[str, Any]:
             if conn.execute(
-                "SELECT 1 FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,)
+                "SELECT 1 FROM kaizen_agent_sessions WHERE id = ?", (session_id,)
             ).fetchone() is None:
                 raise KaizenDenied(
                     "DENIED_SESSION_NOT_FOUND",
-                    {"session_id": session_id, "required_action": "select an existing durable thread"},
+                    {"session_id": session_id, "required_action": word('runtime.orchestration.supervision.required_action.select_existing_durable_thread')},
                     exit_code=1,
                 )
             rating_updated_at = db.now() if rating is not None else None
             conn.execute(
-                "UPDATE agent_sessions SET user_rating = ?, user_rating_updated_at = ? "
-                "WHERE id = ? AND is_test = 0",
+                "UPDATE kaizen_agent_sessions SET user_rating = ?, user_rating_updated_at = ? "
+                "WHERE id = ?",
                 (rating, rating_updated_at, session_id),
             )
             return {
@@ -280,11 +285,11 @@ class SupervisorSessionCommandsPart:
             return db.write_tx(mutate)
         except KaizenDenied as denied:
             return denied.payload()
-        except Exception as error:  # noqa: BLE001 -- database uncertainty must fail closed
+        except Exception as error:  # noqa: BLE001 (database uncertainty must fail closed)
             self.log(f"session rating persistence failed: {type(error).__name__}")
             return {
                 "status": "ERROR", "code": "ERROR_SESSION_RATING_PERSISTENCE",
-                "required_action": "restore database health before retrying the rating change",
+                "required_action": word('runtime.orchestration.supervision.required_action.restore_database_health_retrying_rating'),
             }
 
     def _handle_session_prune(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -293,7 +298,7 @@ class SupervisorSessionCommandsPart:
         if not isinstance(args, Mapping) or set(args) != {"session_id"}:
             return {
                 "status": "DENIED", "code": "DENIED_SESSION_PRUNE_FIELDS_REQUIRED",
-                "required_action": "provide exactly session_id",
+                "required_action": word('runtime.orchestration.supervision.required_action.provide_exactly_session_id'),
             }
         session_id = args.get("session_id")
         try:
@@ -304,7 +309,7 @@ class SupervisorSessionCommandsPart:
                 or session_id_bytes > _SESSION_ID_MAX_BYTES:
             return {
                 "status": "DENIED", "code": "DENIED_SESSION_PRUNE_SESSION_INVALID",
-                "required_action": f"session_id must be a trimmed non-empty string at most {_SESSION_ID_MAX_BYTES} UTF-8 bytes",
+                "required_action": word('runtime.orchestration.supervision.required_action.session_id_trimmed_non', max_bytes=_SESSION_ID_MAX_BYTES),
             }
 
         with self._resume_locks_guard:
@@ -333,85 +338,45 @@ class SupervisorSessionCommandsPart:
             return {
                 "status": "DENIED", "code": "DENIED_SESSION_PRUNE_ACTIVE",
                 "session_id": session_id, "agent_run_ids": live_run_ids,
-                "required_action": "close the live conversation before pruning it",
+                "required_action": word('runtime.orchestration.supervision.required_action.close_live_conversation_pruning'),
             }
 
         from ... import db
+        from ...session_attachment_operations import prune_session_attachments_conn
 
+        # The closure is the typed session records plus the attachment links pruned
+        # above the loop.
         delete_steps: tuple[tuple[str, str, tuple[Any, ...]], ...] = (
-            (
-                "eval_scores",
-                "is_test = 0 AND trace_event_id IN ("
-                "SELECT id FROM trace_events WHERE session_id = ? AND is_test = 0)",
-                (session_id,),
-            ),
-            ("trace_events", "session_id = ? AND is_test = 0", (session_id,)),
-            (
-                "provider_io_entries",
-                "agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0) "
-                "OR created_event_id IN (SELECT e.id FROM agent_events e JOIN agent_runs r "
-                "ON r.id = e.agent_run_id WHERE r.session_id = ? AND r.is_test = 0) "
-                "OR projected_event_id IN (SELECT e.id FROM agent_events e JOIN agent_runs r "
-                "ON r.id = e.agent_run_id WHERE r.session_id = ? AND r.is_test = 0)",
-                (session_id, session_id, session_id),
-            ),
-            (
-                "model_io_entries",
-                "agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0) "
-                "OR created_event_id IN (SELECT e.id FROM agent_events e JOIN agent_runs r "
-                "ON r.id = e.agent_run_id WHERE r.session_id = ? AND r.is_test = 0)",
-                (session_id, session_id),
-            ),
-            (
-                "agent_events",
-                "agent_run_id IN (SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0)",
-                (session_id,),
-            ),
-            ("agent_runs", "session_id = ? AND is_test = 0", (session_id,)),
-            ("user_instructions", "session_id = ? AND is_test = 0", (session_id,)),
-            ("goals", "session_id = ? AND is_test = 0", (session_id,)),
-            ("approval_requests", "session_id = ? AND is_test = 0", (session_id,)),
-            # ARC-068 receipts are part of the conversation's ownership closure: a receipt outliving
-            # its pruned session would replay durable identifiers that no longer resolve.
-            ("session_request_receipts", "session_id = ? AND is_test = 0", (session_id,)),
-            ("agent_sessions", "id = ? AND is_test = 0", (session_id,)),
+            ("user_instructions", "session_id = ?", (session_id,)),
+            ("approval_requests", "session_id = ?", (session_id,)),
+            # Receipts are part of the conversation's ownership closure: a receipt outliving
+            # its pruned session would replay durable identifiers that no longer resolve. Only the
+            # session-plane rows of the unified receipt table are deletable (storage trigger).
+            ("operation_receipt",
+             "session_id = ? AND operation IN ('session/start','session/turn')",
+             (session_id,)),
+            ("kaizen_agent_sessions", "id = ?", (session_id,)),
         )
 
         def mutate(conn: Any, _attempt: int) -> dict[str, Any]:
             session = conn.execute(
-                "SELECT 1 FROM agent_sessions WHERE id = ? AND is_test = 0", (session_id,),
+                "SELECT 1 FROM kaizen_agent_sessions WHERE id = ?", (session_id,),
             ).fetchone()
             if session is None:
                 raise KaizenDenied(
                     "DENIED_SESSION_NOT_FOUND",
-                    {"session_id": session_id, "required_action": "select an existing durable thread"},
+                    {"session_id": session_id, "required_action": word('runtime.orchestration.supervision.required_action.select_existing_durable_thread')},
                     exit_code=1,
                 )
-            run_ids = [
-                str(row[0]) for row in conn.execute(
-                    "SELECT id FROM agent_runs WHERE session_id = ? AND is_test = 0 ORDER BY created_at, id",
-                    (session_id,),
-                ).fetchall()
-            ]
-            nonterminal = [
-                run_id for run_id in run_ids
-                if not agent_runs.reduce_run_conn(conn, run_id).get("terminal")
-            ]
-            if nonterminal:
-                raise KaizenDenied(
-                    "DENIED_SESSION_PRUNE_ACTIVE",
-                    {
-                        "session_id": session_id, "agent_run_ids": nonterminal,
-                        "required_action": "finish or close every conversation run before pruning",
-                    },
-                    exit_code=2,
-                )
-
-            deleted: dict[str, int] = {}
+            # Run liveness has exactly one authority, the in-memory driven
+            # registry checked before admission.
+            # Session attachments are provenance links, never ownership. Remove them before the session
+            # envelope while preserving every durable goal, plan, task, execution, and GLLD revision.
+            deleted: dict[str, int] = prune_session_attachments_conn(conn, session_id)
             for table, predicate, params in delete_steps:
                 row = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {predicate}", params).fetchone()
                 deleted[table] = int(row[0] if row else 0)
-            if deleted["agent_sessions"] != 1:
+            if deleted["kaizen_agent_sessions"] != 1:
                 raise RuntimeError("session prune ownership changed during transaction")
             for table, predicate, params in delete_steps:
                 conn.execute(f"DELETE FROM {table} WHERE {predicate}", params)
@@ -426,11 +391,11 @@ class SupervisorSessionCommandsPart:
             result = db.write_tx(mutate)
         except KaizenDenied as denied:
             return denied.payload()
-        except Exception as error:  # noqa: BLE001 -- any uncertainty rolls back the complete closure
+        except Exception as error:  # noqa: BLE001 (any uncertainty rolls back the complete closure)
             self.log(f"session prune persistence failed: {type(error).__name__}")
             return {
                 "status": "ERROR", "code": "ERROR_SESSION_PRUNE_PERSISTENCE",
-                "required_action": "restore database health before retrying conversation pruning",
+                "required_action": word('runtime.orchestration.supervision.required_action.restore_database_health_retrying'),
             }
         return result
 
@@ -438,14 +403,21 @@ class SupervisorSessionCommandsPart:
         """List conversations with batched runs/events/snippets and bounded incremental encoding.
 
         Delegates the row-shape projection to :func:`history_service.build_session_list` (the single source
-        the C7 zero-process CLI read also uses) so the loopback and CLI JSON row shapes stay byte-identical;
+        the zero-process CLI session read also uses) so the loopback and CLI JSON row shapes stay byte-identical;
         this method only supplies live driven state and the supervisor-owned helpers/constants.
         """
         from ... import db
 
         with self._driven_lock:
-            live_turn_states = {run_id: session.turn_state for run_id, session in self._driven.items()}
+            # Contract: live state keys by SESSION id, with the in-process
+            # run id supplied separately so live conversations stay addressable.
+            live_turn_states = {
+                session.session_id: session.turn_state for session in self._driven.values()
+            }
             live_session_ids = {session.session_id for session in self._driven.values()}
+            live_run_id_by_session = {
+                session.session_id: run_id for run_id, session in self._driven.items()
+            }
         return build_session_list(
             db,
             args,
@@ -455,28 +427,27 @@ class SupervisorSessionCommandsPart:
             profile_event_max_turns=self._profile_event_max_turns,
             normalize_engine=normalize_engine,
             response_budget=_LOOPBACK_RESPONSE_BUDGET,
+            live_run_id_by_session=live_run_id_by_session,
         )
 
-    def _handle_session_digest(self, args: dict[str, Any]) -> dict[str, Any]:
-        """R0 session digest reused verbatim over loopback (ARC-012 reuse-only: a pure read that
-        never ensures or spawns anything; the CLI R0 read stays the byte-identical fallback)."""
-        from types import SimpleNamespace
-
+    def _handle_harness_status(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Harness status reused verbatim over loopback (reuse-only: a pure read that never
+        ensures or spawns anything; the CLI `manage harness status` read stays the byte-identical
+        fallback)."""
         from kaizen_components.denials import KaizenDenied
-        from kaizen_components.reports import session_digest
+        from kaizen_components.manage.harness_status import harness_status
 
         try:
-            return session_digest(SimpleNamespace(limit=args.get("limit")))
+            return harness_status(tuple(args.get("expand") or ()))
         except KaizenDenied as denied:
             return denied.payload()
 
     def _handle_session_timeline(self, args: dict[str, Any]) -> dict[str, Any]:
-        """C5 session timeline reused verbatim over loopback (ARC-012 reuse-only read; the CLI C5
-        read stays the byte-identical fallback)."""
+        """Serve one session plus its direct and derived provenance links over loopback. Read-only."""
         from types import SimpleNamespace
 
         from kaizen_components.denials import KaizenDenied
-        from kaizen_components.session_records import session_timeline
+        from kaizen_components.session_record_store.records_and_timeline import session_timeline
 
         try:
             return session_timeline(SimpleNamespace(session_id=args.get("session_id")))
@@ -487,7 +458,7 @@ class SupervisorSessionCommandsPart:
     def _response_bytes(payload: Mapping[str, Any]) -> int:
         """Match loopback's ensure-ASCII JSON-Lines encoding, including its trailing newline."""
 
-        return len((json.dumps(payload, ensure_ascii=True) + "\n").encode("utf-8"))
+        return len((json_text(payload) + "\n").encode("utf-8"))
 
     def _session_has_live_leg(self, session_id: str) -> bool:
         with self._driven_lock:
@@ -496,10 +467,10 @@ class SupervisorSessionCommandsPart:
     def _vendor_runtime_base(self) -> Path:
         """The one directory every vendor runtime root lives directly inside."""
 
-        return (self.repo_root / "AI" / "runtime" / "orchestration" / "runtime" / "vendor-driving").resolve()
+        return (self.repo_root / "runtime" / "orchestration" / "runtime" / "vendor-driving").resolve()
 
     def _new_vendor_runtime(self, engine: str) -> tuple[Path, dict[str, str]]:
-        """Create one D-workspace-only vendor home/temp root for preflight and real children."""
+        """Create one workspace-only vendor home/temp root for preflight and real children."""
 
         return vendor_runtime.new_vendor_runtime(self._vendor_runtime_base(), engine)
 
@@ -517,7 +488,7 @@ class SupervisorSessionCommandsPart:
     def _vendor_runtime_key(self, adapter: Any) -> str | None:
         """The BOUNDED leaf name of one adapter's vendor runtime, never its absolute path.
 
-        ARC-068 bars an absolute path from a request record and ``assert_redacted`` would not catch a
+        A request record carries no absolute path and ``assert_redacted`` would not catch a
         ``D:\\dev`` one, so the intent stores this leaf and reconstructs the base at recovery time.
         A root that is not a direct child of the base is reported as no key at all rather than as a
         name that would later resolve somewhere else.

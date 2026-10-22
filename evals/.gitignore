@@ -1,1 +1,2 @@
-model-candidates.json
+*
+!.gitignore

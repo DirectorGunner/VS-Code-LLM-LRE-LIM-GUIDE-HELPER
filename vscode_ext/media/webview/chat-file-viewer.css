@@ -1,0 +1,174 @@
+.context-open {
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.context-open:hover,
+.context-open:focus-visible {
+  color: var(--vscode-textLink-activeForeground);
+  text-decoration: underline;
+}
+
+.context-open:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.file-viewer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 24px;
+  background: var(--vscode-editor-background);
+}
+
+.file-viewer-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 960px;
+  min-height: 0;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--radius);
+  background: var(--vscode-editor-background);
+  overflow: hidden;
+}
+
+.file-viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.file-viewer-title {
+  margin: 0;
+  font-size: 0.95em;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-viewer-error {
+  padding: 8px 12px;
+  color: var(--vscode-inputValidation-errorForeground, var(--vscode-errorForeground));
+  background: var(--vscode-inputValidation-errorBackground);
+  border-bottom: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-panel-border));
+}
+
+.file-viewer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.file-viewer-raw {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.file-viewer-raw-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-viewer-status {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+}
+
+.file-viewer-edit,
+.file-viewer-source {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editor-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--radius);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: var(--vscode-editor-font-size, 13px);
+  /* Non-destructive word wrap, on by default: pre-wrap is visual only; no characters are ever
+     inserted, so Save writes the exact bytes loaded. Long unbroken tokens wrap rather than scroll. */
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow: auto;
+  resize: none;
+}
+
+.file-viewer-edit:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.file-viewer .html-preview {
+  width: 100%;
+  min-height: 320px;
+  border: 0;
+  background: var(--vscode-editor-background);
+}
+
+/* Must override component display:flex/grid/inline-flex so the native hidden state always wins. */
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 620px) {
+  .transcript {
+    padding: 12px;
+  }
+
+  .composer {
+    padding: 8px;
+  }
+
+  .composer-control-row {
+    align-items: center;
+  }
+
+  .composer-picker > summary {
+    max-width: 100%;
+  }
+
+  .composer-picker-active {
+    max-width: 10ch;
+  }
+
+  .composer-secondary-row {
+    gap: 4px;
+  }
+
+  .message[data-role="user"] {
+    max-width: 92%;
+  }
+}
+
+.file-viewer-preview-notice {
+  margin: 0 0 8px;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.85em;
+}
+
+/* ```mermaid fences upgraded in place to inline SVG figures in the Markdown view (UIX-078). */
+.file-viewer-rendered .md-mermaid-diagram {
+  margin: 0 0 12px;
+  text-align: center;
+}
+
+.file-viewer-rendered .md-mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}

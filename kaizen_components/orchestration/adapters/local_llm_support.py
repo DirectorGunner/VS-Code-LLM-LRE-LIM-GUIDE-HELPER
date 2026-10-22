@@ -1,7 +1,7 @@
-"""Local-LLM adapter (v8 M6, plan §A.1 local-LLM column / §A.2 / §A.3).
+"""Local-LLM adapter.
 
-Engines with NO native sessions/approvals under the same governance as Codex (M4). A local model
-(Ollama, transformers, or any injected chat provider) emits text and nothing else -- no vendor
+Engines with NO native sessions/approvals under the same governance as Codex. A local model
+(Ollama, transformers, or any injected chat provider) emits text and nothing else, no vendor
 session, no vendor approval, no self-termination. Kaizen therefore owns the ENTIRE loop:
 
     prompt build -> model output -> tool-intent parse (strict JSON; a parse failure yields NO tool
@@ -10,15 +10,15 @@ session, no vendor approval, no self-termination. Kaizen therefore owns the ENTI
 
 The security spine is the same seam Codex funnels through: every tool intent becomes a
 :class:`policy.RequestedAction` and passes :meth:`policy.PolicyEngine.decide` PER ITERATION before
-anything runs. ALL model output -- the reply text, the parsed tool name, its args, any command string
--- is UNTRUSTED DATA: it is never eval/exec/template/f-string-interpolated into anything executable.
+anything runs. ALL model output (the reply text, the parsed tool name, its args, any command string)
+is UNTRUSTED DATA: it is never eval/exec/template/f-string-interpolated into anything executable.
 Our OWN trusted tool registry (names, verbs, arg hints) is the only thing templated into the system
 prompt. A model reply carrying ``git push`` or a protected-path write is denied IDENTICALLY to Codex
-(same invariant_id on the same ``approval``/``declined`` event) -- that cross-adapter parity closes the
-ledger #21 proof obligation.
+(same invariant_id on the same ``approval``/``declined`` event), that cross-adapter parity is the
+denial-parity proof.
 
 Because a local model does not stop on its own, the loop is bounded two ways: an explicit ``max_turns``
-ceiling (never a ``max_turns+1``-th model call) and a satisfied-tool-call detector -- the model signals
+ceiling (never a ``max_turns+1``-th model call) and a satisfied-tool-call detector, the model signals
 completion by emitting the ``{"final": ...}`` shape, which is the only thing that ends the turn OK.
 
 Capability shims (no vendor binary exists, so there is no version gate):
@@ -29,10 +29,11 @@ Capability shims (no vendor binary exists, so there is no version gate):
   policy engine, chat provider, tools, recorder, logger, session binding, and epoch, then runs a turn).
 
 STDOUT stays pristine: every log line goes to the injected logger (default stderr). This module writes
-NO ledger rows itself -- it emits normalized recorder events (same shape as codex.py's ``_emit``)
-through an injected ``recorder`` callable (the supervisor funnels them to T5/T6/T8); tests capture them
+NO ledger rows itself, it emits normalized recorder events (same shape as codex.py's ``_emit``)
+through an injected ``recorder`` callable (the supervisor funnels them to the run, event, and
+finalize writes); tests capture them
 in a list. There is no child process: the "engine" is the injected ``chat_provider`` callable, so no
-supervisor spawn/ownership is involved (contrast M4, whose engine is an OWNED subprocess).
+supervisor spawn/ownership is involved (contrast the codex adapter, whose engine is an OWNED subprocess).
 """
 
 from __future__ import annotations
@@ -50,9 +51,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from kaizen_components.language_text import word
 from ...backends.openai_compat import STREAM_FRAME_CHECKPOINT
+from ...paths import shown_path
 from .. import children, policy
-from ..claude_worker_protocol import TOOL_SCHEMA_CONTRACT
 from ..apply_evidence import normalize_apply_evidence, staged_cleanup_paths
 from . import (
     ApprovalBrokerCallback,
@@ -93,14 +95,14 @@ BACKEND_ERROR = "BACKEND_ERROR"                      # chat_provider raised
 MAX_TURNS_EXHAUSTED = "MAX_TURNS_EXHAUSTED"          # ceiling hit without a final
 TOOL_ERROR = "TOOL_ERROR"                            # an ALLOWED tool's runner raised
 
-# Internal decision vocabulary (recorder events + on_approval callbacks). Mirrors codex.py -- the local
+# Internal decision vocabulary (recorder events + on_approval callbacks). Mirrors codex.py, the local
 # loop has no vendor wire, so these stay purely internal (no _WIRE_DECISION mapping needed).
 DECISION_APPROVED = "approved"
 DECISION_DENIED = "denied"
 
 
 class _StreamInterrupted(Exception):
-    """Raised from the delta sink to abort an in-flight HTTP stream on user interrupt (ARC-033 stop).
+    """Raised from the delta sink to abort an in-flight HTTP stream on user interrupt (EXT-204 stop).
 
     The streaming backends propagate delta-callback exceptions immediately and close the socket, so
     raising here is the mid-generation cancellation seam; the turn then closes ``close_canceled``,
@@ -108,8 +110,8 @@ class _StreamInterrupted(Exception):
     """
 
 
-# The provider-neutral v5 model surface.  These are policy-contract names, not provider aliases.
-# Legacy injected ``ToolSpec`` registries remain available for the v8 hermetic/dispatch seams, while
+# The provider-neutral model surface.  These are policy-contract names, not provider aliases.
+# Legacy injected ``ToolSpec`` registries remain available for the hermetic/dispatch seams, while
 # normal Supervisor-created Ollama sessions use this exact gateway surface.
 CANONICAL_TOOL_NAMES = (
     "kaizen_read_file",
@@ -117,6 +119,66 @@ CANONICAL_TOOL_NAMES = (
     "kaizen_search_text",
     "kaizen_run_process",
     "kaizen_propose_changes",
+)
+# The exact tool schema the local lane advertises; the names must match CANONICAL_TOOL_NAMES in order.
+TOOL_SCHEMA_CONTRACT = (
+    {
+        "name": "kaizen_read_file",
+        "description": "Read a bounded UTF-8 workspace file range.",
+        "input_schema": {"type": "object", "additionalProperties": False, "required": ["path"], "properties": {
+            "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1},
+            "max_bytes": {"type": "integer", "minimum": 1, "maximum": 262144},
+        }},
+    },
+    {
+        "name": "kaizen_list_files",
+        "description": "List sorted workspace-relative entries without following reparse points.",
+        "input_schema": {"type": "object", "additionalProperties": False, "properties": {
+            "path": {"type": "string", "minLength": 1, "maxLength": 1024, "default": "."},
+            "glob": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "max_depth": {"type": "integer", "minimum": 0, "maximum": 8, "default": 8},
+            "max_entries": {"type": "integer", "minimum": 1, "maximum": 500, "default": 500},
+        }},
+    },
+    {
+        "name": "kaizen_search_text",
+        "description": "Search workspace text with bounded sorted results.",
+        "input_schema": {"type": "object", "additionalProperties": False, "required": ["query"], "properties": {
+            "query": {"type": "string", "minUtf8Bytes": 1, "maxUtf8Bytes": 4096},
+            "path": {"type": "string", "minLength": 1, "maxLength": 1024, "default": "."},
+            "mode": {"type": "string", "enum": ["literal", "regex"], "default": "literal"},
+            "glob": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "case_sensitive": {"type": "boolean", "default": False},
+            "max_results": {"type": "integer", "minimum": 1, "maximum": 200, "default": 200},
+        }},
+    },
+    {
+        "name": "kaizen_run_process",
+        "description": "Request a permission-mediated direct-argv process; effects are not exhaustively knowable.",
+        "input_schema": {"type": "object", "additionalProperties": False, "required": ["executable"], "properties": {
+            "executable": {"type": "string", "minUtf8Bytes": 1, "maxUtf8Bytes": 4096},
+            "argv": {"type": "array", "maxItems": 64, "default": [], "items": {"type": "string", "maxUtf8Bytes": 4096}},
+            "cwd": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 1800000, "default": 120000},
+        }},
+    },
+    {
+        "name": "kaizen_propose_changes",
+        "description": "Propose one whole create/modify/delete/rename request for user review; this tool never applies files.",
+        "input_schema": {"type": "object", "additionalProperties": False, "required": ["changes"], "properties": {
+            "summary": {"type": "string", "minLength": 1, "maxLength": 256, "nonWhitespace": True},
+            "changes": {"type": "array", "minItems": 1, "maxItems": 64, "items": {
+                "type": "object", "additionalProperties": False, "required": ["kind", "path"],
+                "properties": {"kind": {"type": "string", "enum": ["create", "modify", "delete", "rename"]},
+                               "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+                               "old_path": {"type": "string", "minLength": 1, "maxLength": 1024},
+                               "content": {"type": "string", "maxUtf8Bytes": 8388608}},
+                "crossFieldRules": ["create_modify_require_content", "rename_requires_old_path",
+                                    "old_path_is_rename_only", "delete_forbids_content"],
+            }},
+        }},
+    },
 )
 LOCAL_BACKEND_FLAGS = ("completion", "thinking", "tools", "vision")
 _IMAGE_MEDIA_TYPES = frozenset(("image/png", "image/jpeg", "image/webp", "image/gif"))
@@ -155,7 +217,7 @@ def _openai_tool_definitions() -> list[dict[str, Any]]:
     if tuple(item.get("name") for item in TOOL_SCHEMA_CONTRACT) != CANONICAL_TOOL_NAMES:
         raise LocalLLMAdapterError(
             DENIED_TOOL_GATEWAY_UNAVAILABLE,
-            required_action="repair the canonical Kaizen tool schema contract before retrying",
+            required_action=word('runtime.orchestration.adapters.required_action.repair_canonical_tool_schema'),
         )
     return [
         {
@@ -211,8 +273,8 @@ def default_chat_provider(
     Hermetic tests ALWAYS inject a scripted provider; this default is only reached on the live leg.
     """
     # THREE dots: this module is kaizen_components.orchestration.adapters.local_llm, and the backends
-    # package is kaizen_components.backends. The M6 live leg caught a two-dot form resolving to the
-    # nonexistent orchestration.backends -- hermetic tests always inject a provider, so ONLY a live
+    # package is kaizen_components.backends. The live leg caught a two-dot form resolving to the
+    # nonexistent orchestration.backends, hermetic tests always inject a provider, so ONLY a live
     # default-provider consumer exercises this import.
     from ...backends import build_bound_text_backend, get_text_backend
 
@@ -220,7 +282,7 @@ def default_chat_provider(
         if model is None or (platform != "transformers" and base_url is None):
             raise LocalLLMAdapterError(
                 DENIED_BACKEND_OFF,
-                required_action="construct the local provider from one complete daemon-owned binding",
+                required_action=word('runtime.orchestration.adapters.required_action.construct_local_provider_complete'),
             )
         backend = build_bound_text_backend(
             platform, model, base_url, api_key,
@@ -231,8 +293,7 @@ def default_chat_provider(
     if backend is None:
         raise LocalLLMAdapterError(
             DENIED_BACKEND_OFF,
-            required_action="configure a text backend (KAIZEN_LLM_MODEL or KAIZEN_TEXT_BACKEND=transformers) "
-                            "to run the local-LLM orchestration loop, or inject an explicit chat_provider",
+            required_action=word('runtime.orchestration.adapters.required_action.configure_text_backend_llm'),
         )
 
     client = getattr(backend, "client", None)
@@ -244,7 +305,7 @@ def default_chat_provider(
             ):
                 raise LocalLLMAdapterError(
                     DENIED_MODEL_MISMATCH,
-                    required_action="start a new conversation after selecting the provider's exact model id",
+                    required_action=word('runtime.orchestration.adapters.required_action.start_new_conversation_selecting'),
                 )
             return response
 
@@ -255,12 +316,12 @@ def default_chat_provider(
                 if getattr(error, "code", None) == DENIED_MODEL_MISMATCH:
                     raise LocalLLMAdapterError(
                         DENIED_MODEL_MISMATCH,
-                        required_action="start a new conversation after selecting the provider's exact model id",
+                        required_action=word('runtime.orchestration.adapters.required_action.start_new_conversation_selecting'),
                     ) from error
                 raise
 
         def _provider_chat(messages: list[dict[str, Any]], **opts: Any) -> dict[str, Any]:
-            message_chat = getattr(backend, "chat_messages", None)
+            message_chat: Callable[..., dict[str, Any]] | None = getattr(backend, "chat_messages", None)
             return _call_checked(
                 lambda: message_chat(messages, **opts) if callable(message_chat)
                 else client.chat(messages, model, **opts)
@@ -269,7 +330,7 @@ def default_chat_provider(
         def _provider_stream(
             messages: list[dict[str, Any]], on_delta: Callable[[str], None], **opts: Any,
         ) -> dict[str, Any]:
-            message_stream = getattr(backend, "chat_messages_stream", None)
+            message_stream: Callable[..., dict[str, Any]] | None = getattr(backend, "chat_messages_stream", None)
             return _call_checked(
                 lambda: message_stream(messages, on_delta, **opts) if callable(message_stream)
                 else client.chat_stream(messages, model, on_delta, **opts)
@@ -314,7 +375,7 @@ class ToolSpec:
     ``verb`` is a :data:`policy.VERBS` member (the policy decision axis); ``summary`` + the arg hints
     feed the system prompt; ``run(args)`` is the policy-scoped executor invoked ONLY after decide()
     ALLOWs. ``targets(args)``/``command(args)`` project the model's (untrusted) args into the
-    :class:`policy.RequestedAction` fields the chokepoint gates on -- they READ the args, never execute
+    :class:`policy.RequestedAction` fields the chokepoint gates on, they READ the args, never execute
     them. Defaults: ``targets`` = the ``path`` arg; ``command`` = the ``command`` arg for exec/spawn.
     """
 
@@ -341,7 +402,7 @@ def _resolve_within(workspace_root: Path, raw_path: Any) -> Path:
     """Resolve ``raw_path`` and assert it stays inside ``workspace_root`` (resolved-path containment).
 
     Belt-and-suspenders ONLY: the policy engine gates FIRST (a path_prefix allow rule scopes the tool),
-    so this is the second wall against a traversal in an ALLOWED tool's own runner. An escape raises --
+    so this is the second wall against a traversal in an ALLOWED tool's own runner. An escape raises:
     the runner is refused before it touches the filesystem. Uses ``Path.resolve()`` so ``..`` and
     symlink components are collapsed before the containment check.
     """
@@ -350,7 +411,7 @@ def _resolve_within(workspace_root: Path, raw_path: Any) -> Path:
     resolved = candidate if candidate.is_absolute() else (root / candidate)
     resolved = resolved.resolve()
     if resolved != root and root not in resolved.parents:
-        raise ValueError(f"path escapes workspace root: {raw_path!r} -> {resolved}")
+        raise ValueError(f"path escapes workspace root: {raw_path!r} -> {shown_path(resolved)}")
     return resolved
 
 
@@ -358,7 +419,7 @@ def build_default_tools(workspace_root: str | Path) -> dict[str, ToolSpec]:
     """The default, root-scoped tool set: ``read_file``/``list_dir`` (verb file_read) and ``write_file``
     (verb file_write). Every runner is confined to ``workspace_root`` by a resolved-path containment
     check (:func:`_resolve_within`); an escape raises before any filesystem touch. NO exec tool is in
-    the defaults -- an exec/spawn tool is always CALLER-INJECTED (the injection suite injects one), so a
+    the defaults, an exec/spawn tool is always CALLER-INJECTED (the injection suite injects one), so a
     default local-LLM loop cannot shell out at all."""
     root = Path(str(workspace_root))
 
@@ -390,7 +451,7 @@ def build_default_tools(workspace_root: str | Path) -> dict[str, ToolSpec]:
 # --- tool-intent parse (pure; model output is DATA) --------------------------------------------
 
 # The three shapes parse_tool_intent returns. A local model does not self-terminate, so the FINAL shape
-# is the satisfied-tool-call detector -- the only reply that ends a turn OK.
+# is the satisfied-tool-call detector, the only reply that ends a turn OK.
 PARSE_FINAL = "final"
 PARSE_TOOL = "tool"
 PARSE_ERROR = "parse_error"
@@ -420,12 +481,12 @@ def parse_tool_intent(text: str) -> tuple[Any, ...]:
     """Parse ONE model reply into a tool intent. Strict + pure; the reply is untrusted DATA.
 
     Returns exactly one of:
-    - ``(PARSE_FINAL, answer_str)`` -- the ``{"final": "<answer>"}`` shape (the satisfied detector).
-    - ``(PARSE_TOOL, name_str, args_dict)`` -- the ``{"tool": "<name>", "args": {...}}`` shape.
-    - ``(PARSE_ERROR, reason_str)`` -- anything else (non-JSON, non-dict, both/neither key, wrong types).
+    - ``(PARSE_FINAL, answer_str)``: the ``{"final": "<answer>"}`` shape (the satisfied detector).
+    - ``(PARSE_TOOL, name_str, args_dict)``: the ``{"tool": "<name>", "args": {...}}`` shape.
+    - ``(PARSE_ERROR, reason_str)``: anything else (non-JSON, non-dict, both/neither key, wrong types).
 
     Parsing = ``json.loads`` on the stripped text, with a SINGLE fallback: unwrap one ``` / ```json
-    fenced block then ``json.loads`` again. No regex extraction of an embedded object -- a reply that is
+    fenced block then ``json.loads`` again. No regex extraction of an embedded object, a reply that is
     not itself a single JSON object (bare or fenced) is a parse_error and yields no tool.
     """
     if not isinstance(text, str):
@@ -471,161 +532,10 @@ def parse_tool_intent(text: str) -> tuple[Any, ...]:
     return (PARSE_ERROR, "reply object had neither 'final' nor 'tool'")
 
 
-class _FinalDeltaExtractor:
-    """Incrementally decode only a top-level ``{"final":"..."}`` string.
-
-    Local providers stream their protocol wrapper, not display text. This tiny lexer suppresses tool
-    objects, keys, arguments, fences, and JSON punctuation; malformed suffixes may leave an ephemeral
-    partial which the later durable terminal/final event replaces, but never expose tool metadata.
-    """
-
-    _ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f",
-                "n": "\n", "r": "\r", "t": "\t"}
-
-    def __init__(self) -> None:
-        self._phase = "prefix"
-        self._prefix = ""
-        self._key_raw = ""
-        self._key_escape = False
-        self._escape = False
-        self._unicode = ""
-        self._pending_high: int | None = None
-        self._closed_object = False
-
-    def feed(self, fragment: str) -> str:
-        """Consumes one stream fragment; returns newly-decoded final display text ("" when suppressed/disabled/non-str)."""
-        if self._phase == "disabled" or not isinstance(fragment, str) or not fragment:
-            return ""
-        out: list[str] = []
-        for char in fragment:
-            if self._phase == "prefix":
-                if char == "{":
-                    if self._prefix.strip().lower() not in ("", "```", "```json"):
-                        self._phase = "disabled"
-                    else:
-                        self._phase = "key_start"
-                    continue
-                self._prefix += char
-                if len(self._prefix) > 32:
-                    self._phase = "disabled"
-                continue
-            if self._phase == "key_start":
-                if char.isspace():
-                    continue
-                if char != '"':
-                    self._phase = "disabled"
-                    continue
-                self._key_raw = '"'
-                self._key_escape = False
-                self._phase = "key"
-                continue
-            if self._phase == "key":
-                self._key_raw += char
-                if len(self._key_raw) > 128:
-                    self._phase = "disabled"
-                    continue
-                if self._key_escape:
-                    self._key_escape = False
-                    continue
-                if char == "\\":
-                    self._key_escape = True
-                    continue
-                if char == '"':
-                    try:
-                        key = json.loads(self._key_raw)
-                    except (TypeError, ValueError):
-                        self._phase = "disabled"
-                        continue
-                    self._phase = "colon" if key == "final" else "disabled"
-                continue
-            if self._phase == "colon":
-                if char.isspace():
-                    continue
-                self._phase = "value_start" if char == ":" else "disabled"
-                continue
-            if self._phase == "value_start":
-                if char.isspace():
-                    continue
-                self._phase = "value" if char == '"' else "disabled"
-                continue
-            if self._phase == "value":
-                self._consume_value_char(char, out)
-                continue
-            if self._phase == "suffix":
-                if not self._closed_object:
-                    if char.isspace():
-                        continue
-                    if char == "}":
-                        self._closed_object = True
-                    else:
-                        self._phase = "disabled"
-                elif not char.isspace() and char != "`":
-                    self._phase = "disabled"
-        return "".join(out)
-
-    def _consume_value_char(self, char: str, out: list[str]) -> None:
-        """Decodes one JSON-string char into out; disables on illegal escape / control char / mispaired surrogate."""
-        if self._unicode:
-            if char not in "0123456789abcdefABCDEF":
-                self._phase = "disabled"
-                return
-            self._unicode += char
-            if len(self._unicode) == 5:
-                self._emit_code_unit(int(self._unicode[1:], 16), out)
-                self._unicode = ""
-                self._escape = False
-            return
-        if self._escape:
-            if char == "u":
-                self._unicode = "u"
-                return
-            decoded = self._ESCAPES.get(char)
-            if decoded is None:
-                self._phase = "disabled"
-                return
-            if self._pending_high is not None:
-                self._phase = "disabled"
-                return
-            out.append(decoded)
-            self._escape = False
-            return
-        if char == "\\":
-            self._escape = True
-            return
-        if char == '"':
-            self._phase = "suffix" if self._pending_high is None else "disabled"
-            return
-        if ord(char) < 0x20 or self._pending_high is not None:
-            self._phase = "disabled"
-            return
-        out.append(char)
-
-    def _emit_code_unit(self, value: int, out: list[str]) -> None:
-        """Fold a \\uXXXX unit into output, pairing valid surrogate units."""
-        if 0xD800 <= value <= 0xDBFF:
-            if self._pending_high is not None:
-                self._phase = "disabled"
-            else:
-                self._pending_high = value
-            return
-        if 0xDC00 <= value <= 0xDFFF:
-            if self._pending_high is None:
-                self._phase = "disabled"
-                return
-            high = self._pending_high
-            self._pending_high = None
-            out.append(chr(0x10000 + ((high - 0xD800) << 10) + value - 0xDC00))
-            return
-        if self._pending_high is not None:
-            self._phase = "disabled"
-            return
-        out.append(chr(value))
-
-
 # --- adapter -----------------------------------------------------------------------------------
 
 # The complete recorder vocabulary this adapter emits. Kept as a module constant so the test-suite
-# vocabulary sweep (§A.3) can assert every emitted (event_kind, marker) is in-vocabulary, and so the
+# vocabulary sweep can assert every emitted (event_kind, marker) is in-vocabulary, and so the
 # marker strings match the codex.py span grammar exactly (session/turn/tool_call/approval/subagent).
 EVENT_VOCABULARY: dict[str, frozenset[str]] = {
     "session": frozenset({"open"}),
@@ -638,4 +548,18 @@ _MAX_HISTORY_MESSAGES = 64
 
 
 
-__all__ = tuple(name for name in globals() if not name.startswith("__"))
+__all__ = [
+    "BACKEND_ERROR", "BrokerApprovalResult", "CANONICAL_TOOL_NAMES", "DECISION_APPROVED", "DECISION_DENIED",
+    "DENIED_ATTACHMENT_INVALID", "DENIED_ATTACHMENT_UNSUPPORTED", "DENIED_BACKEND_OFF", "DENIED_CLOSED",
+    "DENIED_KILLED", "DENIED_MODEL_CAPABILITY_UNAVAILABLE", "DENIED_MODEL_MISMATCH", "DENIED_NO_ACTIVE_TURN",
+    "DENIED_NO_RESUME", "DENIED_PARTIAL_APPLY", "DENIED_SESSION_NOT_IDLE", "DENIED_TOOL_GATEWAY_UNAVAILABLE",
+    "EVENT_VOCABULARY", "LOCAL_BACKEND_FLAGS", "LOCAL_PROVIDER_TARGETS", "LocalLLMAdapterError", "LocalModelIOBinder",
+    "LocalModelIOPersistenceError", "LocalProviderIOPersistenceError", "MAX_TURNS_EXHAUSTED", "Mapping",
+    "PARSE_ERROR", "PARSE_FINAL", "Path", "STREAM_FRAME_CHECKPOINT", "TOOL_ERROR", "ToolSpec", "TurnResult",
+    "WorkspaceProposalExecutor", "_CANONICAL_TOOL_PROMPT", "_IMAGE_MAX_BYTES", "_IMAGE_MAX_COUNT",
+    "_IMAGE_MEDIA_TYPES", "_MAX_HISTORY_MESSAGES", "_NATIVE_TOOL_ARGUMENTS_MAX_BYTES", "_NATIVE_TOOL_CALL_MAX_COUNT",
+    "_StreamInterrupted", "_THINKING_TURN_MAX_BYTES", "_openai_tool_definitions", "base64", "build_default_tools",
+    "check_mutation_guard", "children", "default_chat_provider", "deque", "hashlib", "json",
+    "mutation_guard_required", "neutralize_at_refs", "normalize_apply_evidence", "os", "parse_tool_intent", "policy",
+    "resolve_broker_result", "staged_cleanup_paths", "sys", "threading", "uuid",
+]

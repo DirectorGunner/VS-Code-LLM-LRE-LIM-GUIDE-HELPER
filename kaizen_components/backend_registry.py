@@ -1,17 +1,20 @@
-"""B8 backend registry (v8 M13, plan §C.3): productionize remote model endpoints.
+"""Backend registry: remote model endpoints.
 
 Normalizes remote model endpoints into the ``backend_endpoints`` table (relational > JSON blob) and
 routes lane traffic to them with a circuit-breaker failover engine. Environment variables remain the
 zero-config single-endpoint path: an EMPTY registry means :func:`resolve_endpoint` returns ``None`` and
-every caller falls back to the env-var backend UNCHANGED -- this module adds capability, it never
+every caller falls back to the env-var backend UNCHANGED, this module adds capability, it never
 changes default behavior.
 
-CLI (``B8 --action add|list|probe|remove``):
-- ``add``     -- register an endpoint from ``--payload-json {base_url, lanes[], model, priority?, node_id?}``.
-- ``list``    -- list endpoints ordered (priority, created_at); ``--limit`` caps the rows.
-- ``probe``   -- health/capability probe every enabled endpoint (or ``--id`` one) via the SHIPPED
-                 backend ``probe()`` shape; UPDATE health + last_probe; NEVER raises on a dead endpoint.
-- ``remove``  -- ``--id`` hard-delete (registry rows are config, not history).
+Leaves (``manage model``):
+- ``register``: :func:`add_endpoint` registers an endpoint from
+                  ``{base_url, lanes[], model, priority?, node_id?, summary?}``.
+- ``search``: :func:`list_endpoints` lists endpoints ordered (priority, created_at).
+- ``return``: :func:`endpoint_record` reads one endpoint by id.
+- ``probe``: :func:`probe_endpoints` health/capability probes every enabled endpoint (or one by
+                  id) via the SHIPPED backend ``probe()`` shape and answers the model ids each lists at
+                  GET <base_url>/models; UPDATE health + last_probe; NEVER raises on a dead endpoint.
+- ``purge``: :func:`remove_endpoint` hard-deletes one by id (registry rows are config, not history).
 
 Resolver / failover (availability only):
 - :func:`resolve_endpoint(lane, model=None)` returns the highest-priority (lowest ``priority`` int)
@@ -20,15 +23,15 @@ Resolver / failover (availability only):
 - The in-process circuit breaker trips an endpoint on a TRANSIENT failure (``http_retry`` classification)
   for ``BREAKER_COOLDOWN_S``; :func:`resolve_with_failover` walks the priority list, bounded to the
   enabled-row count, recording each hop in a ``failover`` trail.
-- **DENIED_EMBED_MISMATCH invariant (data integrity, plan §C.3):** the embed lane NEVER fails over
-  across a DIFFERENT model -- an embedding index is bound to one model identity, so a same-model
+- **DENIED_EMBED_MISMATCH invariant (data integrity):** the embed lane NEVER fails over
+  across a DIFFERENT model, an embedding index is bound to one model identity, so a same-model
   different-endpoint hop is allowed but a cross-model hop is NOT (the resolver returns ``None`` rather
   than silently serving vectors from the wrong model space). Text/judge lanes may cross models ONLY when
   the caller passed no model pin.
 
-Provenance boundary (plan §C.3): :func:`resolve_endpoint` returns the endpoint ``id`` and the
-``agent_runs.backend_endpoint_id`` column now exists for M14's dispatch lane to stamp. **M13 does NOT
-wire any agent_runs write** -- stamping run provenance is M14's job; this module only resolves and
+Provenance boundary: :func:`resolve_endpoint` returns the endpoint ``id`` and the
+``agent_runs.backend_endpoint_id`` column exists for the dispatch lane to stamp. **This module does NOT
+wire any agent_runs write**: stamping run provenance is the dispatch lane's job; this module only resolves and
 records endpoint health.
 
 Purity: this is a record handler (no ``subprocess``/``socket``/``asyncio``/``http.server`` import). The
@@ -38,6 +41,9 @@ allowlisted ``fleet.net`` (both lazily imported), so the import-guard purity bou
 
 from __future__ import annotations
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word, command, flag as language_flag
+
 import json
 import time
 from typing import Any, Callable, Optional
@@ -45,7 +51,6 @@ from typing import Any, Callable, Optional
 from .db import fetch_all, fetch_one, new_id, now, write_tx
 from .denials import KaizenDenied
 from .hashing import utc_text_hash, validate_text_fields
-from .paths import read_text_file
 from .redaction import assert_redacted
 from .schemas import validate_record
 from .schemas.registry import KAIZEN_ENUMS
@@ -56,7 +61,7 @@ from .schemas.registry import KAIZEN_ENUMS
 LANES: tuple[str, ...] = tuple(KAIZEN_ENUMS["backend_lane"])
 
 # Circuit-breaker cooldown: how long a transient-failed endpoint stays tripped (skipped by the
-# resolver) before it is eligible again. Availability knob only -- never affects data integrity.
+# resolver) before it is eligible again. Availability knob only, never affects data integrity.
 BREAKER_COOLDOWN_S = 30.0
 
 # Short in-process health memo TTL: resolve_endpoint reads rows, never probes (no hot loop); this
@@ -64,27 +69,12 @@ BREAKER_COOLDOWN_S = 30.0
 HEALTH_MEMO_TTL_S = 15.0
 
 # In-process circuit breaker: {endpoint_id: trip_until_monotonic}. Availability-only, per-process
-# (never persisted -- a fresh process starts with a clean breaker, and health lives in the row).
+# (never persisted, a fresh process starts with a clean breaker, and health lives in the row).
 _BREAKER: dict[str, float] = {}
 
 # In-process health memo: (rows_snapshot, fetched_at_monotonic) so a burst of resolves in one process
 # does not re-read the table every call. Invalidated by add/remove/probe (they bump _memo_dirty).
 _MEMO: dict[str, Any] = {"rows": None, "at": 0.0}
-
-
-def _payload(args: Any) -> dict[str, Any]:
-    """Reads --payload-json / --payload-json-file, returns dict, raises DENIED_PAYLOAD_TYPE on non-object."""
-    raw = getattr(args, "payload_json", None)
-    if getattr(args, "payload_json_file", None):
-        raw = read_text_file(args.payload_json_file)
-    payload = json.loads(raw) if raw else {}
-    if not isinstance(payload, dict):
-        raise KaizenDenied(
-            "DENIED_PAYLOAD_TYPE",
-            {"required_action": "--payload-json must be a JSON object"},
-            exit_code=2,
-        )
-    return payload
 
 
 def _clean_lanes(raw: Any) -> list[str]:
@@ -96,7 +86,7 @@ def _clean_lanes(raw: Any) -> list[str]:
         raise KaizenDenied(
             "DENIED_BACKEND_LANE_INVALID",
             {"lanes": raw, "allowed": list(LANES),
-             "required_action": "pass a non-empty lanes list, a subset of " + "|".join(LANES)},
+             "required_action": word('runtime.manage.adapters.model.lanes_required', lanes=f"{'|'.join(LANES)}", field_lanes=word('field.lanes'))},
             exit_code=2,
         )
     seen: list[str] = []
@@ -105,7 +95,7 @@ def _clean_lanes(raw: Any) -> list[str]:
             raise KaizenDenied(
                 "DENIED_BACKEND_LANE_INVALID",
                 {"lane": lane, "allowed": list(LANES),
-                 "required_action": "every lane must be one of " + "|".join(LANES)},
+                 "required_action": word('runtime.manage.adapters.model.lane_allowed', lanes=f"{'|'.join(LANES)}")},
                 exit_code=2,
             )
         if lane not in seen:
@@ -122,7 +112,7 @@ def _memo_dirty() -> None:
 
 def _assert_transport(base_url: str, *, tailnet_probe=None) -> None:
     """Reuse the SHIPPED backends transport gate (loopback http / https / KAIZEN_ALLOW_INSECURE_HTTP /
-    v8 M13 tailnet-suffixed http while on_tailnet). ``tailnet_probe`` is injectable for tests."""
+    tailnet-suffixed http while on_tailnet). ``tailnet_probe`` is injectable for tests."""
     from .backends import _assert_endpoint_transport_safe
 
     _assert_endpoint_transport_safe(base_url, "backend_endpoints", tailnet_probe=tailnet_probe)
@@ -130,21 +120,20 @@ def _assert_transport(base_url: str, *, tailnet_probe=None) -> None:
 
 # --- add -----------------------------------------------------------------------------------------
 
-def _add(args: Any, *, tailnet_probe=None) -> dict[str, Any]:
-    """Registers an endpoint; gates transport before persist; `tailnet_probe` is a test-injection hook (undocumented in signature); returns the row summary."""
-    payload = _payload(args)
+def add_endpoint(payload: dict[str, Any], *, tailnet_probe=None) -> dict[str, Any]:
+    """Registers an endpoint; gates transport before persist; `tailnet_probe` is a test-injection hook; returns the row summary."""
     base_url = payload.get("base_url")
     if not base_url:
         raise KaizenDenied(
             "DENIED_BACKEND_BASE_URL_REQUIRED",
-            {"required_action": "resubmit with --payload-json '{\"base_url\":\"https://host/v1\", \"lanes\":[\"embed\"], \"model\":\"...\"}'"},
+            {"required_action": word('runtime.manage.adapters.model.required_fields', flag_input_json=language_flag('--input_json'), field_base_url=word('field.base_url'), field_lanes=word('field.lanes'), field_model=word('field.model'))},
             exit_code=2,
         )
     model = payload.get("model")
     if not model:
         raise KaizenDenied(
             "DENIED_BACKEND_MODEL_REQUIRED",
-            {"required_action": "resubmit with a \"model\" in --payload-json (the model the endpoint serves)"},
+            {"required_action": word('runtime.manage.adapters.model.model_required', flag_input_json=language_flag('--input_json'), field_model=word('field.model'))},
             exit_code=2,
         )
     lanes = _clean_lanes(payload.get("lanes"))
@@ -152,11 +141,11 @@ def _add(args: Any, *, tailnet_probe=None) -> dict[str, Any]:
     if not isinstance(priority, int) or isinstance(priority, bool) or priority < 0:
         raise KaizenDenied(
             "DENIED_BACKEND_PRIORITY_INVALID",
-            {"priority": priority, "required_action": "priority must be a non-negative integer (lower = tried first)"},
+            {"priority": priority, "required_action": word('runtime.manage.adapters.model.priority', field_priority=word('field.priority'))},
             exit_code=2,
         )
     node_id = payload.get("node_id")
-    summary = getattr(args, "summary", None) or payload.get("summary") or f"Backend endpoint {base_url} ({','.join(lanes)})."
+    summary = payload.get("summary") or f"Backend endpoint {base_url} ({','.join(lanes)})."
 
     # Transport gate BEFORE persisting (a plain-http non-tailnet endpoint must never reach the table).
     _assert_transport(base_url, tailnet_probe=tailnet_probe)
@@ -180,21 +169,15 @@ def _add(args: Any, *, tailnet_probe=None) -> dict[str, Any]:
 
     record_id = new_id("be")
     created = now()
-    lanes_json = json.dumps(lanes)
+    lanes_json = json_text(lanes)
     content_hash = utc_text_hash({"id": record_id, "base_url": base_url, "lanes": lanes, "model": model, "priority": priority})
-    if getattr(args, "test", False):
-        raise KaizenDenied(
-            "DENIED_LEGACY_TEST_SURFACE_RETIRED",
-            {"required_action": "write test data through the retained tests table"},
-            exit_code=2,
-        )
 
     def op(conn: Any, _attempt: int) -> None:
         conn.execute(
             "INSERT INTO backend_endpoints "
-            "(id, created_at, node_id, base_url, lanes, model, priority, health, last_probe, enabled, content_hash, is_test) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, ?, ?)",
-            (record_id, created, node_id, base_url, lanes_json, model, priority, content_hash, 0),
+            "(id, created_at, node_id, base_url, lanes, model, priority, health, last_probe, enabled, content_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, ?)",
+            (record_id, created, node_id, base_url, lanes_json, model, priority, content_hash),
         )
 
     write_tx(op)
@@ -213,12 +196,17 @@ def _add(args: Any, *, tailnet_probe=None) -> dict[str, Any]:
 # --- list ----------------------------------------------------------------------------------------
 
 def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
-    """Maps a _SELECT_COLS-ordered row tuple to a dict; tolerant JSON-decode of lanes."""
-    (rid, created, node_id, base_url, lanes_json, model, priority, health, last_probe, enabled) = row
+    """Maps a _SELECT_COLS-ordered row tuple to a dict; tolerant JSON-decode of lanes and advertised_models."""
+    (rid, created, node_id, base_url, lanes_json, model, priority, health, last_probe, enabled,
+     advertised_json, model_advertised) = row
     try:
         lanes = json.loads(lanes_json) if lanes_json else []
     except (TypeError, ValueError):
         lanes = []
+    try:
+        advertised = json.loads(advertised_json) if advertised_json is not None else None
+    except (TypeError, ValueError):
+        advertised = None
     return {
         "id": rid,
         "created_at": created,
@@ -230,68 +218,60 @@ def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
         "health": health,
         "last_probe": last_probe,
         "enabled": bool(enabled),
+        "advertised_models": advertised if isinstance(advertised, list) else None,
+        "model_advertised": None if model_advertised is None else bool(model_advertised),
     }
 
 
 _SELECT_COLS = (
-    "id, created_at, node_id, base_url, lanes, model, priority, health, last_probe, enabled"
+    "id, created_at, node_id, base_url, lanes, model, priority, health, last_probe, enabled, "
+    "advertised_models, model_advertised"
 )
 
 
 def list_endpoints(*, limit: int | None = None, enabled_only: bool = False) -> list[dict[str, Any]]:
-    """Endpoint rows ordered (priority ASC, created_at ASC) -- lowest priority int is tried first."""
-    enabled_filter = " AND enabled = 1" if enabled_only else ""
+    """Endpoint rows ordered (priority ASC, created_at ASC), lowest priority int is tried first."""
+    enabled_filter = " WHERE enabled = 1" if enabled_only else ""
     sql = (
-        f"SELECT {_SELECT_COLS} FROM backend_endpoints WHERE is_test = 0{enabled_filter} "
+        f"SELECT {_SELECT_COLS} FROM backend_endpoints{enabled_filter} "
         "ORDER BY priority ASC, created_at ASC"
     )
     if limit is not None:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
             raise KaizenDenied(
                 "DENIED_BACKEND_LIMIT_INVALID",
-                {"limit": limit, "required_action": "limit must be a nonnegative integer"},
+                {"limit": limit, "required_action": word('runtime.manage.adapters.model.limit', field_limit=word('field.limit'))},
                 exit_code=2,
             )
         sql += f" LIMIT {limit}"
     return [_row_to_dict(r) for r in fetch_all(sql)]
 
 
-def _list(args: Any) -> dict[str, Any]:
-    """B8 list action wrapper (see R2: --limit handling)."""
-    limit = getattr(args, "limit", None)
-    endpoints = list_endpoints(limit=limit)
-    return {
-        "status": "OK",
-        "count": len(endpoints),
-        "endpoints": endpoints,
-        "note": "env vars remain the zero-config single-endpoint path; an empty registry falls back to them.",
-    }
+def _endpoint_row(endpoint_id: str) -> dict[str, Any]:
+    """One endpoint row by id, a disabled one included; raises DENIED_BACKEND_NOT_FOUND."""
+    row = fetch_one(f"SELECT {_SELECT_COLS} FROM backend_endpoints WHERE id = ?", (endpoint_id,))
+    if row is None:
+        raise KaizenDenied(
+            "DENIED_BACKEND_NOT_FOUND",
+            {"id": endpoint_id, "required_action": word('runtime.manage.adapters.model.id_missing', command_manage_model_search=command('manage', 'model', 'search'))},
+            exit_code=1,
+        )
+    return _row_to_dict(row)
+
+
+def endpoint_record(endpoint_id: str) -> dict[str, Any]:
+    """One endpoint with the health, probe time, advertised models and model_advertised its last probe stored."""
+    return {"status": "OK", "record": _endpoint_row(endpoint_id)}
 
 
 # --- remove --------------------------------------------------------------------------------------
 
-def _remove(args: Any) -> dict[str, Any]:
+def remove_endpoint(endpoint_id: str) -> dict[str, Any]:
     """Hard-deletes the row, clears its breaker + memo; raises DENIED_BACKEND_NOT_FOUND."""
-    endpoint_id = getattr(args, "id", None)
-    if not endpoint_id:
-        raise KaizenDenied(
-            "DENIED_BACKEND_ID_REQUIRED",
-            {"required_action": "pass --id <endpoint_id> (list them with B8 --action list)"},
-            exit_code=2,
-        )
-    existing = fetch_one(
-        "SELECT id FROM backend_endpoints WHERE id = ? AND is_test = 0",
-        (endpoint_id,),
-    )
-    if existing is None:
-        raise KaizenDenied(
-            "DENIED_BACKEND_NOT_FOUND",
-            {"id": endpoint_id, "required_action": "check the id with B8 --action list"},
-            exit_code=1,
-        )
+    _endpoint_row(endpoint_id)
 
     def op(conn: Any, _attempt: int) -> None:
-        conn.execute("DELETE FROM backend_endpoints WHERE id = ? AND is_test = 0", (endpoint_id,))
+        conn.execute("DELETE FROM backend_endpoints WHERE id = ?", (endpoint_id,))
 
     write_tx(op)
     _BREAKER.pop(endpoint_id, None)
@@ -302,13 +282,15 @@ def _remove(args: Any) -> dict[str, Any]:
 # --- probe ---------------------------------------------------------------------------------------
 
 def _probe_endpoint(row: dict[str, Any]) -> dict[str, Any]:
-    """Health/capability probe one endpoint via the SHIPPED backend probe() shape. Returns
-    {id, health, lanes_probed[]} and NEVER raises -- a dead endpoint records health truthfully.
+    """Health/capability probe one endpoint via the SHIPPED backend probe() shape, then read the model ids
+    it lists at GET <base_url>/models. Returns {id, health, lanes[], advertised_models, model_advertised}
+    and NEVER raises, a dead endpoint records health truthfully, and an endpoint that does not answer
+    the list answers advertised_models and model_advertised as None with its health unchanged.
 
     Per lane: embed -> OllamaEmbeddingBackend.probe() (embeddings); text|judge -> OllamaTextBackend.probe()
     (chat); rerank -> no shipped Ollama rerank adapter, so it records 'unsupported' truthfully rather
     than faking a capability. health is "ok" when EVERY probed lane succeeds, else "error: <class>"."""
-    from .backends.ollama import OllamaEmbeddingBackend, OllamaTextBackend
+    from .backends.ollama import OllamaEmbeddingBackend, OllamaTextBackend, advertised_models
 
     base_url = row["base_url"]
     model = row["model"]
@@ -324,11 +306,11 @@ def _probe_endpoint(row: dict[str, Any]) -> dict[str, Any]:
                 # No shipped Ollama cross-encoder rerank adapter -> record the truth, do not fake it.
                 lane_results.append({"lane": lane, "ok": False, "detail": "unsupported"})
                 continue
-            else:  # pragma: no cover -- lanes are enum-validated on add
+            else:  # pragma: no cover (lanes are enum-validated on add)
                 lane_results.append({"lane": lane, "ok": False, "detail": "unknown-lane"})
                 continue
             lane_results.append({"lane": lane, "ok": True})
-        except Exception as error:  # noqa: BLE001 -- a probe never raises; it records health truthfully
+        except Exception as error:  # noqa: BLE001 (a probe never raises; it records health truthfully)
             cls = type(error).__name__
             if first_error is None:
                 first_error = cls
@@ -336,38 +318,33 @@ def _probe_endpoint(row: dict[str, Any]) -> dict[str, Any]:
     all_ok = bool(lane_results) and all(item["ok"] for item in lane_results)
     # The final branch is the all-unsupported-lanes case (currently rerank-only endpoints).
     health = "ok" if all_ok else (f"error: {first_error}" if first_error else "error: unsupported")
-    return {"id": row["id"], "health": health, "lanes": lane_results}
+    try:
+        models: list[str] | None = advertised_models(base_url)
+    except Exception:  # noqa: BLE001 (an endpoint that does not answer the list answers it as unavailable)
+        models = None
+    return {"id": row["id"], "health": health, "lanes": lane_results, "advertised_models": models,
+            "model_advertised": None if models is None else model in models}
 
 
-def _probe(args: Any) -> dict[str, Any]:
-    """Probes --id one (incl. disabled) or all enabled endpoints; UPDATEs health+last_probe; never raises per-endpoint."""
-    endpoint_id = getattr(args, "id", None)
-    if endpoint_id:
-        row = fetch_one(
-            f"SELECT {_SELECT_COLS} FROM backend_endpoints WHERE id = ? AND is_test = 0",
-            (endpoint_id,),
-        )
-        if row is None:
-            raise KaizenDenied(
-                "DENIED_BACKEND_NOT_FOUND",
-                {"id": endpoint_id, "required_action": "check the id with B8 --action list"},
-                exit_code=1,
-            )
-        targets = [_row_to_dict(row)]
-    else:
-        targets = list_endpoints(enabled_only=True)
+def probe_endpoints(endpoint_id: str | None = None) -> dict[str, Any]:
+    """Probes the named endpoint (incl. disabled) or all enabled ones; UPDATEs health, last_probe, advertised_models and model_advertised; never raises per-endpoint."""
+    targets = [_endpoint_row(endpoint_id)] if endpoint_id else list_endpoints(enabled_only=True)
 
     results: list[dict[str, Any]] = []
     for row in targets:
         outcome = _probe_endpoint(row)
         probed_at = now()
         health = outcome["health"]
+        models = outcome["advertised_models"]
+        advertised_json = None if models is None else json_text(models, separators=(",", ":"))
+        advertised = None if outcome["model_advertised"] is None else int(outcome["model_advertised"])
 
-        def op(conn: Any, _attempt: int, _rid=row["id"], _h=health, _at=probed_at) -> None:
+        def op(conn: Any, _attempt: int, _rid=row["id"], _h=health, _at=probed_at,
+               _models=advertised_json, _advertised=advertised) -> None:
             conn.execute(
-                "UPDATE backend_endpoints SET health = ?, last_probe = ? "
-                "WHERE id = ? AND is_test = 0",
-                (_h, _at, _rid),
+                "UPDATE backend_endpoints SET health = ?, last_probe = ?, advertised_models = ?, "
+                "model_advertised = ? WHERE id = ?",
+                (_h, _at, _models, _advertised, _rid),
             )
 
         write_tx(op)
@@ -390,7 +367,7 @@ def _breaker_tripped(endpoint_id: str, *, clock: Callable[[], float] = time.mono
 
 def trip_breaker(endpoint_id: str, *, cooldown_s: float = BREAKER_COOLDOWN_S, clock: Callable[[], float] = time.monotonic) -> None:
     """Trip an endpoint's breaker for ``cooldown_s`` (availability only). Callers trip on a TRANSIENT
-    failure classified by ``http_retry`` -- a 4xx / config error is NOT transient and must not trip."""
+    failure classified by ``http_retry``, a 4xx / config error is NOT transient and must not trip."""
     _BREAKER[endpoint_id] = clock() + cooldown_s
 
 
@@ -444,7 +421,7 @@ def _validate_resolve_request(lane: str, model: str | None) -> None:
     if lane not in LANES:
         raise KaizenDenied(
             "DENIED_BACKEND_LANE_INVALID",
-            {"lane": lane, "allowed": list(LANES), "required_action": "resolve a known lane"},
+            {"lane": lane, "allowed": list(LANES), "required_action": word('runtime.core.required_action.resolve_known_lane')},
             exit_code=2,
         )
     if lane == "embed" and model is None:
@@ -452,7 +429,7 @@ def _validate_resolve_request(lane: str, model: str | None) -> None:
             "DENIED_BACKEND_MODEL_REQUIRED",
             {
                 "lane": lane,
-                "required_action": "pin the embedding model so failover cannot cross model spaces",
+                "required_action": word('runtime.core.required_action.pin_embedding_model_failover'),
             },
             exit_code=2,
         )
@@ -465,14 +442,14 @@ def resolve_endpoint(
     clock: Callable[[], float] = time.monotonic,
 ) -> Optional[dict[str, Any]]:
     """The highest-priority (lowest ``priority`` int) enabled endpoint serving ``lane``, skipping
-    breaker-tripped rows; ``None`` when none qualifies (callers then fall back to the env-var path --
+    breaker-tripped rows; ``None`` when none qualifies (callers then fall back to the env-var path,
     UNCHANGED default behavior).
 
-    ``model`` pins the model identity: for the embed lane a pin is MANDATORY-in-spirit -- an embedding
+    ``model`` pins the model identity: for the embed lane a pin is MANDATORY-in-spirit, an embedding
     index is bound to one model, so this NEVER returns a row whose model differs from ``model`` (the
     DENIED_EMBED_MISMATCH data-integrity invariant). Text/judge callers may leave ``model`` unpinned to
-    accept any model on the lane. Never probes (no hot loop) -- it reads the health cache the B8
-    --probe path wrote."""
+    accept any model on the lane. Never probes (no hot loop), it reads the health cache
+    ``manage model probe`` wrote."""
     _validate_resolve_request(lane, model)
     for row in _enabled_rows_for_lane(lane, model):
         if _breaker_tripped(row["id"], clock=clock):
@@ -498,7 +475,7 @@ def resolve_with_failover(
     recorded in the returned ``{failover: [...]}`` trail.
 
     embed-lane invariant: with a pinned ``model``, only same-model endpoints are candidates
-    (:func:`resolve_endpoint` already filters), so failover is same-model-different-endpoint ONLY -- it
+    (:func:`resolve_endpoint` already filters), so failover is same-model-different-endpoint ONLY, it
     NEVER crosses to a different embedding model. A caller that reaches the end of the same-model list
     gets DENIED_BACKEND_NO_ENDPOINT, never a silent cross-model vector.
     """
@@ -513,7 +490,7 @@ def resolve_with_failover(
         try:
             result = attempt(row)
             return {"status": "OK", "endpoint": row, "result": result, "failover": trail}
-        except Exception as error:  # noqa: BLE001 -- classified below
+        except Exception as error:  # noqa: BLE001 (classified below)
             last_error = error
             transient = is_transient_failure(error)
             trail.append({"id": row["id"], "error": type(error).__name__, "transient": transient})
@@ -530,30 +507,8 @@ def resolve_with_failover(
             "failover": trail,
             "last_error": type(last_error).__name__ if last_error is not None else None,
             "required_action": (
-                "no enabled endpoint on this lane is currently reachable (all tripped/failed); "
-                "check B8 --action probe, add another endpoint, or rely on the env-var backend"
+                word('runtime.core.required_action.enabled_endpoint_lane_currently')
             ),
         },
         exit_code=2,
     ) from last_error
-
-
-# --- B8 dispatch ---------------------------------------------------------------------------------
-
-def backend_registry(args: Any) -> dict[str, Any]:
-    """B8 dispatch: --action add|list|probe|remove (default list)."""
-    action = (getattr(args, "action", None) or "list").strip().lower()
-    if action == "add":
-        return _add(args)
-    if action == "list":
-        return _list(args)
-    if action == "probe":
-        return _probe(args)
-    if action == "remove":
-        return _remove(args)
-    raise KaizenDenied(
-        "DENIED_BACKEND_ACTION_INVALID",
-        {"action": action, "allowed": ["add", "list", "probe", "remove"],
-         "required_action": "pass --action add|list|probe|remove (default list)"},
-        exit_code=2,
-    )

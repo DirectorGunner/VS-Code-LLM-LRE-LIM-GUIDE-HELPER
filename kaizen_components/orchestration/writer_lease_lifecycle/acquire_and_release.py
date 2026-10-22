@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Mapping, TYPE_CHECKING
+
 from ..writer_lease_support import (
     MAX_APPLY_STAGED_TOTAL_BYTES,
     MAX_STAGED_FILE_BYTES,
@@ -12,8 +14,13 @@ from ..writer_lease_support import (
     secrets,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.writer_lease_shared import WorkspaceWriterLeaseShared
+else:
+    WorkspaceWriterLeaseShared = object
 
-class WriterLeaseAcquireAndRelease:
+
+class WriterLeaseAcquireAndRelease(WorkspaceWriterLeaseShared):
 
     def acquire(self, permission_mode: str, *, session_id: str | None = None,
                 agent_run_id: str | None = None) -> tuple[WriterClaim | None, dict[str, Any] | None]:
@@ -76,7 +83,7 @@ class WriterLeaseAcquireAndRelease:
             self._holder = pending
             return pending
 
-    def track_spawned_child(self, claim_id: str, child_pid: int) -> WriterClaim:
+    def track_spawned_child(self, claim_id: str, child_pid: object) -> WriterClaim:
         """Append the spawned child PID and clear ``spawn_pending`` in one durable replacement."""
 
         if isinstance(child_pid, bool) or not isinstance(child_pid, int) or child_pid <= 0:

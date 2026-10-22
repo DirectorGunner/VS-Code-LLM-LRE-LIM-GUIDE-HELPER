@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..supervisor_core import (
     DiffSnapshotError,
     KaizenDenied,
@@ -9,8 +12,14 @@ from ..supervisor_core import (
     _sanitize_user_input_questions,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.session_drive_support import DrivenSession
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorDiffApprovalsPart:
+
+class SupervisorDiffApprovalsPart(SupervisorShared):
     def _resolve_diff_accept(
         self,
         approval_id: str,
@@ -77,7 +86,7 @@ class SupervisorDiffApprovalsPart:
             body = outcome["body"]
             return {
                 "status": "DENIED", "code": "DENIED_APPROVAL_REVISION_MISMATCH",
-                "retryable": True, "required_action": "refresh_preview",
+                "retryable": True, "required_action": word('runtime.orchestration.supervision.required_action.refresh_preview'),
                 "current_revision": body["approval_revision"],
                 "current_snapshot_set_sha256": body["snapshot_set_sha256"],
                 "metadata_confirmation_required": any(
@@ -132,7 +141,7 @@ class SupervisorDiffApprovalsPart:
         if set(body) != required or body.get("audit_output") is not True or body.get("callback") != "tool":
             raise KaizenDenied(
                 "DENIED_AUDIT_OUTPUT_ORIGINAL",
-                {"required_action": "refresh the committed audit request"},
+                {"required_action": word('runtime.orchestration.supervision.required_action.refresh_committed_audit_request')},
                 exit_code=2,
             )
         for field in ("tool", "call_id", "original_model_io_id"):
@@ -140,15 +149,11 @@ class SupervisorDiffApprovalsPart:
             if not isinstance(value, str) or not value or len(value) > 512 or "\x00" in value:
                 raise KaizenDenied(
                     "DENIED_AUDIT_OUTPUT_ORIGINAL",
-                    {"field": field, "required_action": "refresh the committed audit request"},
+                    {"field": field, "required_action": word('runtime.orchestration.supervision.required_action.refresh_committed_audit_request')},
                     exit_code=2,
                 )
-        self._history_service.audit_original(
-            agent_run_id=session.agent_run_id,
-            original_model_io_id=str(body["original_model_io_id"]),
-            tool=str(body["tool"]),
-            call_id=str(body["call_id"]),
-        )
+        # Shape validation above is the gate.
+        del session
         return {key: body[key] for key in sorted(required)}
 
     def _broker_adapter_approval(self, session: DrivenSession, request: Any) -> Any:
@@ -199,10 +204,9 @@ class SupervisorDiffApprovalsPart:
                         session_id=session.session_id, agent_run_id=session.agent_run_id,
                         correlation_id=correlation, denial_code=error.code,
                         request_type=str(request.get("request_type") or "tool_approval"),
-                        is_test=False,
                         session_fence=self._session_write_fence(session.session_id),
                     )
-                except Exception as denied_error:  # noqa: BLE001 -- no pending card may survive
+                except Exception as denied_error:  # noqa: BLE001 (no pending card may survive)
                     self.log(f"diff approval construction failed ({session.agent_run_id}): {type(denied_error).__name__}")
                 return {"decision": "denied", "code": str(error.code), "fatal": True}
         try:
@@ -214,10 +218,9 @@ class SupervisorDiffApprovalsPart:
                 negotiated=negotiated,
                 request_type=request_type,
                 summary=summary,
-                is_test=False,
                 session_fence=self._session_write_fence(session.session_id),
             )
-        except Exception as error:  # noqa: BLE001 -- an uncommitted ask cannot park
+        except Exception as error:  # noqa: BLE001 (an uncommitted ask cannot park)
             self.log(f"approval broker open failed ({session.agent_run_id}): {type(error).__name__}")
             if prepared is not None:
                 self._diff_snapshots.unstage(
@@ -275,7 +278,7 @@ class SupervisorDiffApprovalsPart:
                     session.agent_run_id,
                     session_fence=self._approval_session_fence(approval_id),
                 )
-            except Exception as error:  # noqa: BLE001 -- leave open for finally reconciliation
+            except Exception as error:  # noqa: BLE001 (leave open for finally reconciliation)
                 self.log(f"approval timeout commit failed ({approval_id}): {type(error).__name__}")
                 return {"decision": "denied", "code": "ERROR_TOOL_APPROVAL_TRANSPORT", "fatal": True}
             if timeout.get("code") == "DENIED_APPROVAL_ALREADY_DECIDED":

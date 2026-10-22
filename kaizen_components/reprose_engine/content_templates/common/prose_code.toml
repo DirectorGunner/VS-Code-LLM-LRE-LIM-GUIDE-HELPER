@@ -1,0 +1,21 @@
+schema_version = 1
+
+# Code merged into prose: a top-level paragraph line the authoring parser leaves with no prose, once its code spans,
+# links, tags and URLs are set aside, or a line that also holds prose.
+
+[patterns."common.prose_code.code_syntax"]
+expression = """\
+    [A-Za-z_]\\w*[(\\[]|[A-Za-z_]\\w*\\.[A-Za-z_]\\w*\\s*[(=]|==|!=|<=|>=|&&|\\|\\||->|=>|::|[+\\-*/]=|;\\s*$|[{}]|\
+    [A-Za-z0-9]_[A-Za-z0-9]|(?:^|\\s)--?[A-Za-z][\\w-]*(?:\\s+--?[A-Za-z][\\w-]*)+"""
+flags = 32
+rationale = """\
+    A line with no prose holds code when what is left shows code syntax: a call or index, member access used as a call \
+    or assignment, a comparison, logical or assignment operator, a closing semicolon, a brace, a snake_case name, or \
+    two or more command flags."""
+
+[patterns."common.prose_code.statement"]
+expression = '\)\s*\{|\{[^{}]*;[^{}]*\}'
+flags = 32
+rationale = """\
+    A line that also holds prose holds code when it holds a statement no sentence holds: a signature opening its body, \
+    or a braced statement."""

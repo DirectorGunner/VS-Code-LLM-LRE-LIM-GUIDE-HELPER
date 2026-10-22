@@ -1,56 +1,55 @@
-# Bounded Windows installer functions: plan steps.
+﻿# Bounded Windows installer functions: plan steps.
 
 function Show-AkPlan {
     Write-Host ''
-    Write-Host 'Agent Kaizen installer (Windows)'
+    Write-Host (Get-AkWord -Key 'windows.plan_steps.message_001')
     if ($script:DuplicateMode) {
         $duplicateTarget = Join-Path $script:DevRoot $script:DuplicateName
         $duplicateVenv = if ([string]::IsNullOrWhiteSpace($NewVenv)) { $script:VenvRoot } else { Join-Path $script:DevRoot ("Python\venvs\{0}" -f $NewVenv) }
         $duplicatePlan = Update-AkDuplicationPlan
-        Write-Host '  Mode    : duplicate an existing Agent Kaizen project'
-        Write-Host ("  DEVROOT : {0}" -f $script:DevRoot)
-        Write-Host ("  Source  : {0}" -f $script:SourceProject)
-        Write-Host ("  Target  : {0}" -f $duplicateTarget)
-        Write-Host ("  Venv    : {0} ({1})" -f $duplicateVenv, $(if ([string]::IsNullOrWhiteSpace($NewVenv)) { 'shared' } else { 'separate' }))
-        Write-Host ("  Extension: {0}" -f $script:ExtensionMode)
-        Write-Host ("  Project state: {0}" -f $duplicatePlan.ProjectState)
-        Write-Host ("  Extension state: {0}" -f $duplicatePlan.ExtensionState)
-        Write-Host ("  Action  : {0}" -f $duplicatePlan.Action)
-        if ($duplicatePlan.Reason) { Write-Host ("  Reason  : {0}" -f $duplicatePlan.Reason) }
-        Write-Host ("  Collision authority: {0}" -f $duplicatePlan.CollisionAuthority)
-        Write-Host ("  Logs    : {0}" -f $script:LogRoot)
+        Write-Host (Get-AkWord -Key 'windows.plan_steps.message_002')
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_003') -f $script:DevRoot)
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_004') -f $script:SourceProject)
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_005') -f $duplicateTarget)
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_006') -f $duplicateVenv, $(if ([string]::IsNullOrWhiteSpace($NewVenv)) { 'shared' } else { 'separate' }))
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_007') -f $script:ExtensionMode)
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_008') -f $duplicatePlan.ProjectState)
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_009') -f $duplicatePlan.ExtensionState)
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_010') -f $duplicatePlan.Action)
+        if ($duplicatePlan.Reason) { Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_011') -f (Get-AkDisplayText (Get-AkPlanReasonText $duplicatePlan))) }
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_012') -f $duplicatePlan.CollisionAuthority)
+        Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_013') -f $script:LogRoot)
         Write-Host ''
-        Write-Host 'Planned setup steps:'
-        Write-Host '  1. Create only missing DEVROOT/setup-log folders and run preflight checks.'
-        Write-Host '  2. Show and review the project-topology plan; apply only after explicit confirmation.'
-        Write-Host '  3. Link shared engine files, copy customizable files, initialize the project DB, and write launchers.'
+        Write-Host (Get-AkWord -Key 'windows.plan_steps.message_014')
+        Write-Host (Get-AkWord -Key 'windows.plan_steps.message_015')
+        Write-Host (Get-AkWord -Key 'windows.plan_steps.message_016')
+        Write-Host (Get-AkWord -Key 'windows.plan_steps.message_017')
         return
     }
-    Write-Host ("  DEVROOT : {0}" -f $script:DevRoot)
-    Write-Host ("  Repo    : {0}" -f $script:RepoPath)
-    Write-Host ("  Venv    : {0}" -f $script:VenvRoot)
-    Write-Host ("  Logs    : {0}" -f $script:LogRoot)
-    Write-Host ("  Git     : {0} ({1})" -f $(if ($script:GitMode -eq 'managed') { Join-Path $script:GitRoot 'cmd\git.exe' } else { $script:GitPath }), $script:GitMode)
-    Write-Host ("  gh      : {0} ({1})" -f $(if ($script:GhMode -eq 'managed') { Join-Path $script:GhRoot 'bin\gh.exe' } elseif ($script:GhMode -eq 'skip') { 'not installed' } else { $script:GhPath }), $script:GhMode)
-    Write-Host ("  Existing repositories: {0}" -f $(if ($UpdateExisting -or $Ref) { 'update/fetch requested' } else { 'validate and reuse without fetching' }))
-    Write-Host ("  Claude runtime: {0} ({1})" -f $(if ($script:ClaudeRuntimeSelected) { 'selected' } else { 'off' }), $script:ClaudeRuntimeSelectionSource)
+    Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_018') -f $script:DevRoot)
+    Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_019') -f $script:RepoPath)
+    Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_020') -f $script:VenvRoot)
+    Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_021') -f $script:LogRoot)
+    Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_022') -f $(if ($script:GitMode -eq 'managed') { Join-Path $script:GitRoot 'cmd\git.exe' } else { $script:GitPath }), $script:GitMode)
+    Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_023') -f $(if ($script:GhMode -eq 'managed') { Join-Path $script:GhRoot 'bin\gh.exe' } elseif ($script:GhMode -eq 'skip') { (Get-AkWord -Key 'windows.plan_steps.extra_001') } else { $script:GhPath }), $script:GhMode)
+    Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_024') -f $(if ($UpdateExisting -or $Ref) { (Get-AkWord -Key 'windows.plan_steps.extra_002') } else { (Get-AkWord -Key 'windows.plan_steps.extra_003') }))
     $developerTools = New-Object System.Collections.Generic.List[string]
     if ($script:ToolRust) { $developerTools.Add('Rust') }
     if ($script:ToolBuildTools) { $developerTools.Add('VS Build Tools') }
     if ($script:ToolDotNet) { $developerTools.Add('.NET 8 + 9') }
     if ($script:ToolCMake) { $developerTools.Add('CMake') }
     if ($script:ToolNode) { $developerTools.Add('Node.js') }
-    if ($script:ToolVSCode) { $developerTools.Add('VS Code') }
-    Write-Host ("  Optional tools: {0}" -f $(if ($developerTools.Count) { $developerTools -join ', ' } else { 'none' }))
-    if ($RepoSource) { Write-Host ("  Source  : {0}" -f $RepoSource) }
-    if ($Ref) { Write-Host ("  Ref     : {0}" -f $Ref) }
+    if ($script:ToolVSCode) { $developerTools.Add((Get-AkWord -Key 'windows.plan_steps.extra_005')) }
+    Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_025') -f $(if ($developerTools.Count) { $developerTools -join ', ' } else { 'none' }))
+    if ($RepoSource) { Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_026') -f $RepoSource) }
+    if ($Ref) { Write-Host ((Get-AkWord -Key 'windows.plan_steps.message_027') -f $Ref) }
     Write-Host ''
-    Write-Host 'Planned setup steps:'
+    Write-Host (Get-AkWord -Key 'windows.plan_steps.message_028')
     $total = [Math]::Max(1, $script:Steps.Count)
     for ($i = 0; $i -lt $script:Steps.Count; $i++) {
         $from = [Math]::Floor(($i * 100) / $total)
         $to = [Math]::Floor((($i + 1) * 100) / $total)
-        Write-Host ("{0,2}. {1,-58} {2,3}% -> {3,3}%" -f ($i + 1), $script:Steps[$i].Name, $from, $to)
+        Write-Host ("{0,2}. {1,-58} {2,3}% -> {3,3}%" -f ($i + 1), (Get-AkStepText -Steps $script:Steps -Id $script:Steps[$i].Id -Canonical $script:Steps[$i].Name), $from, $to)
     }
 }
 
@@ -70,17 +69,17 @@ function Write-AkSelectionSupport {
 function Confirm-AkInstallPlan {
     Show-AkPlan
     if ($script:DuplicateMode -and $script:DuplicationPlan.Action -like 'DENY_*') {
-        throw "Duplication plan denied ($($script:DuplicationPlan.Action)): $($script:DuplicationPlan.Reason)"
+        throw (New-AkLanguageError -Key 'windows.plan_steps.message_029' -Values @("$($script:DuplicationPlan.Action)"; (Get-AkPlanReasonText $script:DuplicationPlan)))
     }
     Write-Host ''
-    Write-Host 'Review the paths, ownership, downloads, and environment changes above before installation begins.'
+    Write-Host (Get-AkWord -Key 'windows.plan_steps.message_030')
     if (Test-AkCanPrompt) {
-        if (-not (Read-AkYesNo -Prompt 'Apply this installation plan?' -Default $true)) {
-            throw 'Installation cancelled before tool installation.'
+        if (-not (Read-AkYesNo -Prompt (Get-AkWord -Key 'windows.plan_steps.extra_016') -Default $true)) {
+            throw (New-AkLanguageError -Key 'windows.plan_steps.message_031')
         }
     } else {
-        if ($script:DuplicateMode -and -not $AssumeYes) { throw 'Non-interactive duplication apply requires explicit -AssumeYes; use -PlanOnly for a read-only preview.' }
-        Write-Info 'Non-interactive selection accepted from explicit flags and documented defaults.'
+        if ($script:DuplicateMode -and -not $AssumeYes) { throw (New-AkLanguageError -Key 'windows.plan_steps.message_032') }
+        Write-Info (Get-AkWord -Key 'windows.plan_steps.message_033')
     }
 }
 
@@ -99,7 +98,6 @@ function Write-AkPlanJson {
         planOnly = [bool]$PlanOnly
         selfTest = [bool]$SelfTest
         selection = [ordered]@{
-            claudeRuntime = [bool]$script:ClaudeRuntimeSelected
             updateExisting = [bool]$UpdateExisting
             gitMode = $script:GitMode
             gitPath = $(if ($script:GitMode -eq 'managed') { Join-Path $script:GitRoot 'cmd\git.exe' } else { $script:GitPath })
@@ -137,7 +135,7 @@ function Write-AkPlanJson {
         }
     }
     Write-Utf8NoBom -Path $Path -Content (ConvertTo-JsonText $plan)
-    Write-Ok "Plan JSON written: $Path"
+    Write-Ok (Get-AkWord -Key 'windows.plan_steps.extra_018' -Values @("$Path"))
 }
 
 function Save-AkState {
@@ -183,23 +181,23 @@ function Save-AkState {
 }
 
 function Assert-ExternalAllowed {
-    param([Parameter(Mandatory)][string] $Action)
+    param([Parameter(Mandatory)][object] $Action)
     if ($PlanOnly -or $SelfTest -or $NoExternalActions) {
-        throw "External action blocked by installer safety mode: $Action"
+        throw (New-AkLanguageError -Key 'windows.plan_steps.message_034' -Values @($Action))
     }
 }
 
 function Assert-NetworkAllowed {
-    param([Parameter(Mandatory)][string] $Action)
+    param([Parameter(Mandatory)][object] $Action)
     if ($PlanOnly -or $SelfTest -or $NoNetwork -or $NoExternalActions) {
-        throw "Network action blocked by installer safety mode: $Action"
+        throw (New-AkLanguageError -Key 'windows.plan_steps.message_035' -Values @($Action))
     }
 }
 
 function Assert-UserEnvWritesAllowed {
-    param([Parameter(Mandatory)][string] $Action)
+    param([Parameter(Mandatory)][object] $Action)
     if ($PlanOnly -or $SelfTest -or $NoUserEnvWrites) {
-        throw "User environment write blocked by installer safety mode: $Action"
+        throw (New-AkLanguageError -Key 'windows.plan_steps.message_036' -Values @($Action))
     }
 }
 
@@ -210,6 +208,7 @@ function Invoke-AkStep {
         [Parameter(Mandatory)][scriptblock] $Body
     )
     $stepNo = Get-StepNumber -Id $Id
+    $displayName = Get-AkStepText -Steps $script:Steps -Id $Id -Canonical $Name
     $script:CurrentStep = $stepNo
     $before = $stepNo - 1
     $start = Get-Date
@@ -217,18 +216,19 @@ function Invoke-AkStep {
     $reason = ''
     $script:StepSkipped = $false
     $script:StepSkipReason = ''
+    $script:StepSkipText = ''
 
-    Write-StepProgress -Completed $before -StepNo $stepNo -Status 'working' -Name $Name
-    Write-AkBanner -Completed $before -StepNo $stepNo -Status 'working' -Name $Name -Activity ''
+    Write-StepProgress -Completed $before -StepNo $stepNo -Status 'working' -Name $displayName
+    Write-AkBanner -Completed $before -StepNo $stepNo -Status 'working' -Name $displayName -Activity ''
     Write-Host ''
-    Write-Host ("=== [{0}/{1}] {2} ===" -f $stepNo, $script:Steps.Count, $Name) -ForegroundColor Cyan
+    Write-Host ("=== [{0}/{1}] {2} ===" -f $stepNo, $script:Steps.Count, $displayName) -ForegroundColor Cyan
 
     try {
         if ($PlanOnly) {
-            Write-Info 'Plan-only: step not executed.'
+            Write-Info (Get-AkWord -Key 'windows.plan_steps.message_037')
             $status = 'PLAN'
         } elseif ($SelfTest) {
-            Write-Info 'Self-test: validating step shape only; no external actions.'
+            Write-Info (Get-AkWord -Key 'windows.plan_steps.message_038')
             $status = 'SELFTEST'
         } else {
             & $Body
@@ -241,6 +241,7 @@ function Invoke-AkStep {
         if ($status -eq 'OK' -and $script:StepSkipped) {
             $status = 'SKIPPED'
             if ($script:StepSkipReason) { $reason = $script:StepSkipReason }
+            $script:AkSkipDisplay[$Id] = $script:StepSkipText
         }
         $elapsed = [Math]::Round(((Get-Date) - $start).TotalSeconds, 2)
         [void]$script:StepRecords.Add([ordered]@{
@@ -252,11 +253,11 @@ function Invoke-AkStep {
         })
         Save-AkState
         if ($status -eq 'FAILED') {
-            Write-StepProgress -Completed $before -StepNo $stepNo -Status $status -Name $Name
-            Write-AkBanner -Completed $before -StepNo $stepNo -Status $status -Name $Name -Activity ''
+            Write-StepProgress -Completed $before -StepNo $stepNo -Status $status -Name $displayName
+            Write-AkBanner -Completed $before -StepNo $stepNo -Status $status -Name $displayName -Activity ''
         } else {
-            Write-StepProgress -Completed $stepNo -StepNo $stepNo -Status $status -Name $Name
-            Write-AkBanner -Completed $stepNo -StepNo $stepNo -Status $status -Name $Name -Activity ''
+            Write-StepProgress -Completed $stepNo -StepNo $stepNo -Status $status -Name $displayName
+            Write-AkBanner -Completed $stepNo -StepNo $stepNo -Status $status -Name $displayName -Activity ''
         }
     }
 }
@@ -273,10 +274,11 @@ function Invoke-AkOptionalStep {
     } catch {
         $failure = [ordered]@{ id = $Id; name = $Name; reason = $_.Exception.Message }
         [void]$script:OptionalFailures.Add($failure)
+        $script:AkFailureDisplay[$Id] = Get-AkExceptionText -Exception $_.Exception -Canonical $failure.reason
         Save-AkState
         Add-AkSupportSection ("Optional step failed - $Id")
         Add-AkSupportLine ("Reason: {0}" -f $failure.reason)
-        Write-Warn ("Selected optional step failed; continuing with independent steps: {0}: {1}" -f $Name, $failure.reason)
+        Write-Warn ((Get-AkWord -Key 'windows.plan_steps.message_039') -f (Get-AkStepText -Steps $script:Steps -Id $Id -Canonical $Name), (Get-AkRetainedText -Value $script:AkFailureDisplay[$Id] -Canonical $failure.reason))
         return $false
     }
 }
@@ -285,21 +287,21 @@ function Write-AkOptionalFailureSummary {
     if ($script:OptionalFailures.Count -eq 0) { return }
     Add-AkSupportSection 'Partial installation summary'
     Write-Host ''
-    Write-Host 'Agent Kaizen core setup is ready, but selected optional components failed:' -ForegroundColor Yellow
+    Write-Host (Get-AkWord -Key 'windows.plan_steps.message_040') -ForegroundColor Yellow
     foreach ($failure in $script:OptionalFailures) {
-        Write-Host ("  - {0}: {1}" -f $failure.name, $failure.reason) -ForegroundColor Yellow
+        Write-Host ("  - {0}: {1}" -f (Get-AkStepText -Steps $script:Steps -Id $failure.id -Canonical $failure.name), (Get-AkRetainedText -Value $script:AkFailureDisplay[$failure.id] -Canonical $failure.reason)) -ForegroundColor Yellow
         Add-AkSupportLine ("{0}: {1}" -f $failure.id, $failure.reason)
     }
-    $optionalIds = @('gh', 'skills', 'dotnet', 'cmake', 'node', 'claude-runtime', 'vscode')
+    $optionalIds = @('gh', 'skills', 'dotnet', 'cmake', 'node', 'vscode')
     $skipped = @($script:StepRecords | Where-Object { $_.status -eq 'SKIPPED' -and $optionalIds -contains $_.id })
     if ($skipped.Count -gt 0) {
-        Write-Host 'Optional components explicitly skipped or not selected:' -ForegroundColor DarkGray
+        Write-Host (Get-AkWord -Key 'windows.plan_steps.message_041') -ForegroundColor DarkGray
         foreach ($step in $skipped) {
-            Write-Host ("  - {0}: {1}" -f $step.name, $step.reason) -ForegroundColor DarkGray
+            Write-Host ("  - {0}: {1}" -f (Get-AkStepText -Steps $script:Steps -Id $step.id -Canonical $step.name), (Get-AkRetainedText -Value $script:AkSkipDisplay[$step.id] -Canonical $step.reason)) -ForegroundColor DarkGray
             Add-AkSupportLine ("Skipped {0}: {1}" -f $step.id, $step.reason)
         }
     }
-    Write-Host 'Final status: PARTIAL (exit code 1). Rerun after addressing the listed optional components.' -ForegroundColor Yellow
+    Write-Host (Get-AkWord -Key 'windows.plan_steps.message_042') -ForegroundColor Yellow
 }
 
 function Quote-NativeArg {

@@ -1,39 +1,39 @@
-# Bounded Windows installer functions: repository.
+﻿# Bounded Windows installer functions: repository.
 
 function Step-Preflight {
     $self = $env:AK_SELF
     $sourceDir = if ($self) { Split-Path -Parent $self } else { '<unknown>' }
-    Write-Info "Installer source: $sourceDir"
-    Write-Info "Windows Sandbox detected: $(if (Test-WindowsSandbox) { 'yes' } else { 'no' })"
+    Write-Info (Get-AkWord -Key 'windows.repository.message_001' -Values @("$sourceDir"))
+    Write-Info (Get-AkWord -Key 'windows.repository.message_002' -Values @("$(if (Test-WindowsSandbox) { 'yes' } else { 'no' })"))
     Write-Info "NoNetwork=$([bool]$NoNetwork); NoExternalActions=$([bool]$NoExternalActions); NoUserEnvWrites=$([bool]$NoUserEnvWrites); NoPrompt=$([bool]$NoPrompt)"
     $sac = Get-AkSmartAppControlState
     $script:SmartAppControl = $sac
-    Write-Info "Smart App Control: $sac"
+    Write-Info (Get-AkWord -Key 'windows.repository.message_004' -Values @("$sac"))
     if ($sac -eq 'Enforce' -or $sac -eq 'Evaluation') {
-        Write-Warn "Smart App Control is $sac. It can block unsigned/low-reputation binaries and installer engines, so Git may show a `"Bad Image`" dialog and the Python install may not complete."
-        Write-Info 'There is no programmatic bypass. If a tool install fails under Smart App Control,'
-        Write-Info 'turn it off in Windows Security > App & browser control > Smart App Control settings, then rerun this installer.'
+        Write-Warn (Get-AkWord -Key 'windows.repository.message_005' -Values @("$sac"))
+        Write-Info (Get-AkWord -Key 'windows.repository.message_006')
+        Write-Info (Get-AkWord -Key 'windows.repository.message_007')
         Add-AkSupportSection 'Smart App Control'
         Add-AkSupportLine "State: $sac (can block unsigned DLLs and installer engines; may cause tool-install failures)"
     }
     if ($RepoSource -and (Test-Path -LiteralPath $RepoSource)) {
         $attrs = (Get-Item -LiteralPath $RepoSource -Force).Attributes
         if (($attrs -band [IO.FileAttributes]::ReadOnly) -ne 0) {
-            Write-Warn 'RepoSource is marked read-only; installer will clone from it and write only under DEVROOT.'
+            Write-Warn (Get-AkWord -Key 'windows.repository.message_008')
         }
     }
     if ($script:DevRoot -match '^[A-Za-z]:\\?$') {
-        throw 'DEVROOT must be a folder path, not only a drive root.'
+        throw (New-AkLanguageError -Key 'windows.repository.message_009')
     }
 }
 
 function Step-Repo {
     $source = if ($RepoSource) { $RepoSource } else { $RepoUrl }
     if (Test-Path -LiteralPath (Join-Path $script:RepoPath '.git')) {
-        Write-Info "Repository already exists: $script:RepoPath"
+        Write-Info (Get-AkWord -Key 'windows.repository.message_010' -Values @("$script:RepoPath"))
         Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'rev-parse', '--is-inside-work-tree') -Note 'Validate existing Agent Kaizen repository.' | Out-Null
         if (-not $UpdateExisting -and -not $Ref) {
-            Set-AkStepSkipped 'repository already valid; update not requested (use -UpdateExisting to fetch and fast-forward)'
+            Set-AkStepSkipped (New-AkLanguageText -Key 'windows.repository.extra_006')
             return
         }
         $networkSource = Test-NetworkRepoSource $source
@@ -41,11 +41,11 @@ function Step-Repo {
             Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'fetch', '--all', '--tags', '--prune') -Network -Note 'Refresh existing repository because update intent was explicit.' | Out-Null
         } elseif ($networkSource -and $NoNetwork) {
             if ($UpdateExisting) {
-                throw '-UpdateExisting was requested, but -NoNetwork blocks fetching the network repository. Remove one of those flags or provide an explicit local -RepoSource.'
+                throw (New-AkLanguageError -Key 'windows.repository.message_011')
             }
-            Write-Warn 'Repository fetch is blocked by -NoNetwork; only already-local refs can be used.'
+            Write-Warn (Get-AkWord -Key 'windows.repository.message_012')
         } elseif ($UpdateExisting) {
-            if (-not (Test-Path -LiteralPath $source)) { throw "Local repository update source is unavailable: $source" }
+            if (-not (Test-Path -LiteralPath $source)) { throw (New-AkLanguageError -Key 'windows.repository.message_013' -Values @("$source")) }
             Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'fetch', $source, '--tags', '--prune') -Note 'Refresh existing repository from the explicit local source.' | Out-Null
         }
         if ($Ref) {
@@ -55,17 +55,38 @@ function Step-Repo {
         } elseif (-not $networkSource -and $UpdateExisting) {
             Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'merge', '--ff-only', 'FETCH_HEAD') -Note 'Fast-forward existing repository from the explicit local source.' | Out-Null
         } else {
-            Set-AkStepSkipped 'repository valid; update requested but network access is disabled'
+            Set-AkStepSkipped (New-AkLanguageText -Key 'windows.repository.extra_014')
         }
         return
     }
     if (Test-Path -LiteralPath $script:RepoPath) {
-        throw "Target repository folder exists but is not a git repository: $script:RepoPath"
+        $foreign = @(Get-ChildItem -LiteralPath $script:RepoPath -Force -ErrorAction Stop | Where-Object { -not ($_.PSIsContainer -and $_.Name -eq 'setup') })
+        if ($foreign.Count -gt 0) { throw (New-AkLanguageError -Key 'windows.repository.message_014' -Values @("$script:RepoPath")) }
     }
-    $cloneArgs = @('clone', $source, $script:RepoPath)
-    Invoke-Native -FilePath $script:Git -ArgumentList $cloneArgs -Network:(Test-NetworkRepoSource $source) -Note 'Clone Agent Kaizen repository.' | Out-Null
-    if ($Ref) {
-        Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'checkout', $Ref) -Note 'Check out requested Agent Kaizen ref.' | Out-Null
+    Initialize-AkRepoInPlace -Source $source
+}
+
+function Initialize-AkRepoInPlace {
+    # git clone refuses a non-empty folder and the setup folder is already in place, so the repository starts beside it.
+    # A failed start removes its partial .git folder so a rerun starts over instead of reusing an empty repository.
+    param([Parameter(Mandatory)][string] $Source)
+    $network = Test-NetworkRepoSource $Source
+    try {
+        Invoke-Native -FilePath $script:Git -ArgumentList @('init', $script:RepoPath) -Note 'Start the Agent Kaizen repository beside its setup folder.' | Out-Null
+        Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'remote', 'add', 'origin', $Source) -Note 'Add the Agent Kaizen source as origin.' | Out-Null
+        Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'fetch', '--tags', 'origin') -Network:$network -Note 'Fetch Agent Kaizen repository data.' | Out-Null
+        if ($Ref) {
+            Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'checkout', $Ref) -Note 'Check out requested Agent Kaizen ref.' | Out-Null
+        } else {
+            Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'remote', 'set-head', 'origin', '--auto') -Network:$network -Note 'Resolve the default branch of origin.' | Out-Null
+            $branch = ''
+            try { $branch = ([string](@(& $script:Git -C $script:RepoPath symbolic-ref --short refs/remotes/origin/HEAD 2>$null) | Select-Object -First 1)).Trim() } catch {}
+            if (-not $branch) { throw (New-AkLanguageError -Key 'windows.repository.message_015' -Values @("$Source")) }
+            Invoke-Native -FilePath $script:Git -ArgumentList @('-C', $script:RepoPath, 'checkout', '--track', $branch) -Note 'Check out the default Agent Kaizen branch with upstream tracking.' | Out-Null
+        }
+    } catch {
+        Remove-Item -LiteralPath (Join-Path $script:RepoPath '.git') -Recurse -Force -ErrorAction SilentlyContinue
+        throw
     }
 }
 
@@ -74,10 +95,10 @@ function Step-Venv {
         New-Item -ItemType Directory -Path (Split-Path -Parent $script:VenvRoot) -Force | Out-Null
         Invoke-Native -FilePath $script:Python -ArgumentList @('-m', 'venv', $script:VenvRoot) -Note 'Create shared Agent Kaizen Python venv.' | Out-Null
     } else {
-        Write-Ok "Shared venv already exists: $script:VenvRoot"
+        Write-Ok (Get-AkWord -Key 'windows.repository.extra_023' -Values @("$script:VenvRoot"))
     }
     if (-not (Test-Path -LiteralPath $script:VenvPython)) {
-        throw "Venv Python was not created: $script:VenvPython"
+        throw (New-AkLanguageError -Key 'windows.repository.message_016' -Values @("$script:VenvPython"))
     }
     Invoke-Native -FilePath $script:VenvPython -ArgumentList @('-c', 'import sys; print(sys.executable)') -Note 'Validate shared venv Python.' | Out-Null
 }
@@ -85,12 +106,12 @@ function Step-Venv {
 function Step-Dependencies {
     $requirements = Join-Path $script:RepoPath 'requirements-kaizen.txt'
     if (-not (Test-Path -LiteralPath $requirements)) {
-        throw "Missing requirements file: $requirements"
+        throw (New-AkLanguageError -Key 'windows.repository.message_017' -Values @("$requirements"))
     }
     # Pre-flight (Verify pillar): skip only when every exact mandatory pin is installed and the
     # PyNaCl, pyturso/turso, and typing-extensions runtime imports all load.
     if (Test-AkPythonDependenciesReady) {
-        Write-Ok 'All exact Python dependency pins and runtime imports are already satisfied; skipping.'
+        Write-Ok (Get-AkWord -Key 'windows.repository.extra_027')
         return
     }
     Invoke-Native -FilePath $script:VenvPython -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'pip') -Network -WorkingDirectory $script:RepoPath -Note 'Upgrade pip in shared venv.' | Out-Null
@@ -104,7 +125,7 @@ function Step-Dependencies {
     if (Test-Path -LiteralPath $repoWheels) { $wheelDirs.Add($repoWheels) }
     if ($PyTursoWheelUrl) {
         $whl = Join-Path $script:WheelCache ([IO.Path]::GetFileName(([Uri]$PyTursoWheelUrl).LocalPath))
-        Invoke-AkDownload -Uri $PyTursoWheelUrl -OutFile $whl -Label 'pyturso wheel' -Verify zip -MinimumBytes 100KB -ExpectedSha256 $PyTursoWheelSha256
+        Invoke-AkDownload -Uri $PyTursoWheelUrl -OutFile $whl -Label (New-AkLanguageText -Key 'windows.repository.extra_029') -Verify zip -MinimumBytes 100KB -ExpectedSha256 $PyTursoWheelSha256
     }
     $compatibleWheel = Get-AkCompatiblePytursoWheel -Directories $wheelDirs.ToArray()
     $haveWheel = -not [string]::IsNullOrWhiteSpace($compatibleWheel)
@@ -118,18 +139,18 @@ function Step-Dependencies {
         $vsDevShell = Get-AkVsDevShell
         if (-not $cargo -or -not $vsDevShell) {
             Write-Host ''
-            Write-Host 'No compatible prebuilt pyturso wheel was found, so this run must compile from source,' -ForegroundColor Red
-            Write-Host 'but a complete Rust + Visual Studio C++ build toolchain is not available.' -ForegroundColor Red
-            Write-Host 'Rerun and install/repair Rust + Build Tools, or place a compatible prebuilt pyturso wheel in:'
+            Write-Host (Get-AkWord -Key 'windows.repository.message_018') -ForegroundColor Red
+            Write-Host (Get-AkWord -Key 'windows.repository.message_019') -ForegroundColor Red
+            Write-Host (Get-AkWord -Key 'windows.repository.message_020')
             Write-Host ("  {0}" -f $script:WheelCache)
-            Write-Host '(or pass -PyTursoWheelUrl <url> -PyTursoWheelSha256 <sha256>). See setup/SETUP.md.'
-            throw 'Cannot install pyturso: no compatible prebuilt wheel, no exact installed binding, and no complete build toolchain.'
+            Write-Host (Get-AkWord -Key 'windows.repository.message_021')
+            throw (New-AkLanguageError -Key 'windows.repository.message_022')
         }
         # Enter the VS Developer environment so cl.exe / link.exe / the Windows SDK are on PATH,
         # and make sure cargo is reachable, before pip drives the maturin build.
-        Write-Info 'Entering the Visual Studio Developer environment for the native build...'
+        Write-Info (Get-AkWord -Key 'windows.repository.message_023')
         if (-not (Enter-AkVsDevEnv)) {
-            throw 'Visual Studio Build Tools were found, but the Developer Shell environment could not be activated for the pyturso source build.'
+            throw (New-AkLanguageError -Key 'windows.repository.message_024')
         }
         if ($script:RustRoot) { Add-AkPathEntry (Join-Path $script:RustRoot '.cargo\bin') }
     }
@@ -143,14 +164,14 @@ function Step-Dependencies {
     Invoke-Native -FilePath $script:VenvPython -ArgumentList $pipArgs.ToArray() -Network -WorkingDirectory $script:RepoPath -Note $note | Out-Null
 
     if (-not (Test-AkPythonDependenciesReady)) {
-        throw 'pip completed, but one or more exact mandatory dependency pins or runtime imports failed validation.'
+        throw (New-AkLanguageError -Key 'windows.repository.message_025')
     }
 
     if ($needsSourceBuild) {
         # Cache the freshly built wheel so later runs / machines can skip the toolchain.
         try {
             Invoke-Native -FilePath $script:VenvPython -ArgumentList @('-m', 'pip', 'wheel', 'pyturso==0.6.1', '-w', $script:WheelCache) -Network -WorkingDirectory $script:RepoPath -Note 'Cache the built pyturso wheel for reuse.' | Out-Null
-        } catch { Write-Warn "Could not cache the built pyturso wheel: $($_.Exception.Message)" }
+        } catch { Write-Warn (Get-AkWord -Key 'windows.repository.message_026' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)"))) }
     }
 
     # Import smoke check. This is the validation point for whether the native module runs here
@@ -159,10 +180,10 @@ function Step-Dependencies {
         Invoke-Native -FilePath $script:VenvPython -ArgumentList @('-c', 'import turso') -WorkingDirectory $script:RepoPath -Note 'Verify the pyturso distribution imports through the turso namespace.' | Out-Null
     } catch {
         Write-Host ''
-        Write-Host 'The pyturso distribution installed, but its turso import namespace failed to load.' -ForegroundColor Red
+        Write-Host (Get-AkWord -Key 'windows.repository.message_027') -ForegroundColor Red
         if ($script:SmartAppControl -eq 'Enforce' -or $script:SmartAppControl -eq 'Evaluation') {
-            Write-Host "Smart App Control is $script:SmartAppControl and may be blocking the native module (.pyd)." -ForegroundColor Red
-            Write-Host 'The mirrored logs capture the exact error for follow-up.'
+            Write-Host (Get-AkWord -Key 'windows.repository.message_028' -Values @("$script:SmartAppControl")) -ForegroundColor Red
+            Write-Host (Get-AkWord -Key 'windows.repository.message_029')
         }
         throw
     }
@@ -172,7 +193,7 @@ function Get-AkAvailableSkills {
     # Live-enumerate the owner's published skill repos: LevyBytes/AI-skill-drafting + AI-SKILL-*.
     # Map each repo to its skill folder name (strip the AI-SKILL- / AI- prefix): AI-SKILL-git -> git,
     # AI-skill-drafting -> skill-drafting. -creplace is case-sensitive so the two forms do not collide. Network/safety/API failures throw; callers must catch.
-    Assert-NetworkAllowed 'GitHub skill repo enumeration'
+    Assert-NetworkAllowed (New-AkLanguageText -Key 'windows.repository.extra_039')
     $repos = Invoke-RestMethod -Uri 'https://api.github.com/users/LevyBytes/repos?per_page=100&type=public' -Headers @{ 'User-Agent' = 'AgentKaizenInstaller'; 'Accept' = 'application/vnd.github+json' } -ErrorAction Stop
     $skills = New-Object System.Collections.Generic.List[object]
     foreach ($r in $repos) {
@@ -188,44 +209,43 @@ function Get-AkAvailableSkills {
 function Invoke-AkSkillsInto {
     # Ask which published skills to install (skill-drafting always). The normal install routes this
     # through the optional-step wrapper, so required skill failures become truthful PARTIAL results.
-    # clone each into DEVROOT\SKILLS\skills\<name>, and junction it into the given project's
+    # clone each into DEVROOT\SKILLS\<name>, and junction it into the given project's
     # .agents\skills + .claude\skills. Headless/-NoPrompt installs skill-drafting only. Shared by the
     # normal skills step and the duplication flow; NoNetwork/NoExternalActions skip before discovery.
-    param([Parameter(Mandatory)][string] $RepoPath, [string] $VenvPython)
+    param([Parameter(Mandatory)][string] $RepoPath)
         $store = Join-Path $script:DevRoot 'SKILLS'
-        $skillsDir = Join-Path $store 'skills'
-        New-Item -ItemType Directory -Path $skillsDir -Force | Out-Null
+        New-Item -ItemType Directory -Path $store -Force | Out-Null
 
         if ($NoNetwork -or $NoExternalActions) {
-            Write-Warn 'Skills download is blocked by installer safety mode; skipping (run setup/link-skills later).'
-            Set-AkStepSkipped 'skills download blocked by installer safety mode'
+            Write-Warn (Get-AkWord -Key 'windows.repository.message_030')
+            Set-AkStepSkipped (New-AkLanguageText -Key 'windows.repository.extra_045')
             return
         }
         $git = Resolve-GitExe
-        if (-not $git) { throw 'The selected Git provider is unavailable; skills cannot be installed.' }
+        if (-not $git) { throw (New-AkLanguageError -Key 'windows.repository.message_031') }
 
         $available = @()
-        try { $available = @(Get-AkAvailableSkills) } catch { throw "Could not list published skills from GitHub: $($_.Exception.Message)" }
-        if (-not $available -or $available.Count -eq 0) { throw 'No published Agent Kaizen skills were returned by GitHub.' }
+        try { $available = @(Get-AkAvailableSkills) } catch { throw (New-AkLanguageError -Key 'windows.repository.message_032' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)"))) }
+        if (-not $available -or $available.Count -eq 0) { throw (New-AkLanguageError -Key 'windows.repository.message_033') }
 
         # skill-drafting is always installed; the rest come from the prompt (or default headless).
         $selected = New-Object System.Collections.Generic.List[object]
         $drafting = $available | Where-Object { $_.Name -eq 'skill-drafting' } | Select-Object -First 1
-        if (-not $drafting) { throw 'The required skill-drafting package was not present in the published skill inventory.' }
+        if (-not $drafting) { throw (New-AkLanguageError -Key 'windows.repository.message_034') }
         $selected.Add($drafting)
         $optional = @($available | Where-Object { $_.Name -ne 'skill-drafting' })
 
         if (Test-AkCanPrompt) {
             Write-Host ''
-            Write-Host 'Agent Kaizen skills (skill-drafting is always installed):'
-            Write-Host ("Skills are reusable agent instruction packages stored once under {0} and linked into this project." -f $skillsDir)
-            Write-Host 'Choose only the domains you want agents to discover here; existing skills are validated and are updated only with -UpdateExisting.'
+            Write-Host (Get-AkWord -Key 'windows.repository.message_035')
+            Write-Host ((Get-AkWord -Key 'windows.repository.message_036') -f $store)
+            Write-Host (Get-AkWord -Key 'windows.repository.message_037')
             for ($i = 0; $i -lt $optional.Count; $i++) { Write-Host ("  {0,2}) {1}" -f ($i + 1), $optional[$i].Name) }
             Write-Host ''
             while ($true) {
-                $answer = ([string](Read-Host "Enter numbers to add (comma-separated), 'all', or Enter for skill-drafting only")).Trim()
+                $answer = ([string](Read-Host (Get-AkWord -Key 'windows.repository.message_038'))).Trim()
                 if (-not $answer) { break }
-                if ($answer -eq 'all') { foreach ($o in $optional) { $selected.Add($o) }; break }
+                if ((Resolve-AkLanguageChoice -Domain 'selection' -Value $answer) -eq 'all') { foreach ($o in $optional) { $selected.Add($o) }; break }
                 $tokens = @($answer -split '[,\s]+' | Where-Object { $_ })
                 $indexes = New-Object System.Collections.Generic.List[int]
                 $valid = $tokens.Count -gt 0
@@ -235,67 +255,47 @@ function Invoke-AkSkillsInto {
                     if ($idx -lt 0 -or $idx -ge $optional.Count) { $valid = $false; break }
                     $indexes.Add($idx)
                 }
-                if (-not $valid) { Write-Warn "Use 'all' or displayed skill numbers only."; continue }
+                if (-not $valid) { Write-Warn (Get-AkWord -Key 'windows.repository.message_039'); continue }
                 foreach ($idx in $indexes) { $selected.Add($optional[$idx]) }
                 break
             }
         } else {
-            Write-Info 'Non-interactive mode: installing skill-drafting only.'
+            Write-Info (Get-AkWord -Key 'windows.repository.message_040')
         }
 
         $mirrors = @((Join-Path $RepoPath '.agents\skills'), (Join-Path $RepoPath '.claude\skills'))
         foreach ($m in $mirrors) { New-Item -ItemType Directory -Path $m -Force | Out-Null }
         $linked = 0
-        $changed = $false
         foreach ($skill in ($selected | Sort-Object Name -Unique)) {
-            $dest = Join-Path $skillsDir $skill.Name
+            $dest = Join-Path $store $skill.Name
             try {
                 if (Test-Path -LiteralPath (Join-Path $dest '.git')) {
                     if ($UpdateExisting) {
                         Invoke-Native -FilePath $git -ArgumentList @('-C', $dest, 'pull', '--ff-only') -Network -Note ("Updating skill {0} because update intent was explicit." -f $skill.Name) | Out-Null
-                        $changed = $true
                     } else {
-                        Write-Info ("Skill already present; validating without pulling: {0}" -f $skill.Name)
+                        Write-Info ((Get-AkWord -Key 'windows.repository.message_041') -f $skill.Name)
                     }
                 } elseif (-not (Test-Path -LiteralPath $dest)) {
                     Invoke-Native -FilePath $git -ArgumentList @('clone', '--depth', '1', $skill.CloneUrl, $dest) -Network -Note ("Cloning skill {0}." -f $skill.Name) | Out-Null
-                    $changed = $true
                 }
                 if (-not (Test-Path -LiteralPath (Join-Path $dest 'SKILL.md'))) {
-                    if ($skill.Name -eq 'skill-drafting') { throw 'The required skill-drafting package has no SKILL.md.' }
-                    Write-Warn ("Skill {0} has no SKILL.md; not linking." -f $skill.Name)
+                    if ($skill.Name -eq 'skill-drafting') { throw (New-AkLanguageError -Key 'windows.repository.message_042') }
+                    Write-Warn ((Get-AkWord -Key 'windows.repository.message_043') -f $skill.Name)
                     continue
                 }
                 foreach ($m in $mirrors) {
                     $link = Join-Path $m $skill.Name
-                    if (-not (Test-Path -LiteralPath $link)) { New-Item -ItemType Junction -Path $link -Target $dest | Out-Null; $changed = $true }
+                    if (-not (Test-Path -LiteralPath $link)) { New-Item -ItemType Junction -Path $link -Target $dest | Out-Null }
                 }
                 $linked += 1
-                Write-Ok ("skill linked: {0}" -f $skill.Name)
+                Write-Ok ((Get-AkWord -Key 'windows.repository.extra_052') -f $skill.Name)
             } catch {
                 if ($skill.Name -eq 'skill-drafting') { throw }
-                Write-Warn ("Skill {0} failed: {1}" -f $skill.Name, $_.Exception.Message)
+                Write-Warn ((Get-AkWord -Key 'windows.repository.message_044') -f $skill.Name, (Get-AkErrorText $_.Exception))
             }
         }
-        Write-Ok ("{0} skill(s) installed and linked into .agents\skills and .claude\skills." -f $linked)
-
-        # Preview the skill index only when something was newly cloned/linked (or the index is
-        # missing). Applying the generated plan remains a separate owner-approved action.
-        $builder = Join-Path $skillsDir 'skill-drafting\scripts\skill_builder.py'
-        $indexMd = Join-Path $RepoPath '.claude\skills\INDEX.md'
-        if ($changed -or -not (Test-Path -LiteralPath $indexMd)) {
-            if ((Test-Path -LiteralPath $builder) -and $VenvPython -and (Test-Path -LiteralPath $VenvPython)) {
-                try {
-                    $indexRoot = Join-Path $RepoPath '.claude\skills'
-                    $indexMirror = Join-Path $RepoPath '.agents\skills'
-                    Invoke-Native -FilePath $VenvPython -ArgumentList @($builder, 'index', $indexRoot, '--mirror', $indexMirror) -WorkingDirectory $RepoPath -Note 'Previewing skill index reconciliation with the cross-version actionless command shape; this step does not write.' | Out-Null
-                    Write-Warn ("Apply only after reviewing the plan: {0} {1} index apply {2} --mirror {3} --confirm-plan PLAN_SHA256" -f $VenvPython, $builder, $indexRoot, $indexMirror)
-                } catch { Write-Warn "Skill index reconciliation preview skipped: $($_.Exception.Message)" }
-            }
-        } else {
-            Write-Info 'Skill index inputs unchanged; skipping reconciliation preview.'
-        }
+        Write-Ok ((Get-AkWord -Key 'windows.repository.extra_054') -f $linked)
 }
 
-# Thin wrapper: the normal skills step targets the primary repo + shared venv.
-function Ensure-Skills { Invoke-AkSkillsInto -RepoPath $script:RepoPath -VenvPython $script:VenvPython }
+# Thin wrapper: the normal skills step targets the primary repo.
+function Ensure-Skills { Invoke-AkSkillsInto -RepoPath $script:RepoPath }

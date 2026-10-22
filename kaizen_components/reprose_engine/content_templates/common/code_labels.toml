@@ -1,0 +1,64 @@
+schema_version = 1
+
+# Fence labels: the language each alias names, and the labels that name a transcript or an illustration rather than a
+# language to parse. Any other label is lowercased, then named by Pygments when it knows it.
+
+[maps."common.code_labels.aliases"]
+description = """\
+    Fence labels and the language each names; Svelte components are HTML with script and style elements, and Pygments \
+    has no lexer of their own."""
+
+[maps."common.code_labels.aliases".values]
+"py" = "python"
+"python3" = "python"
+"py3" = "python"
+"pyi" = "python"
+"python-console" = "pycon"
+"js" = "javascript"
+"node" = "javascript"
+"mjs" = "javascript"
+"cjs" = "javascript"
+"jquery" = "javascript"
+"ts" = "typescript"
+"yml" = "yaml"
+"htm" = "html"
+"xhtml" = "html"
+"sh" = "bash"
+"shell" = "bash"
+"zsh" = "bash"
+"ksh" = "bash"
+"shell-session" = "console"
+"terminal" = "console"
+"ps1" = "powershell"
+"pwsh" = "powershell"
+"posh" = "powershell"
+"bat" = "batch"
+"cmd" = "batch"
+"c++" = "cpp"
+"cxx" = "cpp"
+"cc" = "cpp"
+"hpp" = "cpp"
+"h" = "c"
+"cs" = "csharp"
+"c#" = "csharp"
+"rs" = "rust"
+"golang" = "go"
+"md" = "markdown"
+"txt" = "text"
+"plaintext" = "text"
+"plain" = "text"
+"none" = "text"
+"output" = "text"
+"log" = "text"
+"pseudo" = "pseudocode"
+"algorithm" = "pseudocode"
+"graphviz" = "dot"
+"svelte" = "html"
+
+[words."common.code_labels.transcripts"]
+description = "Labels of a session transcript: prompts with their commands and output."
+values = ["pycon", "console", "doscon", "ps1con"]
+
+[words."common.code_labels.illustrations"]
+description = "Labels of text, a traceback, a diagram, a diff or an HTTP exchange, which no parser checks."
+values = ["text", "pytb", "mermaid", "dot", "plantuml", "diff", "http"]

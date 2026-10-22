@@ -1,8 +1,8 @@
-# Bounded Windows installer functions: diagnostics.
+﻿# Bounded Windows installer functions: diagnostics.
 
 function Write-Info { param([string] $Message) Write-Host "      $Message" }
-function Write-Ok { param([string] $Message) Write-Host "      [ok] $Message" -ForegroundColor Green }
-function Write-Warn { param([string] $Message) Write-Host "      [warn] $Message" -ForegroundColor Yellow }
+function Write-Ok { param([string] $Message) Write-Host (Get-AkWord -Key 'windows.diagnostics.message_001' -Values @("$Message")) -ForegroundColor Green }
+function Write-Warn { param([string] $Message) Write-Host (Get-AkWord -Key 'windows.diagnostics.message_002' -Values @("$Message")) -ForegroundColor Yellow }
 
 function Write-Utf8NoBom {
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $Content)
@@ -62,11 +62,11 @@ function Start-AkTranscriptAndEnvironment {
     try {
         Start-Transcript -Path $script:TranscriptLogPath -Append | Out-Null
         $script:TranscriptStarted = $true
-        Write-Host ("Transcript log: {0}" -f $script:TranscriptLogPath)
-        Write-Host ("Support bundle: {0}" -f $script:SupportBundlePath)
+        Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_003') -f $script:TranscriptLogPath)
+        Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_004') -f $script:SupportBundlePath)
     } catch {
         Add-AkSupportLine ("Transcript start failed: {0}" -f $_.Exception.Message)
-        Write-Warn "Transcript could not start: $($_.Exception.Message)"
+        Write-Warn (Get-AkWord -Key 'windows.diagnostics.message_005' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
     }
 }
 
@@ -92,9 +92,9 @@ function Copy-AkLogMirror {
         if (-not [string]::IsNullOrWhiteSpace($script:StatePath) -and (Test-Path -LiteralPath $script:StatePath)) {
             Copy-Item -LiteralPath $script:StatePath -Destination $dest -Force -ErrorAction SilentlyContinue
         }
-        Write-Host ("Log mirror: {0}" -f $dest)
+        Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_006') -f $dest)
     } catch {
-        Write-Warn "Log mirror failed: $($_.Exception.Message)"
+        Write-Warn (Get-AkWord -Key 'windows.diagnostics.message_007' -Values @((Get-AkExceptionText -Exception $_.Exception -Canonical "$($_.Exception.Message)")))
     }
 }
 
@@ -177,32 +177,33 @@ function Get-AkRecoveryHint {
     param([string] $Reason)
     if ($Reason -match '0x80073CF3' -or $Reason -match 'WindowsAppRuntime') {
         $runtime = $script:WindowsAppRuntimeInstallerPath
-        if ([string]::IsNullOrWhiteSpace($runtime)) { $runtime = '<runtime installer path was not recorded>' }
+        $runtimeText = $runtime
+        if ([string]::IsNullOrWhiteSpace($runtime)) { $runtimeText = (New-AkLanguageText -Key 'windows.diagnostics.extra_013'); $runtime = $runtimeText.Canonical }
         return @(
-            'Windows reported an App Installer dependency failure.',
-            'Required dependency: Microsoft.WindowsAppRuntime.1.8 >= 8000.616.304.0',
-            ("Runtime installer: {0}" -f $runtime),
-            ("Manual retry: `"{0}`" --quiet" -f $runtime),
-            'Then rerun Install-Agent-Kaizen.cmd from a fresh terminal.'
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_014'),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_015'),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_016' -Values @($runtimeText)),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_017' -Values @($runtimeText)),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_018')
         )
     }
     if ($Reason -match 'direct download') {
         return @(
-            'Git and/or Python could not be installed automatically.',
-            'Install them manually, then rerun the installer:',
-            '  Git for Windows : https://git-scm.com/download/win',
-            '  Python 3.12+    : https://www.python.org/downloads/  (tick "Add python.exe to PATH")',
-            'If they were just installed, open a fresh terminal and rerun.'
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_020'),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_021'),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_022'),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_023'),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_024')
         )
     }
     if ($Reason -match 'Windows Package Manager|winget|WinGet') {
         return @(
-            'If App Installer was installed or repaired, open a fresh terminal and rerun the installer.',
-            'In Windows Sandbox, restart the sandbox session if a fresh terminal still cannot invoke winget.exe.',
-            'Manual fallback: install Git for Windows and Python 3.12+, then rerun.'
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_026'),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_027'),
+            (New-AkLanguageText -Key 'windows.diagnostics.extra_028')
         )
     }
-    return @('Fix the issue above, review the saved state and logs, then rerun; validated work is reused, but earlier changes may remain.')
+    return @((New-AkLanguageText -Key 'windows.diagnostics.extra_029'))
 }
 
 function Write-AkFailureReport {
@@ -218,29 +219,33 @@ function Write-AkFailureReport {
     if (-not [string]::IsNullOrWhiteSpace($script:LastCommandLogPath)) {
         Add-AkSupportLine ("Last command log: {0}" -f $script:LastCommandLogPath)
     }
+    $displayFailedStep = Get-AkWord -Key 'common.unknown'
+    if ($script:CurrentStep -gt 0 -and $script:CurrentStep -le $script:Steps.Count) {
+        $displayFailedStep = Get-AkStepText -Steps $script:Steps -Id $script:Steps[$script:CurrentStep - 1].Id -Canonical $failedStepName
+    }
     Write-Host ''
     Write-Host '================================================================' -ForegroundColor Red
-    Write-Host (" Agent Kaizen setup FAILED at step {0}/{1}: {2}" -f $script:CurrentStep, $script:Steps.Count, $failedStepName) -ForegroundColor Red
+    Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_008') -f $script:CurrentStep, $script:Steps.Count, $displayFailedStep) -ForegroundColor Red
     Write-Host '================================================================' -ForegroundColor Red
-    Write-Host ("Reason: {0}" -f $reason) -ForegroundColor Red
+    Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_009') -f (Get-AkErrorText $ErrorRecord.Exception)) -ForegroundColor Red
     if (-not [string]::IsNullOrWhiteSpace($script:LastCommandLogPath)) {
-        Write-Host ("Last command log: {0}" -f $script:LastCommandLogPath) -ForegroundColor Yellow
+        Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_010') -f $script:LastCommandLogPath) -ForegroundColor Yellow
     }
     if (-not [string]::IsNullOrWhiteSpace($script:TranscriptLogPath)) {
-        Write-Host ("Full transcript: {0}" -f $script:TranscriptLogPath) -ForegroundColor Yellow
+        Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_011') -f $script:TranscriptLogPath) -ForegroundColor Yellow
     }
     if (-not [string]::IsNullOrWhiteSpace($script:SupportBundlePath)) {
-        Write-Host ("Support bundle: {0}" -f $script:SupportBundlePath) -ForegroundColor Yellow
-        Write-Host ("Copy support bundle: type `"{0}`" | clip" -f $script:SupportBundlePath) -ForegroundColor Yellow
+        Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_012') -f $script:SupportBundlePath) -ForegroundColor Yellow
+        Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_013') -f $script:SupportBundlePath) -ForegroundColor Yellow
     }
     if (-not [string]::IsNullOrWhiteSpace($script:LogRoot)) {
-        Write-Host ("Logs folder: {0}" -f $script:LogRoot) -ForegroundColor Yellow
+        Write-Host ((Get-AkWord -Key 'windows.diagnostics.message_014') -f $script:LogRoot) -ForegroundColor Yellow
     }
     Write-Host ''
-    Write-Host 'Recovery hint:' -ForegroundColor Yellow
+    Write-Host (Get-AkWord -Key 'windows.diagnostics.message_015') -ForegroundColor Yellow
     foreach ($line in (Get-AkRecoveryHint -Reason $reason)) {
-        Write-Host ("  {0}" -f $line) -ForegroundColor Yellow
-        Add-AkSupportLine ("Recovery: {0}" -f $line)
+        Write-Host ("  {0}" -f (Get-AkDisplayText $line)) -ForegroundColor Yellow
+        Add-AkSupportLine ("Recovery: {0}" -f (Get-AkCanonicalText $line))
     }
 }
 
@@ -271,26 +276,26 @@ function Resolve-AkValidatedDevRoot {
     $candidate = ([string]$Path).Trim()
     $candidate = $candidate.Trim([char]'"')
     if ([string]::IsNullOrWhiteSpace($candidate)) {
-        throw 'DEVROOT cannot be blank. Choose D:\dev, C:\dev, or pass a custom folder path.'
+        throw (New-AkLanguageError -Key 'windows.diagnostics.message_016')
     }
     $full = (Resolve-AkFullPath $candidate).TrimEnd('\')
     $root = [IO.Path]::GetPathRoot($full)
     if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root)) {
-        throw "DEVROOT drive/root does not exist: $root"
+        throw (New-AkLanguageError -Key 'windows.diagnostics.message_017' -Values @("$root"))
     }
     if ($full.Equals($root.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'DEVROOT must be a folder path, not only a drive root.'
+        throw (New-AkLanguageError -Key 'windows.diagnostics.message_018')
     }
     $protectedRoots = @($env:WINDIR, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
     foreach ($protectedRoot in $protectedRoots) {
         if (Test-AkPathUnder -Path $full -Parent $protectedRoot) {
-            throw "DEVROOT must not be inside a protected system folder: $protectedRoot"
+            throw (New-AkLanguageError -Key 'windows.diagnostics.message_019' -Values @("$protectedRoot"))
         }
     }
     $exactProtectedRoots = @((Join-Path $env:SystemDrive 'Users'), $env:ProgramData) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
     foreach ($protectedRoot in $exactProtectedRoots) {
         if ($full.Equals((Resolve-AkFullPath $protectedRoot).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
-            throw "DEVROOT must not be the shared system-data root: $protectedRoot"
+            throw (New-AkLanguageError -Key 'windows.diagnostics.message_020' -Values @("$protectedRoot"))
         }
     }
     return $full

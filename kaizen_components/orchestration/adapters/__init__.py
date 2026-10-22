@@ -1,4 +1,4 @@
-"""Explicit engine-adapter registry and the frozen H2 turn contract.
+"""Explicit engine-adapter registry and the frozen turn contract.
 
 This is deliberately a three-entry constructor map, not a plugin framework. Public ``claude`` is
 normalized to the existing internal ``claude_cli`` lane at this boundary; imports stay lazy so asking
@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
+from kaizen_components.language_text import word
 
 
 DENIED_WORKSPACE_RECOVERY_REQUIRED = "DENIED_WORKSPACE_RECOVERY_REQUIRED"
@@ -53,7 +54,7 @@ def check_mutation_guard(callback: MutationGuard | None, action: Any) -> dict[st
         return None
     try:
         result = callback(action)
-    except Exception:  # noqa: BLE001 -- a lease/guard defect must fail closed without leaking details
+    except Exception:  # noqa: BLE001 (a lease/guard defect must fail closed without leaking details)
         result = False
     if result is None:
         return None
@@ -75,7 +76,7 @@ def check_mutation_guard(callback: MutationGuard | None, action: Any) -> dict[st
         "status": "DENIED",
         "code": DENIED_WORKSPACE_RECOVERY_REQUIRED,
         "retryable": False,
-        "required_action": "reconcile the workspace writer state before retrying the mutation",
+        "required_action": word('runtime.orchestration.adapters.required_action.reconcile_workspace_writer_state'),
     }
 
 
@@ -92,11 +93,11 @@ def resolve_broker_result(
     callback: ApprovalBrokerCallback,
     request: Mapping[str, Any],
 ) -> BrokerApprovalResult:
-    """Normalize legacy strings or an exact typed result; callback errors and every other shape deny."""
+    """Normalize a bare string or an exact typed result; callback errors and every other shape deny."""
 
     try:
         result = callback(dict(request))
-    except Exception:  # noqa: BLE001 -- the durable broker seam is fail-closed
+    except Exception:  # noqa: BLE001 (the durable broker seam is fail-closed)
         return BrokerApprovalResult("denied")
     # Typed results preserve negotiated input/evidence only on an exact approval; every other typed
     # decision is replaced with a data-free denial so an unknown vocabulary cannot smuggle fields.
@@ -119,10 +120,10 @@ class TurnResult:
     final_text: str | None = None
     error_code: str | None = None
     fatal: bool = False
-    # ARC-033: the accumulated display text of an interrupted or failed streaming turn; present only
+    # The accumulated display text of an interrupted or failed streaming turn; present only
     # when the turn ended non-OK with streamed content already shown, so it can persist durably.
     partial_text: str | None = None
-    # ARC-047: provider thinking remains a distinct backend channel and is never merged into final_text.
+    # Provider thinking remains a distinct backend channel and is never merged into final_text.
     thinking_text: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -141,10 +142,10 @@ class TurnResult:
 
 
 def normalize_turn_result(value: TurnResult | Mapping[str, Any]) -> TurnResult:
-    """Normalize a frozen result or a temporary legacy adapter result mapping.
+    """Normalize a frozen result or an adapter result mapping.
 
-    H2 adapters return :class:`TurnResult`. Mapping support is a bounded compatibility bridge for the
-    pre-H2 ``start_turn`` test seam (``turn_id``/``final``/``code``); malformed legacy results fail
+    Adapters return :class:`TurnResult`. Mapping support is a bounded bridge for the
+    ``start_turn`` test seam (``turn_id``/``final``/``code``); a malformed mapping fails
     closed as fatal rather than leaving a run falsely idle.
     """
 
@@ -157,8 +158,8 @@ def normalize_turn_result(value: TurnResult | Mapping[str, Any]) -> TurnResult:
     vendor_turn_id = value.get("vendor_turn_id", value.get("turn_id"))
     final_text = value.get("final_text", value.get("final"))
     error_code = value.get("error_code", value.get("code"))
-    # Legacy mappings did not carry fatal. Conservatively terminalize an unknown/failed legacy result;
-    # every H2 adapter specifies fatal explicitly.
+    # A mapping need not carry fatal. Conservatively terminalize an unknown or failed result;
+    # every adapter specifies fatal explicitly.
     raw_fatal = value.get("fatal")
     fatal = status not in ("OK", "CANCELED") if raw_fatal is None else bool(raw_fatal)
     partial_text = value.get("partial_text", value.get("partial"))
@@ -174,7 +175,9 @@ def normalize_turn_result(value: TurnResult | Mapping[str, Any]) -> TurnResult:
 
 @runtime_checkable
 class Adapter(Protocol):
-    """Common H2 lifecycle surface implemented by all three driven adapters."""
+    """Common lifecycle surface implemented by all three drive adapters: local (direct
+    drive of an open-weight model) and Claude and Codex (harness drive of the vendor's own
+    harness surfaces)."""
 
     @property
     def active_turn_id(self) -> str | None: ...
@@ -187,7 +190,7 @@ class Adapter(Protocol):
 
     def set_approval_broker(self, callback: ApprovalBrokerCallback | None) -> None: ...
 
-    def steer(self, text: str) -> Mapping[str, Any]: ...
+    def steer(self, text: str, /) -> Mapping[str, Any]: ...
 
     def interrupt(self) -> Mapping[str, Any]: ...
 
@@ -211,10 +214,10 @@ def _construct_codex(*args: Any, **kwargs: Any) -> Adapter:
 
 
 def _construct_claude(*args: Any, **kwargs: Any) -> Adapter:
-    """Lazily construct the Claude adapter without importing unrelated vendor lanes."""
-    from .claude_sdk import ClaudeSdkAdapter
+    """Lazily construct the Claude Code adapter without importing unrelated vendor lanes."""
+    from .claude_cli import ClaudeCliAdapter
 
-    return ClaudeSdkAdapter(*args, **kwargs)
+    return ClaudeCliAdapter(*args, **kwargs)
 
 
 # Internal lane keys remain unchanged. Public ``claude`` is an input alias only.

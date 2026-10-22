@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .local_llm_final_delta import _FinalDeltaExtractor
 from .local_llm_runtime.control import LocalLLMAdapterControlPart
 from .local_llm_runtime.session import LocalLLMAdapterSessionPart
 from .local_llm_runtime.tools import LocalLLMAdapterToolsPart
@@ -28,7 +29,6 @@ from .local_llm_support import (
     LocalLLMAdapterError,
     ToolSpec,
     WorkspaceProposalExecutor,
-    _FinalDeltaExtractor,
     build_default_tools,
     default_chat_provider,
     json,

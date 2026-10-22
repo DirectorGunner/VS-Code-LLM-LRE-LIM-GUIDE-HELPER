@@ -11,6 +11,7 @@ import time
 from datetime import timedelta
 from typing import Any
 
+from kaizen_components.json_text import json_text
 from .. import db
 from ..db_retry import ATTEMPTS, is_retryable, retry_delay
 from ..db_schema import FLEET_DDL, FLEET_INDEXES, FLEET_SCHEMA_VERSION
@@ -37,7 +38,7 @@ def _payload_redaction_fields(payload: dict[str, Any]) -> dict[str, Any]:
     fields: dict[str, Any] = {}
 
     def visit(value: Any, path: str, key: str | None = None) -> None:
-        rendered = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
+        rendered = value if isinstance(value, str) else json_text(value, sort_keys=True)
         fields[path] = rendered
         if key is not None:
             fields[f"{path}.pair"] = f"{key}: {rendered}"

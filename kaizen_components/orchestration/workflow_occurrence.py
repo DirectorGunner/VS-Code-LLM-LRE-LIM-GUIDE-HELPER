@@ -174,7 +174,8 @@ class WorkflowProjection:
                     occurrence["state"] = status_value
         else:
             status_value = event.get("status")
-            terminal = {"completed": "completed", "failed": "failed", "stopped": "killed"}.get(status_value)
+            terminal = {"completed": "completed", "failed": "failed", "stopped": "killed"}.get(status_value) \
+                if isinstance(status_value, str) else None
             if terminal is None:
                 raise WorkflowServiceError("DENIED_WORKFLOW_EVENT_INVALID", "status")
             occurrence["state"] = terminal

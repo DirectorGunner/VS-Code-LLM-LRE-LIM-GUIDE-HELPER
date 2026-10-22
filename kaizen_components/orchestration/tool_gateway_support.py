@@ -28,7 +28,7 @@ from typing import Any
 from . import children, policy
 from .adapters import BrokerApprovalResult, check_mutation_guard, resolve_broker_result
 from .apply_evidence import MAX_MISMATCHES, normalize_apply_evidence
-from .proposal_executor import ProposalExecutionError
+from .proposal_executor import ProposalExecutionError, WorkspaceProposalExecutor
 
 
 READ_MAX_BYTES = 256 * 1024
@@ -95,7 +95,8 @@ json.dump({'matches':matches,'truncated':truncated},sys.stdout,ensure_ascii=True
 
 PolicyDecider = Callable[[policy.RequestedAction, int], policy.Decision]
 ApprovalBroker = Callable[[Mapping[str, Any]], Any]
-ProposalExecutor = Callable[[Mapping[str, Any]], Mapping[str, Any]]
+# A plain apply callable, or the workspace executor whose prepare() answers an applier.
+ProposalExecutor = Callable[[Mapping[str, Any]], Mapping[str, Any]] | WorkspaceProposalExecutor
 OwnedSpawner = Callable[..., children.OwnedChild]
 
 
@@ -148,7 +149,7 @@ class _BoundedOutput:
                         self._remaining -= len(retained)
                     if len(retained) != len(encoded):
                         self.truncated = True
-        except Exception:  # noqa: BLE001 -- pipe errors are reported without provider-facing details
+        except Exception:  # noqa: BLE001 (pipe errors are reported without provider-facing details)
             self.failed = True
 
     def text(self, channel: str) -> str:
@@ -191,4 +192,69 @@ class ToolGatewayError(ValueError):
 
 
 
-__all__ = tuple(name for name in globals() if not name.startswith("__"))
+__all__ = [
+    "ApprovalBroker",
+    "BrokerApprovalResult",
+    "LIST_FILES",
+    "LIST_MAX_DEPTH",
+    "LIST_MAX_ENTRIES",
+    "LIST_MAX_SCANNED",
+    "MAX_MISMATCHES",
+    "Mapping",
+    "OwnedSpawner",
+    "PROCESS_DEFAULT_TIMEOUT_MS",
+    "PROCESS_MAX_ARGS",
+    "PROCESS_MAX_ARG_BYTES",
+    "PROCESS_MAX_COMMAND_BYTES",
+    "PROCESS_MAX_OUTPUT_BYTES",
+    "PROCESS_MAX_TIMEOUT_MS",
+    "PROPOSAL_MAX_CHANGES",
+    "PROPOSAL_MAX_SIDE_BYTES",
+    "PROPOSAL_MAX_TOTAL_BYTES",
+    "PROPOSE_CHANGES",
+    "Path",
+    "PolicyDecider",
+    "ProposalExecutionError",
+    "ProposalExecutor",
+    "READ_CHUNK_BYTES",
+    "READ_FILE",
+    "READ_MAX_BYTES",
+    "READ_MAX_LINES",
+    "RUN_PROCESS",
+    "SEARCH_MAX_FILES",
+    "SEARCH_MAX_FILE_BYTES",
+    "SEARCH_MAX_PREVIEW_CODEPOINTS",
+    "SEARCH_MAX_QUERY_BYTES",
+    "SEARCH_MAX_RESULTS",
+    "SEARCH_MAX_TOTAL_BYTES",
+    "SEARCH_TEXT",
+    "STRUCTURED_OUTPUT_MAX_BYTES",
+    "TOOL_NAMES",
+    "ToolContext",
+    "ToolGatewayError",
+    "_APPLY_EXTENTS",
+    "_ActiveProcess",
+    "_BoundedOutput",
+    "_BrokerOutcome",
+    "_CONTROL_OK",
+    "_FATAL_APPROVAL_CODES",
+    "_REGEX_TIMEOUT_SECONDS",
+    "_REGEX_WORKER",
+    "check_mutation_guard",
+    "children",
+    "codecs",
+    "deque",
+    "fnmatch",
+    "hashlib",
+    "json",
+    "normalize_apply_evidence",
+    "os",
+    "policy",
+    "re",
+    "resolve_broker_result",
+    "stat",
+    "subprocess",
+    "sys",
+    "threading",
+    "time",
+]

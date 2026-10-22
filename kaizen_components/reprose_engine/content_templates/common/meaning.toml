@@ -1,0 +1,127 @@
+schema_version = 1
+
+# The words that carry a statement's force, and the recasts that keep it. A negation or a modal the source states must
+# survive its rewording: the verifier reads both texts with the equivalent phrases and forms below as their canonical
+# words, counts and anchors the negations and modals left, and records any difference as a review finding against the
+# file. These are English words; another language declares its own.
+
+[words."common.meaning.negations"]
+description = "The words that negate a statement, counted and anchored to their scope after canonicalization."
+values = [
+    "no", "not", "never", "none", "neither", "nor", "unless", "without", "except", "fails", "disabled", "disallowed",
+    "forbidden",
+]
+
+[maps."common.meaning.negation_canonical"]
+description = "A negation word read as another when the negations of two texts are compared: the determiner no is not."
+values = { no = "not" }
+
+[words."common.meaning.negation_scope_skip"]
+description = """\
+    Words that never anchor a negation's scope, so the anchor is the first content word after the negation that both \
+    texts share: articles, auxiliaries, the verbs of doing and keeping, and anymore."""
+values = [
+    "a", "an", "any", "anymore", "be", "been", "being", "did", "do", "does", "for", "has", "have", "is", "of",
+    "perform", "performed", "performs", "retain", "retained", "retains", "the", "to", "was", "were", "will", "with",
+]
+
+[words."common.meaning.modals_possible"]
+description = "The modals of possibility and permission, the weakest force."
+values = ["may", "might", "can", "could", "optional", "potentially", "possibly"]
+
+[words."common.meaning.modals_advised"]
+description = "The modals of advice and intent, the middle force."
+values = ["should", "recommended", "advised", "expected", "intended"]
+
+[words."common.meaning.modals_required"]
+description = "The modals of obligation and invariance, the strongest force."
+values = ["must", "required", "always", "never"]
+
+[words."common.meaning.modal_qualifiers"]
+description = "Qualifiers counted like modals but without a force to swap: a change is a drop or an addition."
+values = ["deprecated", "only", "typically", "usually", "generally", "normally", "currently", "internally"]
+
+[words."common.meaning.modal_synonyms"]
+description = "The possibility modals that pair with each other within one clause as the same permission."
+values = ["can", "may", "might", "could", "potentially", "possibly"]
+
+[words."common.meaning.emphasis"]
+description = """\
+    Negations and modals that documentation writes in capitals for emphasis; each reads as the word, not as an \
+    identifier."""
+values = ["not", "no", "never", "always", "must", "should", "only", "may"]
+
+[maps."common.meaning.equivalent_phrases"]
+description = """\
+    Phrases read as their canonical words before negations and modals are counted, case ignored, any spacing between \
+    the words, each in this order and one pass each, so a phrase another phrase's canonical words complete, such as \
+    a contracted permission, is read through both: a recast between two phrases of one canonical form is the same \
+    negation or modal, so no longer and not any more count as the same negation."""
+[maps."common.meaning.equivalent_phrases".values]
+"whether or not" = "whether"
+"shouldn't" = "should not"
+"mustn't" = "must not"
+"couldn't" = "could not"
+"wouldn't" = "would not"
+"don't" = "not"
+"doesn't" = "not"
+"won't" = "not"
+"can't" = "not"
+"cannot" = "not"
+"isn't" = "not"
+"aren't" = "not"
+"didn't" = "not"
+"hasn't" = "not"
+"haven't" = "not"
+"do not" = "not"
+"does not" = "not"
+"will not" = "not"
+"can not" = "not"
+"not able" = "not"
+"unable" = "not"
+"not allowed to" = "may not"
+"never allowed to" = "may never"
+"not permitted to" = "may not"
+"never permitted to" = "may never"
+"allowed to" = "may"
+"permitted to" = "may"
+"other than" = "except"
+"aside from" = "except"
+"except for" = "except"
+"by default" = "default"
+"optionally" = "optional"
+"requires" = "required"
+"necessary" = "required"
+"at present" = "currently"
+"failure" = "fails"
+"disable" = "disabled"
+"no longer" = "not anymore"
+"not any more" = "not anymore"
+"any more" = "anymore"
+
+[patterns."common.meaning.negative_prefix_un"]
+expression = '''
+\bun(changed|set|modified|available|defined|specified|initialized|touched|used|affected|
+supported|successful|resolved|registered|loaded|known)\b
+'''
+flags = 66
+rationale = "An un- adjective reads as not plus its stem, so a recast between the two forms is the same negation."
+
+[patterns."common.meaning.negative_prefix_non"]
+expression = '\bnon(?:-[ \t]*|[ \t]+)([A-Za-z]+)\b'
+flags = 2
+rationale = "A hyphenated or spaced non- compound reads as not plus its complement."
+
+[patterns."common.meaning.negative_prefix_non_closed"]
+expression = '\bnon(manifold|overlapping)\b'
+flags = 2
+rationale = "A closed non- compound that documentation also writes open reads as not plus its complement."
+
+[maps."common.meaning.equivalent_forms"]
+description = """\
+    Each pattern whose matches are read as its replacement, with the matched group, after the equivalent phrases and \
+    in this order."""
+[maps."common.meaning.equivalent_forms".values]
+"common.meaning.negative_prefix_un" = 'not \1'
+"common.meaning.negative_prefix_non" = 'not \1'
+"common.meaning.negative_prefix_non_closed" = 'not \1'

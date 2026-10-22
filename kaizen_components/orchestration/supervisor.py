@@ -2,32 +2,28 @@
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+
 from .supervisor_core import (
     Any,
     ApprovalBroker,
     ArtifactCache,
-    CLAUDE_LOCAL_SETTINGS_REL,
-    CODEX_HOOK_SHIM_REL,
-    CODEX_OBSERVE_HOOK_EVENTS,
-    CODEX_PROJECT_HOOKS_REL,
     CONTINUATION_MAX_BYTES,
     Callable,
     ContinuationTooLarge,
+    DATA_ROOT,
     DRIVEN_APPROVAL_TIMEOUT_DEFAULT,
     DiffSnapshotError,
     DiffSnapshotManager,
     DrivenSession,
     ENGINE_ALIASES,
     EngineExitPolicy,
-    HOOK_SHIM_REL,
-    HistoryService,
     KaizenDenied,
     KeepaliveRegistry,
     LOGFILE,
     MODEL_CATALOG_TTL_SECONDS,
     Mapping,
     MaterializedTurn,
-    ModelIOStore,
     OWNERSHIP_FILE,
     OWNER_EXTENSION_SILENT,
     OWNER_VISIBLE_TERMINAL,
@@ -36,13 +32,8 @@ from .supervisor_core import (
     PIDFILE,
     PINNED_CLAUDE_SDK_VERSION,
     Path,
-    ProviderChunkAssembler,
-    ProviderIOStore,
-    ProviderPairAssembler,
-    REPO_ROOT,
     RUNTIME_DIR,
     SESSION_LONG_POLL_MAX_S,
-    SNAPSHOT_EVERY,
     SessionArtifactError,
     SessionArtifactMaterializer,
     SessionProtocolError,
@@ -68,12 +59,9 @@ from .supervisor_core import (
     _CAPABILITY_DISCOVERY_PENDING,
     _CAPABILITY_PROBE_JOIN_SECONDS,
     _CAPABILITY_PROBE_PASS_BUDGET_SECONDS,
-    _CLAUDE_CAPABILITY_PROBE_SUMMARY,
     _CLAUDE_DEFAULT_MAX_TURNS,
     _CLAUDE_MAX_TURNS_CEILING,
-    _CLAUDE_PROVIDER_RUNTIME_ENV,
     _CONTROL_IN_FLIGHT_INIT_LOCK,
-    _ClaudeProviderTarget,
     _DurableContinuationHistory,
     _EXTENSION_PACKAGE_MAX_BYTES,
     _EXTENSION_RUNTIME_ALLOWLIST,
@@ -108,7 +96,6 @@ from .supervisor_core import (
     _SHUTDOWN_HARD_EXIT_SECONDS,
     _SHUTDOWN_LOCK_ACQUIRE_SECONDS,
     _SOURCE_WRITER_MODES,
-    _SessionPolicyGate,
     _TOKENFILE_MAX_BYTES,
     _USER_INPUT_ANSWERS_MAX_BYTES,
     _USER_INPUT_ANSWER_MAX_BYTES,
@@ -123,14 +110,10 @@ from .supervisor_core import (
     _public_value,
     _registered_engines,
     _sanitize_user_input_questions,
-    _validated_claude_provider_command,
-    _validated_claude_provider_target,
     _validated_user_input_answers,
-    agent_runs,
     annotations,
     argparse,
     assert_redacted,
-    bind_model_io,
     build_continuation_prompt,
     build_session_list,
     build_workflow_relaunch_intent,
@@ -158,7 +141,6 @@ from .supervisor_core import (
     project_workflow_capabilities,
     read_resume_metadata,
     read_session_client_features,
-    recover_stranded_model_io,
     run_driven_turn,
     scan_external_claude_transcripts,
     secrets,
@@ -174,10 +156,7 @@ from .supervisor_core import (
     validate_context_refs,
     validate_durable_context_refs,
     validate_image_refs,
-    validate_inline_payload,
-    validate_provider_chunk,
     validate_provider_event,
-    validate_provider_pair,
     validate_resume_metadata,
     validate_window_id,
     validate_workflow_input,
@@ -194,18 +173,14 @@ from .supervision import (
     SupervisorBootControlPart,
     SupervisorCapabilityRefreshPart,
     SupervisorCapabilityStoragePart,
-    SupervisorClaudeHooksPart,
-    SupervisorCodexHooksPart,
     SupervisorContinuationHistoryPart,
     SupervisorContinuationResumePart,
     SupervisorDiffApprovalsPart,
     SupervisorDispatchPart,
     SupervisorFleetControlPart,
-    SupervisorHookRecordsPart,
     SupervisorLifecyclePart,
     SupervisorLocalCapabilitiesPart,
     SupervisorLocalPlatformProbePart,
-    SupervisorObservedHooksPart,
     SupervisorProviderCapturePart,
     SupervisorProviderTargetsPart,
     SupervisorRuntimeLoopPart,
@@ -224,6 +199,7 @@ from .supervision import (
     SupervisorWorkflowRevisionPart,
     SupervisorWorkflowRoutesPart,
 )
+from ..paths import shown_error, shown_path
 
 
 class Supervisor(
@@ -256,10 +232,6 @@ class Supervisor(
     SupervisorSessionCommandsPart,
     SupervisorAdapterLifecyclePart,
     SupervisorSessionEventsPart,
-    SupervisorCodexHooksPart,
-    SupervisorClaudeHooksPart,
-    SupervisorHookRecordsPart,
-    SupervisorObservedHooksPart,
     SupervisorRuntimeLoopPart,
 ):
     """In-process supervisor, directly drivable without a background daemon."""
@@ -272,17 +244,17 @@ def run_daemon(exit_after_boot: bool = False, *, workspace_root: Path | None = N
     """``daemon run`` runtime. Returns a JSON-able summary; on single-instance conflict
     returns a DENIED payload (exit 2) instead of raising.
 
-    ``parent_watch`` (D21) runs the silent extension-owned engine: it starts the stdin-EOF watch thread
-    and enables the keepalive-refcount self-quiesce exit rule inside ``run_forever``. ``owner_pid`` (fix
-    daemon-lifecycle) is the OWNING extension-host pid the parent-death watch tracks instead of a stale
-    construction-time ppid; None keeps the historical construction-time-parent backstop. Omitted/False keeps
-    the visible fleet-daemon behavior unchanged.
+    ``parent_watch`` runs the silent extension-owned engine: it starts the stdin-EOF watch thread
+    and enables the keepalive-refcount self-quiesce exit rule inside ``run_forever``. ``owner_pid`` is
+    the OWNING extension-host pid the parent-death watch tracks instead of a stale construction-time
+    ppid; None keeps the construction-time-parent backstop. Omitted/False keeps the visible fleet-daemon
+    behavior unchanged.
     """
     if workspace_root is not None and not Path(workspace_root).is_absolute():
         return {
             "status": "DENIED",
             "code": "DENIED_WORKSPACE_ROOT_INVALID",
-            "required_action": "--workspace-root must name one canonical absolute existing directory",
+            "required_action": word('daemon.supervisor.workspace_absolute', flag=word('daemon.flag.workspace-root')),
             "exit_code": 2,
         }
     try:
@@ -291,7 +263,7 @@ def run_daemon(exit_after_boot: bool = False, *, workspace_root: Path | None = N
         return {
             "status": "DENIED",
             "code": "DENIED_WORKSPACE_ROOT_INVALID",
-            "required_action": "--workspace-root must name one canonical absolute existing directory without redirects",
+            "required_action": word('daemon.supervisor.workspace_canonical', flag=word('daemon.flag.workspace-root')),
             "exit_code": 2,
         }
     try:
@@ -303,7 +275,8 @@ def run_daemon(exit_after_boot: bool = False, *, workspace_root: Path | None = N
                 "code": "DENIED_DAEMON_ALREADY_RUNNING",
                 "pid": error.pid,
                 "nonce": error.nonce,
-                "required_action": "a supervisor already owns this workspace; use daemon status",
+                "required_action": word('daemon.supervisor.already_running',
+                    command=word('daemon.root.daemon') + ' ' + word('daemon.command.status')),
                 "exit_code": 2,
             }
         if exit_after_boot:
@@ -312,8 +285,8 @@ def run_daemon(exit_after_boot: bool = False, *, workspace_root: Path | None = N
                 "booted_and_exited": True,
                 "nonce": supervisor.nonce,
                 "swept": boot["swept"],
-                "repo_root": str(supervisor.repo_root),
-                "workspace_root": str(supervisor.workspace_root),
+                "repo_root": shown_path(supervisor.repo_root),
+                "workspace_root": shown_path(supervisor.workspace_root),
             }
         supervisor.run_forever(parent_watch=parent_watch, owner_pid=owner_pid)
         return {"status": "OK", "stopped": True}
@@ -321,37 +294,41 @@ def run_daemon(exit_after_boot: bool = False, *, workspace_root: Path | None = N
         supervisor.shutdown()
 
 
-def query_status(repo_root: Path | None = None, timeout: float = 5.0) -> dict[str, Any]:
+def query_status(repo_root: Path | None = None, timeout: float = 5.0, *,
+                 presentation_language: str | None = None) -> dict[str, Any]:
     """``daemon status`` = a loopback client. Clean 'not running' when no daemon listens."""
-    return send_control(op="status", args={}, repo_root=repo_root, timeout=timeout)
+    return send_control(op="status", args={}, repo_root=repo_root, timeout=timeout,
+                        presentation_language=presentation_language)
 
 
-def send_control(*, op: str, args: dict[str, Any], repo_root: Path | None = None, timeout: float = 5.0) -> dict[str, Any]:
-    """Generic loopback client for the daemon control ops (M14 daemon verbs use this like ``status``).
+def send_control(*, op: str, args: dict[str, Any], repo_root: Path | None = None, timeout: float = 5.0,
+                 presentation_language: str | None = None) -> dict[str, Any]:
+    """Generic loopback client for the daemon control ops.
     Resolves the control token + transport under the runtime dir; a clean 'not running' payload when no
-    daemon listens (never a traceback) -- the same not-running shape ``status`` returns."""
-    root = Path(os.path.abspath(repo_root or REPO_ROOT))
-    runtime = root / "AI" / "runtime" / "orchestration" / "runtime"
+    daemon listens (never a traceback), the same not-running shape ``status`` returns."""
+    root = Path(os.path.abspath(repo_root or DATA_ROOT))
+    runtime = root / "runtime" / "orchestration" / "runtime"
     relative = (runtime / "control.token").relative_to(root).as_posix()
     authority = WorkspacePathAuthority(root)
     try:
         if authority.identity(relative) is None:
-            return {"status": "OK", "running": False, "reason": "no control token (daemon not running)"}
+            return {"status": "OK", "running": False, "reason": word('runtime.orchestration.answer.control_token_daemon_running')}
         token = authority.read(relative, _TOKENFILE_MAX_BYTES).data.decode("utf-8").strip()
     except (UnicodeDecodeError, WorkspacePathError):
         return {
             "status": "DENIED",
             "code": "DENIED_WORKSPACE_PATH_AUTHORITY",
             "running": False,
-            "reason": "control token path could not be proven",
+            "reason": word('daemon.supervisor.token_authority'),
         }
     finally:
         authority.close()
+    request = {"op": op, "token": token, "args": args, "epoch": 0}
+    if presentation_language is not None:
+        request["presentation"] = {"language_pack": presentation_language}
     try:
-        response = loopback.send_request(
-            root, runtime, {"op": op, "token": token, "args": args, "epoch": 0}, timeout=timeout
-        )
+        response = loopback.send_request(root, runtime, request, timeout=timeout)
     except (ConnectionError, OSError) as error:
-        return {"status": "OK", "running": False, "reason": f"daemon not reachable: {error}"}
+        return {"status": "OK", "running": False, "reason": word('runtime.orchestration.answer.daemon_reachable', error=shown_error(error))}
     return response
 

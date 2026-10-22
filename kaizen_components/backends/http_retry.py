@@ -1,7 +1,6 @@
 """Bounded retry for backend HTTP calls (Ollama, OpenAI-compatible, ComfyUI).
 
-One transient timeout used to abort a whole E3/B3/Y1 run because every backend
-client called ``urlopen`` exactly once. This helper retries transient failures
+A transient timeout must not abort a whole backend run. This helper retries transient failures
 (connection errors, timeouts, HTTP 5xx/429) on a short deterministic schedule and
 fast-fails everything else: 4xx means a wrong model/endpoint, SSL and DNS failures
 mean a wrong configuration, and neither gets better by retrying.
@@ -19,12 +18,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import timezone
-from typing import Callable
+from typing import Any, Callable
 
 # Deterministic backoff: ~3.5s worst case on top of the caller's timeouts, matching
 # the bounded-retry posture of db_retry (never an unbounded or jittered schedule).
 # A 429 with a Retry-After header may stretch a single wait to RETRY_AFTER_CAP
-# seconds (~15s absolute worst case) — but only when the server explicitly asks.
+# seconds (~15s absolute worst case), but only when the server explicitly asks.
 RETRY_DELAYS = (0.5, 1.0, 2.0)
 RETRY_AFTER_CAP = 5.0
 
@@ -80,21 +79,21 @@ def http_open(
     body. When supplied, ``redirect_validator`` receives every resolved redirect target before it is followed
     and may reject it.
     """
-    opener: Callable[..., object] = urllib.request.urlopen
+    opener: Callable[..., Any] = urllib.request.urlopen
     if redirect_validator is not None:
         class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, request, fp, code, msg, headers, newurl):
-                target = urllib.parse.urljoin(request.full_url, newurl)
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                target = urllib.parse.urljoin(req.full_url, newurl)
                 redirect_validator(target)
-                return super().redirect_request(request, fp, code, msg, headers, target)
+                return super().redirect_request(req, fp, code, msg, headers, target)
 
         opener = urllib.request.build_opener(ValidatingRedirectHandler()).open
     last_error: Exception | None = None
     retry_delays = _effective_retry_delays()
     for attempt in range(len(retry_delays) + 1):
         try:
-            return opener(req, timeout=timeout)  # noqa: S310 -- caller or redirect_validator fixes the endpoint
-        except Exception as error:  # noqa: BLE001 -- classified above
+            return opener(req, timeout=timeout)  # noqa: S310 (caller or redirect_validator fixes the endpoint)
+        except Exception as error:  # noqa: BLE001 (classified above)
             if not _is_transient(error):
                 raise
             last_error = error

@@ -1,24 +1,29 @@
-"""Model-free size reporting for DEVROOT-managed Q12 model snapshots."""
+"""Model-free size reporting for code-vector model snapshots under the declared model roots."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
-from .profiles import DEFAULT_EMBEDDING_MODEL, DEFAULT_RERANKER_MODEL
+from .model_runtime import model_id, model_root
 from ..db import read_retry
+from ..denials import KaizenDenied
 
 
 def _snapshot_report(
     *,
-    devroot: Path,
-    model: str,
+    lane: str,
     revision: str,
-    default_directory: str,
     explicit: str | None = None,
 ) -> dict[str, object]:
-    managed = (devroot / "models").resolve(strict=False)
-    candidate = Path(explicit).expanduser() if explicit else managed / "hub" / default_directory / "snapshots" / revision
+    model = model_id(lane)
+    try:
+        managed = model_root(lane).resolve(strict=False)
+    except KaizenDenied:
+        # No declared root holds the model directory, which for a size report is the same answer
+        # as an absent snapshot: nothing is installed to measure.
+        return {"model": model, "revision": revision, "state": "missing_or_invalid", "installed_bytes": 0}
+    candidate = Path(explicit).expanduser() if explicit else managed / "snapshots" / revision
     try:
         resolved = candidate.resolve(strict=True)
         resolved.relative_to(managed)
@@ -46,7 +51,6 @@ def _snapshot_report(
 
 
 def installed_model_artifacts(
-    devroot: Path,
     embedding_revision: str,
     embedding_path: str | None,
 ) -> dict[str, dict[str, object]]:
@@ -57,23 +61,19 @@ def installed_model_artifacts(
     ).fetchone())
     result = {
         "embedding": _snapshot_report(
-            devroot=devroot,
-            model=DEFAULT_EMBEDDING_MODEL,
+            lane="embedding",
             revision=embedding_revision,
-            default_directory="models--Qwen--Qwen3-Embedding-8B",
             explicit=embedding_path,
         ),
     }
     if reranker:
         result["reranker"] = _snapshot_report(
-            devroot=devroot,
-            model=DEFAULT_RERANKER_MODEL,
+            lane="reranker",
             revision=str(reranker[0]),
-            default_directory="models--Qwen--Qwen3-Reranker-8B",
         )
     else:
         result["reranker"] = {
-            "model": DEFAULT_RERANKER_MODEL,
+            "model": model_id("reranker"),
             "state": "not_active",
             "installed_bytes": 0,
         }

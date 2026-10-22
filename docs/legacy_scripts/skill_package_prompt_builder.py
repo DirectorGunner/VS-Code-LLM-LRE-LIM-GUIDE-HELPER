@@ -67,7 +67,7 @@ from skill_package_prompt_base import (
     PATH_SETTINGS,
     PRIORITIES,
     QuitRequested,
-    REPO_ROOT,
+    TOOL_ROOT,
     RISK_GUIDANCE,
     RISK_LEVELS,
     SCRIPT_DIR,
@@ -256,8 +256,6 @@ from skill_package_workflow.sources import (
 )
 from skill_package_prompt_support import (
     ALLOWED_HISTORY_KEYS,
-    CANONICAL_CLAUDE_USAGE_CHECKER,
-    CANONICAL_CODEX_USAGE_CHECKER,
     REQUIRED_FIELDS,
     RUN_DEFAULTS,
     RunEntry,
@@ -266,13 +264,6 @@ from skill_package_prompt_support import (
     SessionEntry,
     SourceEntry,
 )
-
-from skill_package_prompt_support import _read_canonical_checker as _read_canonical_checker_static
-
-
-def _read_canonical_checker(filename: str) -> str:
-    """Read a checker using the facade's patchable repository root."""
-    return _read_canonical_checker_static(filename, repo_root=REPO_ROOT)
 
 
 __all__ = [
@@ -283,8 +274,6 @@ __all__ = [
     "BACK",
     "BACKUP_MODES",
     "BUILD_INTENTS",
-    "CANONICAL_CLAUDE_USAGE_CHECKER",
-    "CANONICAL_CODEX_USAGE_CHECKER",
     "CLI_RUN_FIELD_MAP",
     "CLOSING_MARKER",
     "CONFIRM_TOKENS",
@@ -343,7 +332,7 @@ __all__ = [
     "PLACEHOLDER_RE",
     "PRIORITIES",
     "QuitRequested",
-    "REPO_ROOT",
+    "TOOL_ROOT",
     "REQUIRED_FIELDS",
     "REQUIRED_PROMPT_SUBSTRINGS",
     "RISK_GUIDANCE",

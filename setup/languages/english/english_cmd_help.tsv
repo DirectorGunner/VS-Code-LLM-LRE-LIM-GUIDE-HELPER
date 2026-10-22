@@ -1,0 +1,80 @@
+# kaizen-language-pack {"kind":"language_pack","language":"english","schema_version":1,"role":"messages"}
+AK_MSG_bootstrap.cmd.another_location	Choose another location.
+AK_MSG_bootstrap.cmd.argument_path	Using path from argument: ~q{0}~q
+AK_MSG_bootstrap.cmd.blank	DEVROOT cannot be blank.
+AK_MSG_bootstrap.cmd.c	  2~r C:\dev
+AK_MSG_bootstrap.cmd.cancel	  C~r Cancel
+AK_MSG_bootstrap.cmd.cancelled	Cancelled. DEVROOT left unchanged.
+AK_MSG_bootstrap.cmd.choose	Choose where Agent Kaizen should keep repos, tools, and setup logs:
+AK_MSG_bootstrap.cmd.cmd_example	  cmd         set ~qDEVROOT={0}~q
+AK_MSG_bootstrap.cmd.confirm_location	Use this location? Y/N: 
+AK_MSG_bootstrap.cmd.current	Current persisted DEVROOT: ~q{0}~q
+AK_MSG_bootstrap.cmd.current_shell	To use it in THIS shell now ~ono restart~r:
+AK_MSG_bootstrap.cmd.custom	  3~r Custom path
+AK_MSG_bootstrap.cmd.custom_blank	ERROR: custom DEVROOT cannot be blank.
+AK_MSG_bootstrap.cmd.custom_prompt	Custom DEVROOT path: 
+AK_MSG_bootstrap.cmd.d_missing	  1~r D:\dev  ~oD: drive not available~r
+AK_MSG_bootstrap.cmd.d_recommended	  1~r D:\dev  ~orecommended~r
+AK_MSG_bootstrap.cmd.d_unavailable	ERROR: D:\ is not available in this Windows session.
+AK_MSG_bootstrap.cmd.detected	  detected     : ~q{0}~q
+AK_MSG_bootstrap.cmd.detecting	Detecting devroot from this script's location:
+AK_MSG_bootstrap.cmd.devroot_heading	=== Set DEVROOT ============================================================
+AK_MSG_bootstrap.cmd.done	Done.
+AK_MSG_bootstrap.cmd.drive_missing	DEVROOT drive/root does not exist: {0}\
+AK_MSG_bootstrap.cmd.drive_required	DEVROOT must include a drive, for example D:\dev.
+AK_MSG_bootstrap.cmd.error_prefix	ERROR: 
+AK_MSG_bootstrap.cmd.explicit_path	Pass a path explicitly, e.g.  SetDevRoot.cmd X:\your\devroot /assumeyes
+AK_MSG_bootstrap.cmd.folder_required	DEVROOT must be a folder path, not only a drive root.
+AK_MSG_bootstrap.cmd.found	  [found]   {0}
+AK_MSG_bootstrap.cmd.help_aliases	  help        show this help. Aliases: /?  /help  -h  --help
+AK_MSG_bootstrap.cmd.help_codes	needed. Exit codes: 0 set/already-correct, 1 error, 2 declined.
+AK_MSG_bootstrap.cmd.help_effects	Sets ONLY the DEVROOT user variable ~ovia setx~r; never touches PATH. No admin
+AK_MSG_bootstrap.cmd.help_example	             SetDevRoot.cmd X:\your\devroot
+AK_MSG_bootstrap.cmd.help_help	  SetDevRoot.cmd /?
+AK_MSG_bootstrap.cmd.help_invocation	  SetDevRoot.cmd [path] [/nopause] [/planonly] [/liststeps] [/no-user-env-writes] [/assumeyes] [/language-pack english~vspanish]
+AK_MSG_bootstrap.cmd.help_language	  /language-pack english~vspanish selects presentation only; English aliases remain valid.
+AK_MSG_bootstrap.cmd.help_menu	             1~r D:\dev  2~r C:\dev  3~r Custom path
+AK_MSG_bootstrap.cmd.help_never_c	             It never silently chooses C:\dev.
+AK_MSG_bootstrap.cmd.help_no_path	  ~ono path~r  choose DEVROOT interactively:
+AK_MSG_bootstrap.cmd.help_nopause	  /nopause   non-interactive: no prompts, no final pause ~oalias -q~r.
+AK_MSG_bootstrap.cmd.help_path	  path       use that folder instead ~oskips the confirm prompt~r, e.g.
+AK_MSG_bootstrap.cmd.help_plan	  /planonly  show what would be set; do not write HKCU\Environment.
+AK_MSG_bootstrap.cmd.help_requires_path	             Requires a path unless DEVROOT is already set.
+AK_MSG_bootstrap.cmd.help_session	  /no-user-env-writes  update this cmd session only; skip persistent writes.
+AK_MSG_bootstrap.cmd.help_steps	  /liststeps show the setup plan; do not write HKCU\Environment.
+AK_MSG_bootstrap.cmd.help_title	SetDevRoot.cmd: set the DEVROOT user environment variable
+AK_MSG_bootstrap.cmd.help_usage	Usage:
+AK_MSG_bootstrap.cmd.help_yes	  /assumeyes accept D:\dev when D: exists or explicit paths without prompting.
+AK_MSG_bootstrap.cmd.issues	Finished with issues ~oexit {0}~r.
+AK_MSG_bootstrap.cmd.menu_prompt	DEVROOT [1/2/3/C]: 
+AK_MSG_bootstrap.cmd.missing_sibling	  [missing] {0}
+AK_MSG_bootstrap.cmd.new_terminals	This persists for NEW terminals and apps; already-open ones need a restart.
+AK_MSG_bootstrap.cmd.no_d	ERROR: D:\ is not available and /assumeyes will not silently choose C:\dev.
+AK_MSG_bootstrap.cmd.no_siblings	  WARNING: none of the expected siblings were found here; double-check this devroot.
+AK_MSG_bootstrap.cmd.nothing_changed	Nothing was changed. Choose D:\dev, C:\dev, or pass a custom folder path.
+AK_MSG_bootstrap.cmd.overwrite	Overwrite DEVROOT? [y/N] 
+AK_MSG_bootstrap.cmd.path_example	Pass a path, e.g.  SetDevRoot.cmd D:\dev /nopause
+AK_MSG_bootstrap.cmd.pause	Press any key to continue . . .
+AK_MSG_bootstrap.cmd.plan_only	Plan only: no user environment writes were made.
+AK_MSG_bootstrap.cmd.preview	Plan-only: would set DEVROOT = ~q{0}~q but no user environment write was made.
+AK_MSG_bootstrap.cmd.previous	DEVROOT is currently: ~q{0}~q
+AK_MSG_bootstrap.cmd.proposed	New value would be:    ~q{0}~q
+AK_MSG_bootstrap.cmd.protected	DEVROOT must not be inside {0}.
+AK_MSG_bootstrap.cmd.ps_example	  PowerShell  $env:DEVROOT='{0}'
+AK_MSG_bootstrap.cmd.required	ERROR: DEVROOT is required in non-interactive mode.
+AK_MSG_bootstrap.cmd.selected	Selected DEVROOT: ~q{0}~q
+AK_MSG_bootstrap.cmd.session_only	No user environment write requested. This cmd session will use DEVROOT = ~q{0}~q; HKCU\Environment is unchanged.
+AK_MSG_bootstrap.cmd.setting	Setting DEVROOT = ~q{0}~q  ~ouser scope, via setx~r ...
+AK_MSG_bootstrap.cmd.setup_folder	  setup folder : ~q{0}~q
+AK_MSG_bootstrap.cmd.setx_failed	ERROR: setx failed; DEVROOT was not changed.
+AK_MSG_bootstrap.cmd.siblings	Expected siblings under ~q{0}~q:
+AK_MSG_bootstrap.cmd.step_five	  5. Report expected sibling folders under DEVROOT.
+AK_MSG_bootstrap.cmd.step_four	  4. Persist DEVROOT unless /planonly or /no-user-env-writes is set.
+AK_MSG_bootstrap.cmd.step_one	  1. Choose DEVROOT from explicit path, current DEVROOT, D:\dev, or the menu.
+AK_MSG_bootstrap.cmd.step_three	  3. Validate the drive exists and the target is not a drive root or system path.
+AK_MSG_bootstrap.cmd.step_two	  2. Read the currently persisted HKCU\Environment\DEVROOT value.
+AK_MSG_bootstrap.cmd.steps	Planned SetDevRoot steps:
+AK_MSG_bootstrap.cmd.unchanged	DEVROOT is already set to ~q{0}~q.  No change needed.
+AK_MSG_bootstrap.cmd.unset	Current persisted DEVROOT: ~onot set~r
+AK_MSG_bootstrap.cmd.verification_failed	ERROR: verification failed. Registry now reads ~q{0}~q.
+AK_MSG_bootstrap.cmd.verified	Verified: HKCU\Environment\DEVROOT = ~q{0}~q

@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Callable, TYPE_CHECKING
+
 from ..writer_lease_support import OwnershipStateError, Path, os, re, secrets
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.writer_lease_shared import WorkspaceWriterLeaseShared
+else:
+    WorkspaceWriterLeaseShared = object
 
-class WriterLeaseOrphanReconcile:
+
+class WriterLeaseOrphanReconcile(WorkspaceWriterLeaseShared):
 
     def reconcile_after_orphan_sweep(
         self,

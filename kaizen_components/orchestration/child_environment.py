@@ -1,10 +1,7 @@
-"""The one child-environment builder (CLAUDE F-23, CODEX A-04).
+"""The one child-environment builder.
 
-Before this module four independent secret filters decided what a Kaizen child could inherit, and
-they disagreed: ``children.STRIP_ENV`` removed three exact names, ``claude_sdk_support`` classified
-by suffix and substring over an allowlist, ``vendor_env_scrub`` removed five exact names, and
-``comfy_mcp`` carried a fourth private copy of the suffix logic. A credential class denied on one
-lane therefore crossed on another. One classifier now decides for every lane.
+One classifier decides what a Kaizen child may inherit on every lane, so a credential class denied on
+one lane cannot cross on another.
 
 Policy is applied in a fixed order, and the order is the point:
 
@@ -30,13 +27,12 @@ import os
 import re
 from collections.abc import Collection, Mapping
 
-# The vendor credentials and credential-file locators a vendor hook/helper child must never inherit.
-# ``vendor_env_scrub`` and ``codex_hook_shim`` both read this exact tuple instead of re-declaring it.
+# The vendor credentials and credential-file locators a vendor child must never inherit. The Codex
+# schema probe and app-server launcher read this exact tuple instead of re-declaring it.
 VENDOR_CREDENTIAL_ENV = (
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
-    "KAIZEN_CODEX_API_KEY_FILE",
     "KAIZEN_CLAUDE_API_KEY_FILE",
 )
 

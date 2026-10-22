@@ -7,12 +7,12 @@ re-encoded into canonical ``PATH_ENCODING`` printable ASCII rather than trusting
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
+from kaizen_components.json_text import json_text
 
 
 MAX_MISMATCHES = 128  # 64 renames can each expose a target and source mismatch.
@@ -57,8 +57,8 @@ _WORST_ENVELOPE = {
     "mismatch_evidence_uncertain": True,
     "mismatch_path_encoding": PATH_ENCODING,
 }
-_json_size = lambda value: len(  # noqa: E731 -- compact one-use bound expression
-    json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+_json_size = lambda value: len(  # noqa: E731 (compact one-use bound expression)
+    json_text(value, separators=(",", ":")).encode("utf-8")
 )
 WORST_CASE_EVIDENCE_BYTES = (
     _json_size(_WORST_ENVELOPE)
@@ -251,7 +251,7 @@ def normalize_apply_evidence(source: Mapping[str, Any]) -> dict[str, Any]:
         "mismatch_evidence_uncertain": uncertain,
         "mismatch_path_encoding": PATH_ENCODING,
     }
-    encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encoded = json_text(result, separators=(",", ":")).encode("utf-8")
     if len(encoded) > MAX_EVIDENCE_BYTES:
         return _sentinel("mismatch_evidence_overflow", partial_apply=partial_apply)
     return result

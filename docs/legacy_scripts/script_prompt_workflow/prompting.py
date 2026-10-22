@@ -23,12 +23,13 @@ from script_prompt_base import (
     PASTE_CAP,
     PATH_SETTINGS,
     Path,
-    REPO_ROOT,
+    TOOL_ROOT,
     SETTING_KEYS,
     datetime,
 )
 from script_prompt_support import (
     SessionEntry,
+    RunEntry,
 )
 def ask_yes_no(prompt: str, default: str = "n") -> bool:
     """Ask a yes/no question and return True for yes or False for no."""
@@ -115,7 +116,7 @@ def validate_path(value: str) -> tuple[bool, str]:
         return False, "  That folder path has invalid characters; please type a valid path."
     try:
         path = Path(raw)
-        resolved = (path if path.is_absolute() else REPO_ROOT / path).resolve()
+        resolved = (path if path.is_absolute() else TOOL_ROOT / path).resolve()
     except (OSError, ValueError, RuntimeError) as exc:
         return False, f"  That is not a usable path ({exc}); please type a valid folder path."
     if resolved.exists() and not resolved.is_dir():

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..workflow_contract_support import (
     Mapping,
     PINNED_CLAUDE_SDK_VERSION,

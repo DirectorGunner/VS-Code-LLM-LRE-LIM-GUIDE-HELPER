@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
+from kaizen_components import message_display as display
+from kaizen_components.paths import shown_error
+
 from ..openai_compat_support import (
     KaizenDenied,
     WireObserver,
@@ -11,8 +18,13 @@ from ..openai_compat_support import (
     urllib,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.backends.openai_compat_shared import OpenAICompatClientShared
+else:
+    OpenAICompatClientShared = object
 
-class OpenAICompatChat:
+
+class OpenAICompatChat(OpenAICompatClientShared):
 
     def chat(
         self,
@@ -31,7 +43,7 @@ class OpenAICompatChat:
         response_model = self._validated_response_model(resp, model)
         choices = resp.get("choices", [])
         if isinstance(choices, list) and len(choices) > 1:
-            raise self._malformed("/chat/completions", "multiple choices are unsupported")
+            raise self._malformed("/chat/completions", display.text('core.manage.backend_messages.response.choices'))
         text = ""
         thinking = ""
         tool_calls: list[dict[str, Any]] = []
@@ -72,7 +84,7 @@ class OpenAICompatChat:
 
         path = "/chat/completions"
         payload: dict[str, Any] = {"model": model, "messages": messages, **opts, "stream": True}
-        data = json.dumps(payload).encode("utf-8")
+        data = json_text(payload).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -160,7 +172,7 @@ class OpenAICompatChat:
                     "path": path,
                     "http_status": error.code,
                     "reason": detail[:500],
-                    "required_action": "check the model name + endpoint (see setup/OLLAMA.md)",
+                    "required_action": word('runtime.backends.openai_compatibility.required_action.check_model_name_endpoint'),
                 },
                 exit_code=2,
             ) from error
@@ -168,7 +180,7 @@ class OpenAICompatChat:
             raise error.cause from error
         except KaizenDenied:
             raise
-        except Exception as error:  # noqa: BLE001 -- any transport failure means unreachable
+        except Exception as error:  # noqa: BLE001 (any transport failure means unreachable)
             self._observe(
                 _kaizen_wire_observer,
                 "capture_gap",
@@ -178,8 +190,8 @@ class OpenAICompatChat:
                 "DENIED_BACKEND_UNAVAILABLE",
                 {
                     "base_url": self.base_url,
-                    "reason": str(error),
-                    "required_action": "start the model server (see setup/OLLAMA.md) or set KAIZEN_LLM_BASE_URL",
+                    "reason": shown_error(error),
+                    "required_action": word('runtime.backends.openai_compatibility.required_action.start_model_server_setup'),
                 },
                 exit_code=2,
             ) from error

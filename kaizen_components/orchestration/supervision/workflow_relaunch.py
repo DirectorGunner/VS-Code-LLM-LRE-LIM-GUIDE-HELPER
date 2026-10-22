@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..supervisor_core import (
     Mapping,
     TURN_TERMINAL,
@@ -13,8 +16,14 @@ from ..supervisor_core import (
     workflow_relaunch_prompt,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.session_drive_support import DrivenSession
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorWorkflowRelaunchPart:
+
+class SupervisorWorkflowRelaunchPart(SupervisorShared):
     def _terminalize_started_workflow_relaunch(
         self,
         session: DrivenSession,
@@ -39,7 +48,7 @@ class SupervisorWorkflowRelaunchPart:
             "code": code,
             "agent_run_id": session.agent_run_id,
             "turn_state": TURN_TERMINAL,
-            "required_action": "start a new conversation after the staged relaunch failed before provider use",
+            "required_action": word('runtime.orchestration.supervision.required_action.start_new_conversation_staged'),
         }
 
     def _handle_workflow_relaunch(
@@ -146,7 +155,7 @@ class SupervisorWorkflowRelaunchPart:
                 denial,
                 workflow_relaunch_uncertain=not isinstance(latch_id, str),
             )
-        assert isinstance(latch_id, str)
+        assert isinstance(latch_id, str) and isinstance(staged, Mapping)
         if not session.arm_workflow_relaunch(intent, latch_id, str(staged["intent_model_io_id"])):
             return self._cancel_reserved_turn(
                 session,
@@ -189,7 +198,7 @@ class SupervisorWorkflowRelaunchPart:
                 "code": "ERROR_SESSION_TURN",
                 "agent_run_id": session.agent_run_id,
                 "turn_state": TURN_TERMINAL,
-                "required_action": "start a new conversation after the relaunch turn failed before provider use",
+                "required_action": word('runtime.orchestration.supervision.required_action.start_new_conversation_relaunch'),
             }
         if launched.get("status") != "OK":
             return self._terminalize_started_workflow_relaunch(
@@ -221,6 +230,7 @@ class SupervisorWorkflowRelaunchPart:
                 str(code) if isinstance(code, str) and code.startswith("DENIED_") \
                 else "DENIED_MODEL_IO_REPLAY_MISMATCH",
             )
+        assert isinstance(ready, Mapping)
         turn_id = str(ready["turn_id"])
         try:
             released = release(latch_id, intent_model_io_id, turn_id)
@@ -255,21 +265,21 @@ class SupervisorWorkflowRelaunchPart:
         agent_run_id = args.get("agent_run_id")
         action = args.get("action")
         if not isinstance(agent_run_id, str) or not agent_run_id or not isinstance(action, str):
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_FIELDS_REQUIRED", "required_action": "provide agent_run_id and action"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_FIELDS_REQUIRED", "required_action": word('runtime.orchestration.supervision.required_action.provide_agent_run_id')}
         allowed = {"agent_run_id", "session_id", "action"} if action == "status" else {
             "agent_run_id", "session_id", "workflow_id", "action",
         }
         if set(args) - allowed or (action != "status" and set(args) != allowed - {"session_id"} and set(args) != allowed):
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_FIELDS_REQUIRED", "required_action": "use only the exact fields for the selected workflow control"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_FIELDS_REQUIRED", "required_action": word('runtime.orchestration.supervision.required_action.use_exact_fields_selected')}
         session = self._get_driven(agent_run_id)
         if session is None:
             return self._not_live_session_denial(agent_run_id)
         if args.get("session_id") is not None and args.get("session_id") != session.session_id:
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_SCOPE_MISMATCH", "required_action": "refresh the active workflow conversation"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_SCOPE_MISMATCH", "required_action": word('runtime.orchestration.supervision.required_action.refresh_active_workflow_conversation')}
         routes = self._workflow_routes(session)
         capability = routes.get(action)
         if capability is None:
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_ROUTE_UNKNOWN", "route": action, "required_action": "select an advertised workflow route"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_ROUTE_UNKNOWN", "route": action, "required_action": word('runtime.orchestration.supervision.required_action.select_advertised_workflow_route')}
         relaunch_bootstrap = action in _WORKFLOW_RELAUNCH_BOOTSTRAP \
             and capability.get("available") is not True \
             and capability.get("authority") == "model_mediated_workflow" \
@@ -277,20 +287,20 @@ class SupervisorWorkflowRelaunchPart:
         if capability.get("available") is not True and not relaunch_bootstrap:
             return self._workflow_route_denial(action, capability)
         if action == "launch":
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_DIRECT_LAUNCH_UNSUPPORTED", "route": action, "required_action": "launch through the model-mediated Workflow tool"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_DIRECT_LAUNCH_UNSUPPORTED", "route": action, "required_action": word('runtime.orchestration.supervision.required_action.launch_through_model_mediated')}
         if action in {"edit", "save"}:
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_USE_REVISION_ROUTE", "route": action, "required_action": "use workflow/revise with immutable source lineage"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_USE_REVISION_ROUTE", "route": action, "required_action": word('runtime.orchestration.supervision.required_action.use_workflow_revise_immutable')}
         if action in {"external_discovery", "private_transcript_scan"}:
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_USE_DISCOVERY_ROUTE", "route": action, "required_action": "use workflow/discover with an explicit root"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_USE_DISCOVERY_ROUTE", "route": action, "required_action": word('runtime.orchestration.supervision.required_action.use_workflow_discover_explicit')}
         workflow_id = args.get("workflow_id")
         occurrence = next(
             (item for item in session.workflow_snapshot() if item.get("workflow_id") == workflow_id),
             None,
         ) if workflow_id is not None else None
         if isinstance(occurrence, Mapping) and occurrence.get("source") == "external":
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_OBSERVATIONAL_ONLY", "required_action": "external observations are read-only"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_OBSERVATIONAL_ONLY", "required_action": word('runtime.orchestration.supervision.required_action.external_observations_read')}
         if action != "status" and (not isinstance(workflow_id, str) or not workflow_id or occurrence is None):
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_UNKNOWN_TASK", "required_action": "refresh the owned workflow list"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_UNKNOWN_TASK", "required_action": word('runtime.orchestration.supervision.required_action.refresh_owned_workflow_list')}
         if action in _WORKFLOW_RELAUNCH_BOOTSTRAP:
             if not callable(getattr(session.adapter, "stage_workflow_relaunch", None)):
                 return self._workflow_route_denial(action, capability)
@@ -311,7 +321,7 @@ class SupervisorWorkflowRelaunchPart:
         except Exception:
             result = None
         if not isinstance(result, Mapping):
-            return {"status": "DENIED", "code": "DENIED_WORKFLOW_ROUTE_UNAVAILABLE", "route": action, "required_action": "repair the proven provider control route"}
+            return {"status": "DENIED", "code": "DENIED_WORKFLOW_ROUTE_UNAVAILABLE", "route": action, "required_action": word('runtime.orchestration.supervision.required_action.repair_proven_provider_control')}
         workflow = result.get("workflow")
         if isinstance(workflow, Mapping):
             session.update_workflow(workflow)

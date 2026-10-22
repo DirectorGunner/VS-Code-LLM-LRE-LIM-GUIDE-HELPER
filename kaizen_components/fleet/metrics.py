@@ -1,19 +1,19 @@
-"""Built-in fleet metrics (v8 M17, plan §5.3 M17 / ledger #15 -- metrics BEFORE external observability;
+"""Built-in fleet metrics (metrics BEFORE external observability;
 OTEL-for-Kaizen stays deferred owner-gated).
 
 Pure projections over ``coord_events`` (+ the store's sync stats when synced): everything here re-derives
-from the append-only ledger exactly like the reducers -- no counters table, no mutable metric rows, no
+from the append-only ledger exactly like the reducers, no counters table, no mutable metric rows, no
 new DDL. Consumed by the daemon loopback (``fleet/metrics``), the control-service ``/v1/health``
-endpoint, and the advisory R0 fleet section; never by a write path.
+endpoint, and the advisory fleet section of ``manage harness status``; never by a write path.
 
-Metric set (the §5.3 M17 list):
-- ``heartbeat_ages`` -- per-node liveness age (the staleness signal the M15 sweep thresholds read);
-- ``sync_staleness`` -- age of the newest FOREIGN event in this replica (how stale my view of the rest
+Metric set:
+- ``heartbeat_ages``: per-node liveness age (the staleness signal the orphan-sweep thresholds read);
+- ``sync_staleness``: age of the newest FOREIGN event in this replica (how stale my view of the rest
   of the fleet plausibly is; None single-node) + the newest local append age;
-- ``lease_conflicts`` -- open conflict spans (reduce_conflicts) = contested claims/forks awaiting a
+- ``lease_conflicts``: open conflict spans (reduce_conflicts) = contested claims/forks awaiting a
   decision;
-- ``orphan_sweeps`` -- reclamations performed by M15 sweeps (lease/expired carrying ``reclaimed_from``);
-- ``dispatch_latency`` -- requested→terminal wall seconds per finished dispatch (avg/max) + open count.
+- ``orphan_sweeps``: reclamations performed by orphan sweeps (lease/expired carrying ``reclaimed_from``);
+- ``dispatch_latency``: requested→terminal wall seconds per finished dispatch (avg/max) + open count.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _now_iso() -> str:
 
 def heartbeat_ages(events: list[dict[str, Any]], now_iso: str) -> dict[str, float]:
     """Per-node ``last_heartbeat`` age in seconds (reduce_nodes evidence; nodes with no heartbeat are
-    omitted -- unknown is not zero)."""
+    omitted, unknown is not zero)."""
     ages: dict[str, float] = {}
     for node_id, projection in reducers.reduce_nodes(events).items():
         last = projection.get("last_heartbeat")
@@ -55,7 +55,7 @@ def heartbeat_ages(events: list[dict[str, Any]], now_iso: str) -> dict[str, floa
 
 def sync_staleness(events: list[dict[str, Any]], self_node: str, now_iso: str) -> dict[str, Any]:
     """The replica-view staleness signals: age of the newest FOREIGN-node event (None when this replica
-    has never seen another node -- single-node plane) and of the newest LOCAL append."""
+    has never seen another node, single-node plane) and of the newest LOCAL append."""
     newest_foreign: str | None = None
     newest_local: str | None = None
     for event in events:
@@ -76,7 +76,7 @@ def sync_staleness(events: list[dict[str, Any]], self_node: str, now_iso: str) -
 
 
 def lease_conflicts(events: list[dict[str, Any]], now_iso: str) -> dict[str, Any]:
-    """Open conflict spans (the M12 blocking-span projection): count + the oldest open span's age --
+    """Open conflict spans (the blocking-span projection): count + the oldest open span's age:
     a growing oldest-age is a decision nobody is making."""
     projection = reducers.reduce_conflicts(events)
     open_spans = projection.get("open") or []
@@ -89,7 +89,7 @@ def lease_conflicts(events: list[dict[str, Any]], now_iso: str) -> dict[str, Any
 
 
 def orphan_sweeps(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """M15 sweep reclamations: every ``lease/expired`` carrying ``payload.reclaimed_from`` (the
+    """sweep reclamations: every ``lease/expired`` carrying ``payload.reclaimed_from`` (the
     provenance the sweep stamps). Totals + per-reclaimed-node counts + the latest reclamation time."""
     total = 0
     by_node: dict[str, int] = {}
@@ -97,7 +97,7 @@ def orphan_sweeps(events: list[dict[str, Any]]) -> dict[str, Any]:
     for event in events:
         if event.get("event_kind") != "lease" or event.get("marker") != "expired":
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         source = payload.get("reclaimed_from")
         if not source:
             continue  # a plain expiry sweep, not an orphan reclamation
@@ -120,7 +120,7 @@ def dispatch_latency(events: list[dict[str, Any]]) -> dict[str, Any]:
     for event in events:
         if event.get("event_kind") != "dispatch":
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        payload = carried if isinstance(carried := event.get("payload"), dict) else {}
         dispatch_id = payload.get("dispatch_id")
         if not dispatch_id:
             continue
@@ -160,8 +160,8 @@ def dispatch_latency(events: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def fleet_metrics(store: Any, *, now: str | None = None) -> dict[str, Any]:
-    """The M17 metric bundle over one store's view: pure event projections + the sync handle's stats
-    when synced (revision/frames from turso -- the daemon-only ``stats()`` surface re-used, never a
+    """The full metric bundle over one store's view: pure event projections + the sync handle's stats
+    when synced (revision/frames from turso, the daemon-only ``stats()`` surface re-used, never a
     second wire)."""
     now_iso = now if now is not None else _now_iso()
     events = store.coord_events()
@@ -180,6 +180,6 @@ def fleet_metrics(store: Any, *, now: str | None = None) -> dict[str, Any]:
     if bool(getattr(store, "hub_attached", False)):
         try:
             bundle["sync_stats"] = store.stats()
-        except Exception as error:  # noqa: BLE001 -- metrics are advisory; a stats fault must not break them
+        except Exception as error:  # noqa: BLE001 (metrics are advisory; a stats fault must not break them)
             bundle["sync_stats"] = {"status": "ERROR", "error": type(error).__name__}
     return bundle

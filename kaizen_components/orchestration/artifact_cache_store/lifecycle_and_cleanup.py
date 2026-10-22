@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Iterable, TYPE_CHECKING
+from pathlib import Path
+
+from kaizen_components.json_text import json_text
 from ..artifact_cache_support import (
     ARTIFACT_KINDS,
     CLEANUP_INTERVAL,
@@ -20,8 +24,13 @@ from ..artifact_cache_support import (
     timezone,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.artifact_cache_shared import ArtifactCacheShared
+else:
+    ArtifactCacheShared = object
 
-class ArtifactCacheLifecycleAndCleanup:
+
+class ArtifactCacheLifecycleAndCleanup(ArtifactCacheShared):
 
     def availability(
         self,
@@ -120,7 +129,7 @@ class ArtifactCacheLifecycleAndCleanup:
                 for sidecar, original in reversed(tuple(snapshots.items())):
                     try:
                         self._atomic_bytes(sidecar, original, session_id, root)
-                    except Exception:  # noqa: BLE001 -- retain the exact uncertainty signal
+                    except Exception:  # noqa: BLE001 (retain the exact uncertainty signal)
                         rollback_failed = True
                 if rollback_failed:
                     raise ArtifactCacheError(
@@ -240,7 +249,7 @@ class ArtifactCacheLifecycleAndCleanup:
                                     if sidecar.exists() and not self._is_reparse(sidecar):
                                         sidecar.unlink()
                                     removed += 1
-                            except Exception as error:  # noqa: BLE001 -- cleanup logs/skips per object
+                            except Exception as error:  # noqa: BLE001 (cleanup logs/skips per object)
                                 skipped += 1
                                 self._logger(f"artifact cleanup skipped object: {type(error).__name__}")
                     except ArtifactCacheError as error:
@@ -248,7 +257,7 @@ class ArtifactCacheLifecycleAndCleanup:
                         self._logger(f"artifact cleanup skipped kind {kind}: {error.code}")
                 self._atomic_bytes(
                     state_path,
-                    json.dumps({"last_run_at": _utc_text(now)}, separators=(",", ":")).encode("utf-8"),
+                    json_text({"last_run_at": _utc_text(now)}, separators=(",", ":")).encode("utf-8"),
                     "cleanup", self.cache_root,
                 )
             return {"status": "OK", "removed": removed, "skipped": skipped}

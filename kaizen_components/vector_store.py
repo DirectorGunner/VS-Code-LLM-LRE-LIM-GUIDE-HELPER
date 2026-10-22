@@ -1,12 +1,14 @@
-"""vector_store: the sole client seam to vector data (ARC-054) — confirm/trigger + typed ops.
+"""vector_store: the sole client seam to vector data, with confirm/trigger + typed ops.
 
 Every vector read or write in the engine routes through here. The seam confirms a live funnel for
-the corpus (pidfile + ping), spawns one on demand when absent (ARC-055), and speaks the funnel's
+the corpus (pidfile + ping), spawns one on demand when absent, and speaks the funnel's
 loopback ops. No module other than vector_funnel may open a shard file; this module never opens
 one itself.
 """
 
 from __future__ import annotations
+
+from kaizen_components.language_text import word
 
 import contextlib
 import json
@@ -20,10 +22,16 @@ from pathlib import Path as pathlib_Path
 from typing import Any, Iterator
 
 from .denials import KaizenDenied
+from .denial_display import attach_denial
+from .vector_presentation import request_for, response_action, restore_response
 from .code_vectors.shard_schema import decode_blob, encode_blob
 
 _SPAWN_WAIT_SECONDS = 8.0
 _REQUEST_TIMEOUT = 30.0
+# Ids per ``vector/chunk-read`` request. The funnel refuses a list longer than the page it would
+# answer with, so the client batches to a value it knows is under that cap rather than discovering
+# the refusal at corpus scale.
+_CHUNK_READ_IDS = 256
 # Past the funnel's own 1.0 s stop tick (``vector_funnel.run_funnel``) plus its bounded cleanup and
 # interpreter teardown. The verification must WAIT for the exit, never sample once for it.
 _FUNNEL_EXIT_WAIT_SECONDS = 15.0
@@ -43,10 +51,9 @@ READ_ONLY_OPS = frozenset(
         "vector/build-state",
         "vector/profile-read",
         "vector/file-status-page",
+        "vector/chunk-read",
         "vector/integrity-facts",
         "vector/self-smoke",
-        "vector/evidence-chunk-page",
-        "vector/evidence-chunk-read",
         "vector/pragma",
         "vector/test-run-read",
     }
@@ -55,6 +62,7 @@ STARTING_MUTATION_OPS = frozenset(
     {
         "vector/upsert",
         "vector/build-commit",
+        "vector/test-embed-commit",
         "vector/build-rollback",
         "vector/build-prepare",
         "vector/build-transition",
@@ -64,9 +72,10 @@ STARTING_MUTATION_OPS = frozenset(
         "vector/profile-validate",
         "vector/profile-counts",
         "vector/promote",
+        "vector/profile-prune",
+        "vector/chunk-register",
         "vector/maintenance-apply",
         "vector/converge",
-        "vector/evidence-prune",
         "vector/swap",
         "vector/test-append",
     }
@@ -78,17 +87,11 @@ def _send(corpus_id: str, op: str, args: dict[str, Any], *, timeout: float = _RE
     """One loopback request to the corpus funnel; ConnectionError when no funnel is listening.
 
     ``shard_path`` supplies the synthetic transport root directly instead of resolving it through
-    ``corpus_row``. K3 needs that: ``corpus_row`` reads the control database through ``fetch_one``,
+    ``corpus_row``. The backup needs that: ``corpus_row`` reads the control database through ``fetch_one``,
     whose first statement is ``ensure_schema()``, and a backup has to work on precisely the
     databases that write gate refuses.
-
-    The envelope carries this engine's ``FUNNEL_PROTOCOL``, stamped HERE and nowhere else: ARC-064
-    requires a versioned contract and the P-01 ruling forbids a compatibility fallback, so exactly
-    one place decides what version a request claims and a funnel from a different era refuses it
-    rather than guessing (``vector_funnel.FunnelService._protocol_denial``).
     """
     from .orchestration.loopback import send_request
-    from .vector_funnel import FUNNEL_PROTOCOL
     from .vector_registry import corpus_row, funnel_runtime_dir, shard_file
 
     root = pathlib_Path(shard_path) if shard_path is not None else shard_file(corpus_row(corpus_id))
@@ -97,19 +100,18 @@ def _send(corpus_id: str, op: str, args: dict[str, Any], *, timeout: float = _RE
     if not token_file.is_file():
         raise ConnectionError("no funnel token present")
     token = token_file.read_text(encoding="utf-8").strip()
-    return send_request(
-        root, runtime_dir,
-        {"op": op, "token": token, "args": args, "epoch": 0, "protocol": FUNNEL_PROTOCOL},
-        timeout=timeout,
-    )
+    request = request_for({"op": op, "token": token, "args": args, "epoch": 0})
+    response = send_request(root, runtime_dir, request, timeout=timeout)
+    return restore_response(request, response)
 
 
 def _spawn_funnel(corpus_id: str) -> str:
     """Detached, windowless spawn of the corpus funnel daemon; returns the start id it was given.
 
-    cwd is the ENGINE root (the package's parent), never the data-plane REPO_ROOT: an isolated
-    KAIZEN_REPO_ROOT plane holds only AI/, and ``-m kaizen_components...`` must resolve from the
-    engine tree while paths keep following the inherited KAIZEN_REPO_ROOT environment.
+    cwd is the selected project's data root, so the daemon's import selects this process's project,
+    and the engine root leads its import path (paths.child_environment), so ``-m kaizen_components...``
+    resolves the package from a data root that holds no code. The daemon runs from the engine tree and
+    stores in the selected project's data plane.
 
     The env is composed, never inherited: the daemon that spawns a funnel may hold the selected
     provider's credential, and the funnel needs none of it (it stores caller-supplied vectors and
@@ -120,22 +122,20 @@ def _spawn_funnel(corpus_id: str) -> str:
     ``Popen.pid`` names the process we launched, and on Windows a venv ``python.exe`` is a launcher
     stub that runs the real interpreter as a further process, so the pid holding the shard is not the
     one we saw. The label is minted AND recorded here because this is the single place a funnel comes
-    into existence — an ownership claim built at a call site could be bypassed by a future caller."""
-    import kaizen_components
-
+    into existence; an ownership claim built at a call site could be bypassed by a future caller."""
     from .orchestration.children import compose_child_env
+    from .paths import DATA_ROOT, child_environment
 
-    engine_root = str(pathlib_Path(kaizen_components.__file__).resolve().parents[1])
     kwargs: dict[str, Any] = {
-        "cwd": engine_root,
-        "env": compose_child_env(),
+        "cwd": str(DATA_ROOT),
+        "env": child_environment(compose_child_env()),
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
     }
     if os.name == "nt":
-        # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: ARC-055 funnels are background utility
-        # daemons — no console window may appear. CREATE_NO_WINDOW must NOT be combined with
+        # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: EXT-242 funnels are background utility
+        # daemons, so no console window may appear. CREATE_NO_WINDOW must NOT be combined with
         # DETACHED_PROCESS (the flags are mutually exclusive; the combination let Windows Terminal
         # pop a visible empty window per funnel).
         kwargs["creationflags"] = 0x08000000 | 0x00000200
@@ -205,33 +205,33 @@ def request(corpus_id: str, op: str, args: dict[str, Any] | None = None) -> dict
     raise KaizenDenied(
         "DENIED_VECTOR_FUNNEL_UNAVAILABLE",
         {"corpus_id": corpus_id, "op": op,
-         "required_action": "the corpus funnel did not come up; check AI/runtime/orchestration/vector/<corpus>/"},
+         "required_action": word('core.manage.storage.funnel_unavailable')},
         exit_code=1,
     ) from last_error
 
 
 def _ok(response: dict[str, Any], corpus_id: str, op: str) -> dict[str, Any]:
     if response.get("status") != "OK":
-        raise KaizenDenied(
+        raise attach_denial(KaizenDenied(
             str(response.get("code") or "DENIED_VECTOR_OP_FAILED"),
             {"corpus_id": corpus_id, "op": op,
              **{k: v for k, v in response.items() if k not in ("status", "code")}},
             exit_code=2,
-        )
+        ), required_action=response_action(response))
     return response
 
 
 # --- typed surface (the nine caller families use exactly these) ---------------------------------
 
 def search(corpus_id: str, *, vector: bytes, limit: int = 20, **filters: Any) -> list[dict[str, Any]]:
-    """Rank by cosine distance inside the funnel; returns [{id|chunk_id, distance}]."""
+    """Rank by cosine distance inside the funnel; returns [{id, distance}]."""
     response = _ok(request(corpus_id, "vector/search",
                            {"vector_b64": encode_blob(vector), "limit": limit, **filters}), corpus_id, "vector/search")
     return list(response.get("results") or [])
 
 
 def upsert(corpus_id: str, rows: list[dict[str, Any]], *, mode: str = "replace", **scope: Any) -> int:
-    """Serialized in-place incremental writes through the funnel (ARC-054 owner ruling)."""
+    """Serialized in-place incremental writes through the funnel (KAI-323)."""
     response = _ok(request(corpus_id, "vector/upsert", {"rows": rows, "mode": mode, **scope}), corpus_id, "vector/upsert")
     return int(response.get("rows") or 0)
 
@@ -245,11 +245,11 @@ def iter_shard_id_pages(corpus_id: str, *, scope: str, storage: str = "float32",
                         page_size: int | None = None) -> Iterator[list[int]]:
     """Yield keyset-ordered pages of DISTINCT owner ids from a vector payload table.
 
-    One unbounded ``SELECT line_id FROM ...`` stops working once a build covers the corpus: the
+    One unbounded ``SELECT chunk_id FROM ...`` stops working once a build covers the corpus: the
     response outgrows ``MAX_LINE_BYTES`` and the transport REPLACES the frame with
     PAYLOAD_TOO_LARGE, so the caller is denied outright rather than short-read. This pages instead,
-    and yields each page rather than a finished set so the caller can fold it away — a count, a
-    diff — because fixing the frame while still accumulating every id in memory would be no fix.
+    and yields each page rather than a finished set so the caller can fold it away (a count, a
+    diff), because fixing the frame while still accumulating every id in memory would be no fix.
 
     Termination is an EMPTY page, not a short one: the funnel clamps the page size to its own
     frame-derived cap (``vector_funnel.ID_PAGE_ROWS``), so a client cannot read the end of the
@@ -273,19 +273,19 @@ def iter_shard_id_pages(corpus_id: str, *, scope: str, storage: str = "float32",
         after = ids[-1]
 
 
-# --- typed read surface (ARC-064) ---------------------------------------------------------------
+# --- typed read surface ---------------------------------------------------------------
 #
 # Each wrapper below names a FACT and gets back named columns. No caller assembles SQL, names a
 # table, or supplies a filter clause; the funnel owns every identifier and every bound. The paging
 # wrappers yield a page at a time rather than a finished list for the reason ``iter_shard_id_pages``
-# states — a caller that must fold a corpus-scale answer away cannot be handed all of it.
+# states: a caller that must fold a corpus-scale answer away cannot be handed all of it.
 
 
 def _typed_read(corpus_id: str, op: str, args: dict[str, Any]) -> dict[str, Any]:
     """One typed funnel read, stamped with this engine's read-parameter schema version.
 
-    The version is stamped HERE rather than at each call site: ARC-064 requires a versioned
-    parameter schema and the P-01 ruling forbids a compatibility fallback, so exactly one place may
+    The version is stamped HERE rather than at each call site: KAI-326 requires a versioned
+    parameter schema and no compatibility fallback is permitted, so exactly one place may
     decide what version a request claims, and a client that has not been rebuilt is denied rather
     than served.
     """
@@ -300,9 +300,9 @@ def _named(columns: list[str], row: list[Any]) -> dict[str, Any]:
 
 
 def status_projection(corpus_id: str, *, limit: int = 16) -> dict[str, Any]:
-    """Bell warnings, the build row, and the maintenance watermark from ONE funnel request.
+    """Bell warnings, the build row, and the maintenance applied revision from ONE funnel request.
 
-    ARC-063 bars a status read from prolonging a funnel, so the count of round trips is part of the
+    A status read must not prolong a funnel, so the count of round trips is part of the
     contract rather than an implementation detail: one request, three facts.
     """
     response = _typed_read(corpus_id, "vector/status-projection", {"limit": int(limit)})
@@ -317,7 +317,7 @@ def status_projection(corpus_id: str, *, limit: int = 16) -> dict[str, Any]:
 
 
 def build_state(corpus_id: str, *, storage_layout_id: str | None = None) -> dict[str, Any]:
-    """The build-control singleton, the maintenance watermark, and one storage-calibration row."""
+    """The build-control singleton, the maintenance applied revision, and one storage-calibration row."""
     args: dict[str, Any] = {}
     if storage_layout_id is not None:
         args["storage_layout_id"] = str(storage_layout_id)
@@ -337,8 +337,8 @@ def profile_read(corpus_id: str, *, scope: str, profile_key: int | None = None,
     """One scope's profile rows with their payload counts, plus the next free ``profile_key``.
 
     Returns ``{"profiles": [{column: value, ..., "payload_rows": n}], "next_profile_key": n}``. The
-    payload count arrives on the row rather than from a second read, which is what removes the
-    per-profile round trip the migrated call sites used to pay inside their loops.
+    payload count arrives on the row rather than from a second read, so a caller's loop pays no
+    per-profile round trip.
     """
     args: dict[str, Any] = {"scope": scope}
     if profile_key is not None:
@@ -386,14 +386,66 @@ def iter_file_status_pages(corpus_id: str, *, profile_key: int | None = None,
         after = [rows[-1][0], rows[-1][1]]
 
 
+def chunks_for_file(corpus_id: str, file_id: int) -> list[dict[str, Any]]:
+    """Every registered chunk of one file, in id order.
+
+    One file's blocks fit one page by construction: the register op caps a file at far fewer chunks
+    than a page holds, so this is a read, not a walk.
+    """
+    response = _typed_read(corpus_id, "vector/chunk-read", {"file_id": int(file_id)})
+    columns = list(response.get("columns") or [])
+    return [_named(columns, row) for row in (response.get("rows") or [])]
+
+
+def chunks_by_id(corpus_id: str, ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Resolve a set of chunk ids to their file and span, keyed by id.
+
+    A search hit carries an id and nothing else, so this is what turns ranked ids back into
+    something a reader can open. An id with no row is absent from the answer rather than faked.
+    """
+    if not ids:
+        return {}
+    resolved: dict[int, dict[str, Any]] = {}
+    for start in range(0, len(ids), _CHUNK_READ_IDS):
+        batch = [int(value) for value in ids[start:start + _CHUNK_READ_IDS]]
+        response = _typed_read(corpus_id, "vector/chunk-read", {"ids": batch})
+        columns = list(response.get("columns") or [])
+        for row in (response.get("rows") or []):
+            named = _named(columns, row)
+            resolved[int(named["chunk_id"])] = named
+    return resolved
+
+
+def iter_chunk_pages(corpus_id: str, *, page_size: int | None = None) -> Iterator[list[dict[str, Any]]]:
+    """Yield keyset-ordered pages of the whole chunk registry, for a scan that owns no file.
+
+    Termination is an EMPTY page, never a short one, for the reason the id page states: the funnel
+    clamps to its own frame-derived cap, so a page length is not a fact about the table's end.
+    """
+    after: list[Any] | None = None
+    while True:
+        args: dict[str, Any] = {}
+        if page_size is not None:
+            args["limit"] = int(page_size)
+        if after is not None:
+            args["after"] = after
+        response = _typed_read(corpus_id, "vector/chunk-read", args)
+        rows = list(response.get("rows") or [])
+        if not rows:
+            return
+        columns = list(response.get("columns") or [])
+        yield [_named(columns, row) for row in rows]
+        after = [rows[-1][0]]
+
+
 def iter_integrity_facts(corpus_id: str, *, fact: str, scope: str | None = None,
                          storage: str | None = None,
                          page_size: int | None = None) -> Iterator[list[dict[str, Any]]]:
-    """Yield keyset-ordered pages of one named K1 vector-plane fact.
+    """Yield keyset-ordered pages of one named integrity vector-plane fact.
 
     The legs this replaces materialised every violating row into a single response. At corpus scale
     the transport REFUSES that frame rather than truncating it, so the scan failed outright; folding
-    each page to a count and a six-row sample is what keeps K1 working on a covered repository.
+    each page to a count and a six-row sample is what keeps the integrity scan working on a covered repository.
     """
     after: list[Any] | None = None
     while True:
@@ -420,7 +472,7 @@ def self_smoke(corpus_id: str, *, scope: str, profile_key: int, storage: str) ->
 
     Returns ``{"owner_id": id|None, "self_distance": float|None}``. ``None`` means the op sampled no
     row. That is an abstention only where the profile genuinely holds no payload; where the caller
-    knows payload exists, it is a gate that has stopped answering and must be read as a FAILURE —
+    knows payload exists, it is a gate that has stopped answering and must be read as a FAILURE;
     reading the two the same way is what lets a blinded op disable a smoke test in silence.
     """
     return _typed_read(corpus_id, "vector/self-smoke", {
@@ -440,55 +492,7 @@ def read_test_run(corpus_id: str, *, run_id: str) -> list[dict[str, Any]]:
     return rows
 
 
-def iter_evidence_chunk_pages(corpus_id: str, *, embedding_model: str | None = None,
-                              include_embedding: bool = False,
-                              page_size: int | None = None) -> Iterator[list[dict[str, Any]]]:
-    """Yield keyset-ordered pages of ``chunk_embeddings``, optionally for one embedding model.
-
-    Without a model the cursor is ``(embedding_model, chunk_id)``, so an unfiltered walk crosses
-    every model exactly once instead of stopping at the first boundary — which is what the single
-    capped read it replaces did silently, leaving later models invisible.
-    """
-    after: list[Any] | None = None
-    while True:
-        args: dict[str, Any] = {"include_embedding": bool(include_embedding)}
-        if embedding_model is not None:
-            args["embedding_model"] = str(embedding_model)
-        if page_size is not None:
-            args["limit"] = int(page_size)
-        if after is not None:
-            args["after"] = after
-        response = _typed_read(corpus_id, "vector/evidence-chunk-page", args)
-        rows = list(response.get("chunks") or [])
-        if not rows:
-            return
-        columns = list(response.get("columns") or [])
-        yield [_named(columns, row) for row in rows]
-        after = [rows[-1][0]] if embedding_model is not None else [rows[-1][1], rows[-1][0]]
-
-
-def evidence_chunks(corpus_id: str, chunk_ids: Any, *,
-                    include_embedding: bool = False) -> list[dict[str, Any]]:
-    """Every indexed row for a set of chunk ids, batched to the funnel's request bound.
-
-    ARC-064 bounds the request as well as the response, so a caller's id set is split here rather
-    than encoded into one frame the transport would replace with PAYLOAD_TOO_LARGE.
-    """
-    from .vector_funnel import CHUNK_ID_REQUEST_ROWS
-
-    unique = list(dict.fromkeys(str(value) for value in chunk_ids))
-    found: list[dict[str, Any]] = []
-    for start in range(0, len(unique), CHUNK_ID_REQUEST_ROWS):
-        response = _typed_read(corpus_id, "vector/evidence-chunk-read", {
-            "chunk_ids": unique[start:start + CHUNK_ID_REQUEST_ROWS],
-            "include_embedding": bool(include_embedding),
-        })
-        columns = list(response.get("columns") or [])
-        found.extend(_named(columns, row) for row in (response.get("chunks") or []))
-    return found
-
-
-# --- typed mutation surface (ARC-064) -----------------------------------------------------------
+# --- typed mutation surface -----------------------------------------------------------
 #
 # The write half of the typed seam. No caller assembles SQL, names a table, or supplies a filter
 # clause; a PRECONDITION is a typed field too, and the funnel tests it inside the same transaction
@@ -499,8 +503,8 @@ def evidence_chunks(corpus_id: str, chunk_ids: Any, *,
 def _typed_mutation(corpus_id: str, op: str, args: dict[str, Any]) -> dict[str, Any]:
     """One typed funnel mutation, stamped with this engine's mutation-parameter schema version.
 
-    Stamped HERE rather than at each call site, for the reason ``_typed_read`` states: ARC-064
-    requires a versioned parameter schema and the P-01 ruling forbids a compatibility fallback, so
+    Stamped HERE rather than at each call site, for the reason ``_typed_read`` states: KAI-326
+    requires a versioned parameter schema and no compatibility fallback is permitted, so
     exactly one place decides what version a request claims and an unrebuilt client is denied.
     """
     from .vector_funnel import MUTATION_SCHEMA_VERSION
@@ -556,6 +560,22 @@ def build_commit(corpus_id: str, *, scope: str, profile_key: int, revision: int,
     return int(response.get("committed") or 0)
 
 
+def test_embed_commit(corpus_id: str, *, scope: str, profile_key: int, revision: int,
+                      lease_token: str, checked_at: str, lease_expires_at: str,
+                      rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Commit test-run vectors behind the build fence, into the shard's test table only.
+
+    ``rows`` is ``[{"path": str, "line_start": int, "line_end": int, "vector": [float, ...]}]``.
+    The answer carries the rows committed, the test rows the profile and scope now hold, and the
+    rows the scope's payload table holds for the profile, which a test run leaves as they were.
+    """
+    return _typed_mutation(corpus_id, "vector/test-embed-commit", {
+        "scope": scope, "profile_key": int(profile_key), "revision": int(revision),
+        "lease_token": lease_token, "checked_at": checked_at,
+        "lease_expires_at": lease_expires_at, "rows": rows,
+    })
+
+
 def build_rollback(corpus_id: str, *, scope: str, profile_key: int, ids: list[int],
                    checked_at: str, error_code: str, drop_file_status: bool = False) -> int:
     """Undo a fenced commit whose inventory moved, and interrupt the build, as one transaction."""
@@ -582,7 +602,7 @@ def build_prepare(corpus_id: str, *, checked_at: str, inventory_revision: int, l
 
 def build_transition(corpus_id: str, *, to: str, checked_at: str, error_code: str | None = None,
                      fail_candidate_profiles: bool = False) -> int:
-    """Move the build-control singleton to ``interrupted``, ``failed``, or ``cleaning``."""
+    """Move the build-control singleton to ``interrupted``, ``failed``, ``cleaning``, or ``idle``."""
     response = _typed_mutation(corpus_id, "vector/build-transition", {
         "to": to, "checked_at": checked_at, "error_code": error_code,
         "fail_candidate_profiles": bool(fail_candidate_profiles),
@@ -590,161 +610,29 @@ def build_transition(corpus_id: str, *, to: str, checked_at: str, error_code: st
     return int(response.get("rows") or 0)
 
 
-def build_expectations(corpus_id: str, *, file_profile_key: int, line_profile_key: int,
-                       line_expected_vector_count: int, checked_at: str) -> None:
+def build_expectations(corpus_id: str, *, file_profile_key: int, chunk_profile_key: int,
+                       chunk_expected_vector_count: int, checked_at: str) -> None:
     """Restamp both profiles' whole-corpus expectations after an unbounded generation pass."""
     _typed_mutation(corpus_id, "vector/build-expectations", {
-        "file_profile_key": int(file_profile_key), "line_profile_key": int(line_profile_key),
-        "line_expected_vector_count": int(line_expected_vector_count), "checked_at": checked_at,
+        "file_profile_key": int(file_profile_key), "chunk_profile_key": int(chunk_profile_key),
+        "chunk_expected_vector_count": int(chunk_expected_vector_count), "checked_at": checked_at,
     })
-
-
-def file_status_write(corpus_id: str, *, profile_key: int, file_id: int, source_sha256: str,
-                      token_count: int, context_limit: int, state: str, reason_code: str | None,
-                      checked_at: str) -> None:
-    """Record one file's vector eligibility: ineligible, blocked, or failed with its reason."""
-    _typed_mutation(corpus_id, "vector/file-status-write", {
-        "profile_key": int(profile_key), "file_id": int(file_id), "source_sha256": source_sha256,
-        "token_count": int(token_count), "context_limit": int(context_limit), "state": state,
-        "reason_code": reason_code, "checked_at": checked_at,
-    })
-
-
-def calibration_sample(corpus_id: str, *, storage_layout_id: str, vector_count: int,
-                       allocated_growth: int, checked_at: str) -> None:
-    """Fold one run's observed vector count and page growth into the local calibration row."""
-    _typed_mutation(corpus_id, "vector/calibration-sample", {
-        "storage_layout_id": storage_layout_id, "vector_count": int(vector_count),
-        "allocated_growth": int(allocated_growth), "checked_at": checked_at,
-    })
-
-
-def profile_validate(corpus_id: str, *, mode: str, revision: int, checked_at: str,
-                     scopes: list[dict[str, Any]], lease_expires_at: str | None = None) -> None:
-    """Prove BOTH scopes' payload coverage, then stamp validation and move the build control."""
-    args: dict[str, Any] = {"mode": mode, "revision": int(revision), "checked_at": checked_at,
-                            "scopes": scopes}
-    if lease_expires_at is not None:
-        args["lease_expires_at"] = lease_expires_at
-    _typed_mutation(corpus_id, "vector/profile-validate", args)
-
-
-def profile_counts(corpus_id: str, *, checked_at: str, updates: list[dict[str, Any]]) -> int:
-    """Restamp profile counts from control-derived expectations, as ONE transaction."""
-    response = _typed_mutation(corpus_id, "vector/profile-counts", {
-        "checked_at": checked_at, "updates": updates})
-    return int(response.get("updated") or 0)
-
-
-def promote(corpus_id: str, *, mode: str, checked_at: str, scopes: list[dict[str, Any]],
-            expect_control_state: str | None = None, candidate_state: str | None = None,
-            previous_state: str | None = None, recovering: bool = False,
-            failure_code: str | None = None) -> None:
-    """One promotion leg — ``activate``, ``restore``, or ``cleanup`` — as one transaction."""
-    _typed_mutation(corpus_id, "vector/promote", {
-        "mode": mode, "checked_at": checked_at, "scopes": scopes,
-        "expect_control_state": expect_control_state, "candidate_state": candidate_state,
-        "previous_state": previous_state, "recovering": bool(recovering),
-        "failure_code": failure_code,
-    })
-
-
-def maintenance_apply(corpus_id: str, *, checked_at: str, removed_line_ids: list[int] | None = None,
-                      invalidated_file_ids: list[int] | None = None,
-                      interrupt: bool = False) -> int:
-    """One bounded chunk of the audit's opportunistic invalidation, as one transaction."""
-    response = _typed_mutation(corpus_id, "vector/maintenance-apply", {
-        "checked_at": checked_at,
-        "removed_line_ids": [int(value) for value in (removed_line_ids or [])],
-        "invalidated_file_ids": [int(value) for value in (invalidated_file_ids or [])],
-        "interrupt": bool(interrupt),
-    })
-    return int(response.get("statements") or 0)
-
-
-def converge(corpus_id: str, *, checked_at: str, deletes: list[dict[str, Any]],
-             interrupt_revision: int | None = None, resync_committed: bool = False,
-             expect_applied_revision: int | None = None,
-             advance_to: int | None = None) -> None:
-    """One bounded batch of the convergence sweep, optionally carrying its guarded watermark."""
-    _typed_mutation(corpus_id, "vector/converge", {
-        "checked_at": checked_at, "deletes": deletes, "interrupt_revision": interrupt_revision,
-        "resync_committed": bool(resync_committed),
-        "expect_applied_revision": expect_applied_revision, "advance_to": advance_to,
-    })
-
-
-def evidence_prune(corpus_id: str, *, embedding_models: list[str] | None = None,
-                   chunk_ids: list[str] | None = None) -> int:
-    """Drop evidence index rows for whole embedding models, or for a bounded chunk-id set."""
-    from .vector_funnel import EVIDENCE_NAME_LIMIT
-
-    if (embedding_models is None) == (chunk_ids is None):
-        raise KaizenDenied(
-            "DENIED_VECTOR_MUTATION_FIELD",
-            {"field": "embedding_models",
-             "expected": "exactly one of embedding_models or chunk_ids",
-             "required_action": "prune by model or by chunk id, never both in one request"},
-            exit_code=2,
-        )
-    names = [str(value) for value in (embedding_models if chunk_ids is None else chunk_ids)]
-    key = "embedding_models" if chunk_ids is None else "chunk_ids"
-    removed = 0
-    for start in range(0, len(names), EVIDENCE_NAME_LIMIT):
-        response = _typed_mutation(corpus_id, "vector/evidence-prune",
-                                   {key: names[start:start + EVIDENCE_NAME_LIMIT]})
-        removed += int(response.get("deleted") or 0)
-    return removed
-
-
-def shard_pragma(corpus_id: str, name: str) -> Any:
-    response = _ok(request(corpus_id, "vector/pragma", {"name": name}), corpus_id, "vector/pragma")
-    return response.get("value")
-
-
-def swap_shard(corpus_id: str, replacement_name: str) -> int:
-    """Funnel-owned bulk-rebuild cutover (ARC-054): the builder writes its finished replacement
-    NEXT TO the shard file and hands the funnel its bare name; the funnel quiesces, closes,
-    replaces, and reopens. No caller may ever rename over a shard itself. Returns the new shard
-    size in bytes."""
-    response = _typed_mutation(corpus_id, "vector/swap", {"replacement": replacement_name})
-    return int(response.get("shard_bytes") or 0)
-
-
-def snapshot_shard(corpus_id: str, name: str, *, shard_path: Any) -> dict[str, Any]:
-    """Ask a LIVE funnel to write a verified standalone copy of its shard beside itself.
-
-    Deliberately not routed through ``request``: K3 must never spawn a daemon, and "no funnel
-    answered" is a legitimate outcome that falls through to the caller's lock-held copy rather than
-    an error to recover from. ``shard_path`` keeps the request off the control database, which a
-    backup may not assume is readable. Returns the funnel's ``{name, bytes, sha256}``.
-
-    The read-parameter schema is stamped here rather than by ``_typed_read`` for that same reason —
-    the no-spawn path cannot go through ``request``. It is still this module that decides the
-    version, which is the property P-01 asks for.
-    """
-    from .vector_funnel import READ_SCHEMA_VERSION
-
-    return _ok(_send(corpus_id, "vector/snapshot",
-                     {"schema": READ_SCHEMA_VERSION, "name": name}, shard_path=shard_path),
-               corpus_id, "vector/snapshot")
 
 
 def funnel_is_live(corpus_id: str) -> bool:
     """True iff the corpus's published funnel currently answers for it (no spawn side effect).
 
     A bare ``OK`` proves only that something answered on that endpoint, so the verdict is taken
-    from identity agreement between the published identity file and the ``ping`` reply. Two
-    deliberate fallbacks keep the predicate fail-safe for a caller that would act destructively on
-    False: a funnel that does not speak this protocol version, and an answer with no published
-    identity to compare it against, both count as live. Only a same-protocol funnel that contradicts
-    the corpus's own published identity is refused — under the lifetime lock that state means the
-    identity file does not describe the process holding the shard, so the published owner is
-    genuinely not live.
+    from identity agreement between the published identity file and the ``ping`` reply. One
+    deliberate fallback keeps the predicate fail-safe for a caller that would act destructively on
+    False: an answer with no published identity to compare against counts as live. A funnel that
+    contradicts the corpus's own published identity is refused, because under the lifetime lock that
+    state means the identity file does not describe the process holding the shard, so the published
+    owner is genuinely not live.
 
-    No caller may treat this as permission to touch a shard. K3 used to, and the gap between the
-    verdict and its ``copy2`` was a TOCTOU a starting funnel could walk through; it now decides on
-    the funnel's own lifetime lock instead (``database_lifecycle/backup_snapshot.snapshot_shards``).
+    No caller may treat this as permission to touch a shard: the gap between the verdict and a
+    ``copy2`` is a TOCTOU a starting funnel can walk through, so the backup decides on the funnel's
+    own lifetime lock (``database_lifecycle/backup_snapshot.snapshot_shards``).
     This predicate reports; it does not exclude.
     """
     from .vector_store_lifecycle import funnel_is_live as implementation
@@ -766,7 +654,7 @@ def shutdown(corpus_id: str, *, nonce: str | None = None) -> bool:
     its identity file (``vector_funnel.FunnelService.nonce``), and the funnel refuses a shutdown that
     names a different one, so a request that arrives after its intended target already exited kills
     the successor's predecessor rather than the successor. Without a nonce this stays the operator's
-    "stop whatever holds this corpus", which is what ``code_vectors/legacy_reset`` means by it.
+    "stop whatever holds this corpus".
     """
     return _request_shutdown(corpus_id, nonce).get("status") == "OK"
 
@@ -791,7 +679,7 @@ def _retire_owned_funnel(corpus_id: str, starts: list[str]) -> dict[str, Any]:
     is live now". A before/after liveness probe cannot tell our funnel from one a concurrent operator
     started in the same window, and it is wrong in the case that matters most: when two starts race,
     the loser exits on the lifetime lock (``vector_funnel.run_funnel``) while its ``_send`` succeeds
-    against the winner. The winner publishes its OWN label, so that case resolves correctly here --
+    against the winner. The winner publishes its OWN label, so that case resolves correctly here:
     the incumbent is somebody else's and we leave it alone.
     """
     from .vector_store_lifecycle import retire_owned_funnel
@@ -805,7 +693,7 @@ def _retire_owned_funnel(corpus_id: str, starts: list[str]) -> dict[str, Any]:
 def funnel_lifecycle(corpus_id: str) -> Iterator[dict[str, Any]]:
     """Own the funnels started inside this block: stop them on the way out and report the lifecycle.
 
-    An operator-driven one-shot command legitimately needs a funnel (K1's full integrity scan opens
+    An operator-driven one-shot command legitimately needs a funnel (the full integrity scan opens
     the shard), but nothing in the request path knows a daemon appeared, so the funnel outlived the
     command by its whole idle timeout. This is the block that knows: it yields a record the caller
     can publish, and fills it in on exit with what was started, what was stopped, and whether the
@@ -823,7 +711,7 @@ def funnel_lifecycle(corpus_id: str) -> Iterator[dict[str, Any]]:
 
 def decode_read_blob(value: Any) -> Any:
     """Funnel reads tag blob columns as ``"b64lob:<base64>"``; ONLY tagged values decode to bytes.
-    Untagged strings pass through untouched — a hex lease token or timestamp that merely looks
+    Untagged strings pass through untouched, because a hex lease token or timestamp that merely looks
     like base64 must never turn into bytes."""
     import base64
 

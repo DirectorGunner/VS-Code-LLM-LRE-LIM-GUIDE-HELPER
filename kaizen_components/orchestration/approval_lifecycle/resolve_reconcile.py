@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Collection, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..approvals_support import (
     DEFAULT_TIMEOUT_SECONDS,
     DENIED_BODY_INVALID,
@@ -27,8 +30,13 @@ from ..approvals_support import (
     validate_approval_open_body,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.approvals_shared import ApprovalBrokerShared
+else:
+    ApprovalBrokerShared = object
 
-class ApprovalBrokerResolveReconcilePart:
+
+class ApprovalBrokerResolveReconcilePart(ApprovalBrokerShared):
 
     def resolve(
         self,
@@ -44,13 +52,13 @@ class ApprovalBrokerResolveReconcilePart:
         release_value: Any = None,
         session_fence: Any = None,
     ) -> dict[str, Any]:
-        """Resolve one broker-managed open request; one guarded C4 update wins the terminal event."""
+        """Resolve one broker-managed open request; one guarded approval update wins the terminal event."""
         normalized_decision = str(decision).strip().lower()
         if normalized_decision not in ("approve", "deny"):
             raise KaizenDenied(
                 "DENIED_APPROVAL_DECISION_INVALID",
                 {"decision": decision, "allowed": ["approve", "deny"],
-                 "required_action": "decision must be approve|deny"},
+                 "required_action": word('runtime.orchestration.required_action.decision_approve_deny')},
                 exit_code=2,
             )
         target_state = "approved" if normalized_decision == "approve" else "denied"
@@ -59,7 +67,7 @@ class ApprovalBrokerResolveReconcilePart:
         if target_state == "approved" and denial_code is not None:
             raise KaizenDenied(
                 "DENIED_APPROVAL_DECISION_INVALID",
-                {"required_action": "omit denial_code when approving"},
+                {"required_action": word('runtime.orchestration.required_action.omit_denial_code_approving')},
                 exit_code=2,
             )
         if denial_code is None:
@@ -67,7 +75,7 @@ class ApprovalBrokerResolveReconcilePart:
         else:
             event_summary, event_body = _terminal_fixture(denial_code)
 
-        # Compatibility validator execution is deliberately outside write_tx. D3 production performs
+        # Compatibility validator execution is deliberately outside write_tx. Production performs
         # filesystem preparation in the supervisor and leaves this callback unset.
         if normalized_decision == "approve" and self._pre_release_validator is not None:
             checked = self.check_accept(
@@ -93,7 +101,7 @@ class ApprovalBrokerResolveReconcilePart:
                         "correlation_id": checked["record"]["correlation_id"],
                         "approval": checked["approval"],
                     })
-                except Exception:  # noqa: BLE001 -- compatibility validator remains fail-closed
+                except Exception:  # noqa: BLE001 (compatibility validator remains fail-closed)
                     pre_release = {"status": "DENIED"}
                 if pre_release is not None:
                     record = checked["record"]
@@ -107,13 +115,13 @@ class ApprovalBrokerResolveReconcilePart:
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             row = conn.execute(
                 "SELECT session_id, correlation_id, state FROM approval_requests "
-                "WHERE id = ? AND is_test = 0",
+                "WHERE id = ?",
                 (approval_id,),
             ).fetchone()
             if row is None:
                 raise KaizenDenied(
                     "DENIED_APPROVAL_NOT_FOUND",
-                    {"id": approval_id, "required_action": "check the approval id with C5"},
+                    {"id": approval_id, "required_action": word('runtime.orchestration.required_action.check_approval_id')},
                     exit_code=1,
                 )
             session_id, correlation_id, current_state = row
@@ -122,13 +130,13 @@ class ApprovalBrokerResolveReconcilePart:
             if active is None:
                 raise KaizenDenied(
                     DENIED_BODY_INVALID,
-                    {"required_action": "only a broker-managed driven approval can be resolved here"},
+                    {"required_action": word('runtime.orchestration.required_action.broker_managed_driven_approval')},
                     exit_code=2,
                 )
             if current_state != "open":
                 return {"denial": {
                     "status": "DENIED", "code": "DENIED_APPROVAL_ALREADY_DECIDED", "retryable": False,
-                    "required_action": "refresh_preview", "current_revision": None,
+                    "required_action": word('runtime.orchestration.required_action.refresh_preview'), "current_revision": None,
                     "current_snapshot_set_sha256": None, "metadata_confirmation_required": False,
                 }}
             structured: dict[str, Any] | None = None
@@ -139,7 +147,6 @@ class ApprovalBrokerResolveReconcilePart:
                     invalid_summary, invalid_body = _terminal_fixture(error.denial_code)
                     transitioned = transition_approval_conn(
                         conn, approval_id, "denied", decided_by="auto", summary=invalid_summary,
-                        open_only=True,
                     )
                     _insert_event_conn(
                         conn, agent_run_id=agent_run_id, correlation_id=correlation_id, marker="declined",
@@ -163,24 +170,24 @@ class ApprovalBrokerResolveReconcilePart:
                         or not isinstance(snapshot_set_sha256, str)
                     ):
                         return {"denial": _denial_response(
-                            "DENIED_APPROVAL_CONFIRMATION_REQUIRED", "refresh_preview",
+                            "DENIED_APPROVAL_CONFIRMATION_REQUIRED", word('runtime.orchestration.required_action.refresh_preview'),
                             current_revision=current_revision, current_hash=current_hash,
                             metadata_required=metadata_required,
                         )}
                     if expected_revision != current_revision or snapshot_set_sha256 != current_hash:
                         return {"denial": _denial_response(
-                            "DENIED_APPROVAL_REVISION_MISMATCH", "refresh_preview",
+                            "DENIED_APPROVAL_REVISION_MISMATCH", word('runtime.orchestration.required_action.refresh_preview'),
                             current_revision=current_revision, current_hash=current_hash,
                             metadata_required=metadata_required,
                         )}
                     if metadata_required and metadata_confirmed is not True:
                         return {"denial": _denial_response(
-                            "DENIED_APPROVAL_CONFIRMATION_REQUIRED", "confirm_metadata",
+                            "DENIED_APPROVAL_CONFIRMATION_REQUIRED", word('runtime.orchestration.required_action.confirm_metadata'),
                             current_revision=current_revision, current_hash=current_hash,
                             metadata_required=True,
                         )}
             transitioned = transition_approval_conn(
-                conn, approval_id, target_state, decided_by=decided_by, open_only=True,
+                conn, approval_id, target_state, decided_by=decided_by,
             )
             _insert_event_conn(
                 conn, agent_run_id=agent_run_id, correlation_id=correlation_id, marker=marker,
@@ -200,7 +207,7 @@ class ApprovalBrokerResolveReconcilePart:
         if result.get("denial_code"):
             return {
                 "status": "DENIED", "code": result["denial_code"], "retryable": False,
-                "required_action": "rerun_turn", "id": approval_id, "state": result["state"],
+                "required_action": word('runtime.orchestration.required_action.rerun_turn'), "id": approval_id, "state": result["state"],
                 "waiter_released": released,
             }
         return {"status": "OK", "id": approval_id, "state": result["state"],
@@ -219,13 +226,13 @@ class ApprovalBrokerResolveReconcilePart:
         def op(conn: Any, _attempt: int) -> dict[str, Any]:
             row = conn.execute(
                 "SELECT session_id, correlation_id, state FROM approval_requests "
-                "WHERE id = ? AND is_test = 0",
+                "WHERE id = ?",
                 (approval_id,),
             ).fetchone()
             if row is None:
                 raise KaizenDenied(
                     "DENIED_APPROVAL_NOT_FOUND",
-                    {"id": approval_id, "required_action": "check the approval id with C5"},
+                    {"id": approval_id, "required_action": word('runtime.orchestration.required_action.check_approval_id')},
                     exit_code=1,
                 )
             session_id, correlation_id, current_state = row
@@ -233,17 +240,17 @@ class ApprovalBrokerResolveReconcilePart:
             if _active_open_conn(conn, approval_id, agent_run_id) is None:
                 raise KaizenDenied(
                     DENIED_BODY_INVALID,
-                    {"required_action": "only a broker-managed driven approval can time out here"},
+                    {"required_action": word('runtime.orchestration.required_action.broker_managed_driven_approval_time')},
                     exit_code=2,
                 )
             if current_state != "open":
                 return {"denial": {
                     "status": "DENIED", "code": "DENIED_APPROVAL_ALREADY_DECIDED", "retryable": False,
-                    "required_action": "rerun_turn", "current_revision": None,
+                    "required_action": word('runtime.orchestration.required_action.rerun_turn'), "current_revision": None,
                     "current_snapshot_set_sha256": None, "metadata_confirmation_required": False,
                 }}
             transitioned = transition_approval_conn(
-                conn, approval_id, "denied", decided_by="auto", summary=summary, open_only=True,
+                conn, approval_id, "denied", decided_by="auto", summary=summary,
             )
             _insert_event_conn(
                 conn, agent_run_id=agent_run_id, correlation_id=correlation_id, marker="timed_out",
@@ -258,7 +265,7 @@ class ApprovalBrokerResolveReconcilePart:
             return result["denial"]
         released = self._release(result["session_id"], agent_run_id, result["correlation_id"], "denied")
         return {"status": "DENIED", "code": DENIED_TIMEOUT, "retryable": False,
-                "required_action": "rerun_turn", "id": approval_id, "state": "denied",
+                "required_action": word('runtime.orchestration.required_action.rerun_turn'), "id": approval_id, "state": "denied",
                 "waiter_released": released, "content_hash": result["content_hash"]}
 
     def reconcile_orphans(
@@ -267,32 +274,28 @@ class ApprovalBrokerResolveReconcilePart:
         *,
         at: datetime | None = None,
     ) -> dict[str, Any]:
-        """Close broker-managed open C4 rows that have no live waiter; ignore every legacy C4 row."""
+        """Close broker-managed open approval rows that have no live waiter; ignore every legacy approval row.
+
+        Broker management is proven by the active preview stored on the
+        approval row itself."""
         live = set(live_approval_ids)
         rows = db.fetch_all(
-            "SELECT a.id, a.session_id, a.correlation_id, a.created_at, e.agent_run_id, "
-            "e.source_event_id, e.body, e.name, e.sequence_no "
-            "FROM approval_requests a "
-            "JOIN agent_runs r ON r.session_id = a.session_id "
-            "JOIN agent_events e ON e.agent_run_id = r.id AND e.correlation_id = a.correlation_id "
-            "WHERE a.state = 'open' AND a.is_test = 0 AND r.is_test = 0 "
-            "AND e.source_event_id LIKE ('approval:' || a.id || ':open:%') "
-            "ORDER BY a.id, e.sequence_no DESC"
+            "SELECT id, session_id, correlation_id, created_at, active_agent_run_id, "
+            "active_body, active_negotiated "
+            "FROM approval_requests "
+            "WHERE state = 'open' AND active_body IS NOT NULL "
+            "ORDER BY id"
         )
         now_at = at or datetime.now(timezone.utc)
-        latest: dict[str, tuple[Any, ...]] = {}
-        for row in rows:
-            match = _OPEN_SOURCE_RE.fullmatch(row[5] or "")
-            if match is not None and match.group("approval_id") == row[0] and row[0] not in latest:
-                latest[row[0]] = row
         outcomes: list[dict[str, Any]] = []
-        for approval_id, row in latest.items():
+        for row in rows:
+            approval_id = str(row[0])
             if approval_id in live:
                 outcomes.append({"id": approval_id, "action": "live"})
                 continue
             expires_at: datetime | None = None
-            if row[7] == "diff_snapshot":
-                parsed = _load_body(row[6])
+            if bool(row[6]):
+                parsed = _load_body(row[5])
                 try:
                     expires_at = _utc_z(parsed.get("expires_at")) if parsed is not None else None
                 except ApprovalValidationError:
@@ -306,17 +309,16 @@ class ApprovalBrokerResolveReconcilePart:
                 except ValueError:
                     expires_at = now_at
             if expires_at <= now_at:
-                result = self.timeout(approval_id, row[4])
+                result = self.timeout(approval_id, str(row[4] or ""))
                 outcomes.append({"id": approval_id, "action": "timed_out", "result": result})
             else:
                 result = self.resolve(
-                    approval_id, row[4], "deny", decided_by="auto", denial_code=DENIED_STALE,
+                    approval_id, str(row[4] or ""), "deny", decided_by="auto", denial_code=DENIED_STALE,
                 )
                 outcomes.append({"id": approval_id, "action": "stale", "result": result})
-        return {"status": "OK", "managed": len(latest), "outcomes": outcomes}
+        return {"status": "OK", "managed": len(rows), "outcomes": outcomes}
 
 
 __all__ = [
-    "ApprovalBroker", "ApprovalValidationError", "DEFAULT_TIMEOUT_SECONDS", "DENIED_APPROVAL_CONFLICT",
-    "canonical_snapshot_set_sha256", "validate_approval_open_body",
+    "ApprovalBrokerResolveReconcilePart",
 ]

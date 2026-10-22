@@ -1,0 +1,291 @@
+schema_version = 1
+
+[patterns."cpp.predicate.0d4d7342a5785fc2"]
+expression = "^TODO:(?:[ \\t]|$)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.12c4e01348f65619"]
+expression = "^[A-Za-z]+://"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.17ba7faa25a78bdf"]
+expression = "[> \\t]*\\{[^{}\\r\\n]*=[^{}\\r\\n]*\\}\\s*,?"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.2339c50c40b87182"]
+expression = "(?:==|!=|<=|>=)[ \\t]*$"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.24610bf57b5f5bb4"]
+expression = "(?:[~A-Z][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.283a0cc780fa68b8"]
+expression = "(?:(?:class|struct|union|enum(?:\\s+class)?)\\s+[A-Za-z_]\\w*(?:\\s*:\\s*[^;{]+)?\\s*[;{]?|typedef\\s+.+;|using\\s+\\w+\\s*=\\s*.+;)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.2bfca266f33b3688"]
+expression = "[\\s>|,;:\\-\\u2192]*"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.2c956d7320281ebc"]
+expression = "[+-]?(?:\\d|[\\\"'])"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.2d494a5dda22b8a6"]
+expression = "[A-Z][A-Za-z_0-9]*"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.379c81ebcae44ab4"]
+expression = "[ \\t]*[&*]?"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.39d04f572e116e1f"]
+expression = "[ \\t*&]*"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.41dc0a90892e26aa"]
+expression = "(?<![A-Za-z0-9_:])(?P<name>[A-Z][A-Z0-9_]{2,})[ \\t]*\\(v[0-9]+(?:\\.[0-9]+)+[ \\t]+at[ \\t]+time[ \\t]+of[ \\t]+writing\\)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.42e8f87b74fc7b80"]
+expression = "^enum(?:\\s+class)?\\s+[A-Za-z_]\\w*(?:\\s*:\\s*[^{}]+)?\\s*\\{"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.43e9908ea0c5bd36"]
+expression = "[A-Z][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.4a0ea00278810c8f"]
+expression = "[A-Za-z_][A-Za-z0-9_:]*\\s*\\)\\s*const"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.4adfc727f058a20c"]
+expression = "[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.5142ea3a2dcc87c7"]
+expression = "(?:const\\s+)?[A-Z][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?:\\s*<[^{}\\r\\n]*>)?(?:\\s*[&*])?\\s+[A-Za-z_][A-Za-z0-9_]*\\s*;"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.517fc7e6f58c5562"]
+expression = "^(?:(?:void|bool|char|short|int|long|float|double)[ \\t]*\\(|(?:(?:virtual|static|inline|constexpr|consteval|explicit|friend|extern|const|volatile)\\s+)*[A-Z][A-Za-z0-9_]*\\s*<)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.592e6b0778dc7344"]
+expression = "(?:template\\s*<>\\s*(?:class|struct)\\s+)?[A-Z][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*\\s*<[^{}\\r\\n]+>(?:\\s*:\\s*(?:public|protected|private)\\s+.+)?"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.6661b3889abb9980"]
+expression = "^namespace\\s+(?:[A-Za-z_]\\w*::)*[A-Za-z_]\\w*\\s*\\{"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.6d25912110fca63a"]
+expression = "(?:const|volatile|override|final|noexcept|requires)\\b|&&?"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.743dd3e0479e93f1"]
+expression = "^#(?:include|define|if|ifdef|ifndef|elif|else|endif|pragma|undef|error|line)\\b"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.75c55df81ec90055"]
+expression = "#{1,6}(?:[ \\t]|$)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.7ad9a80aa29a7e5d"]
+expression = "^template\\s*<[^>{}\\r\\n]+>\\s+"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.84c8af4f90f1c254"]
+expression = "template\\s*<"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.878a40a6e5a40b81"]
+expression = "(?:for|or|and)\\b"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.87970f2482e26fde"]
+expression = "API(?:/[A-Za-z0-9_.-]+)+/?"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.891751a3e17b199f"]
+expression = "^[A-Za-z]:[\\\\/]"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.947bb9b9c75fd56d"]
+expression = "Covers:\\s+\\S.*"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.95a7eb5e5dfdd5f6"]
+expression = "[ \\t]*\"(?:\\\\[^\\r\\n]|[^\"\\\\\\r\\n])*\"[ \\t]*"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.95be4fb54b1a71cd"]
+expression = "}\\s*;?$"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.9a8d0adac02a793c"]
+expression = "[^\\s]+\\.(?:h|hh|hpp|hxx|c|cc|cpp|cxx|inl|ipp|tpp|ixx|cppm)"
+flags = 2
+rationale = "Source and header paths classified by C/C++ extensions, independent of project layout."
+
+[patterns."cpp.predicate.a09129490a20d53b"]
+expression = "[^\\W\\d_]+"
+flags = 32
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.a24c9e5886cea4c1"]
+expression = "\\b(?:[A-Z][A-Z][A-Za-z0-9_]*|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9_]*)\\b"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.adf0cb6107f11371"]
+expression = "(?:\\([^()]*\\)|\\b(?:class|struct|using)\\b)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.b56abd7c6724d6d9"]
+expression = "[ \\t]*(?:&&|\\|\\||and\\b|or\\b)[ \\t]*"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.bec619cb3da47478"]
+expression = "[./-]|(?<![A-Za-z0-9_])[0-9]"
+flags = 0
+rationale = "Bare parameter declarators cannot contain path punctuation or numeric literals outside defaults, arrays, or other nested syntax."
+
+[patterns."cpp.predicate.c15d8f7083727582"]
+expression = "[+*/%^]"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.c3b0fccb6c9a225c"]
+expression = "(?P<prefix>(?:[A-Za-z_]\\w*[ \\t]+)+)[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)+(?:[ \\t]*[&*])?"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.c6eaa10bed17ffa2"]
+expression = "[A-Za-z_]\\w*(?:::[A-Za-z_]\\w*)*[ \\t]*\\("
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.c80abaced8a73d5a"]
+expression = "(?P<prefix>(?:[A-Za-z_]\\w*[ \\t]+)+)(?:int|char|double|float|bool|void|short|long|signed|unsigned)\\b"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.cc4306a104905ecd"]
+expression = "\\btemplate\\s*<"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.cc77a281dc3c1e22"]
+expression = "\\("
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.cf4af99884beca15"]
+expression = "^(?:template\\s*<|(?:class|struct|union|enum(?:\\s+class)?)\\s+[A-Za-z_][A-Za-z0-9_]*\\s*(?:[{:<;]|final\\b|extends\\b))"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.d0a1ae40f1543b2c"]
+expression = "(?:;|=[ \\t]*(?:default|delete|0)[ \\t]*;)?"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.d0af9566c5dc0102"]
+expression = "\\$[^\\r\\n]+\\$"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.d17938975fbd1a8a"]
+expression = "(?<!\\w)_Pragma[ \\t]*\\("
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.d8eb0af33bcf4b48"]
+expression = "^operator\\b"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.da3aae3d4cc042eb"]
+expression = "(?: {0,3})(?:[-*_]\\s*){3,}"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.de2df5cae2a75884"]
+expression = "[A-Z_][A-Z0-9_:<>-]{2,}"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.e0c3968ad29e19d3"]
+expression = "[A-Za-z_][A-Za-z0-9_]*\\s*,\\s*(?:typename\\s+)?[A-Z][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?:\\s*<[^{}\\r\\n]*>)?(?:\\s*[&*])?\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.e18344748b88e052"]
+expression = "\\(\\s*(?:const\\s+)?[A-Z][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*(?:\\s*<[^{}\\r\\n]*>)?(?:\\s*[&*])?\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\)"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.e44f15dab14a71e7"]
+expression = "\\b(?:class|struct|union|enum|template)\\b"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.eb3474dec35d6343"]
+expression = "(?:[ \\t]+(?:const|volatile|override|final|noexcept)\\b)*(?:[ \\t]*;)?"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.ec641f6470836331"]
+expression = "\\([ \\t]*(?:for|or|and)\\b"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.ef16dab576b584dd"]
+expression = "\\)[ \\t]+(?!(?:const|volatile|noexcept|and|or|xor|bitand|bitor|not_eq)\\b)[A-Za-z_]"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.f241b81877b6d6a2"]
+expression = ":\\s*(?:public|protected|private)\\s+.+"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."
+
+[patterns."cpp.predicate.fdb88788abf5d1d2"]
+expression = "[ \\t]+or[ \\t]+(?=\\()"
+flags = 0
+rationale = "Source syntax predicate used within balanced structural recognition."

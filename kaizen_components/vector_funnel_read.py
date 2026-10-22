@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from kaizen_components import message_display as display
+from .vector_presentation import owned_denial
+
+from typing import Any, Literal, overload
 
 from .code_vectors.shard_schema import encode_blob
 from .denials import KaizenDenied
@@ -13,33 +16,14 @@ DEFAULT_IDLE_SECONDS = 300.0
 PIDFILE_NAME = "funnel.json"
 TOKEN_NAME = "funnel.token"
 LOCKFILE_NAME = "funnel.lock"
-# Wire version for the identity file, the ping reply, AND every request: a client that cannot read
-# the file cannot authenticate the answer either, and one that speaks a different request contract
-# must not be served at all, so one number governs the whole handshake.
-#
-# 2 Ã¢â‚¬â€ plan task 6.3 removed ``vector/exec``, ``vector/table-read`` and ``vector/table-write``. A
-#     client built for 1 believes the funnel accepts SQL text, a free-form filter clause and a
-#     caller-chosen table; ARC-064 forbids all three and forbids retaining a compatibility path for
-#     them, so such a client is refused outright rather than told its operation name is unknown.
-# 3 Ã¢â‚¬â€ the destructive ``vector/purge-test`` operation was retired; retained test rows use typed
-#     append/read operations and cannot be updated or deleted.
-FUNNEL_PROTOCOL = 3
 _IDENTITY_MAX_BYTES = 4096
-
-# The two ops that answer a request carrying no protocol version, and nothing else does. ``ping`` is
-# how a client DISCOVERS the version Ã¢â‚¬â€ its reply carries the number, and
-# ``vector_store.funnel_is_live`` documents a fail-safe that depends on a version-mismatched funnel
-# still answering it. ``shutdown`` carries no data and opens nothing; gating it would leave an
-# out-of-date operator unable to stop a daemon at all. Neither can express SQL text, a table name or
-# a filter, so their exemption retains no compatibility path in ARC-064's sense.
-UNVERSIONED_OPS = frozenset({"ping", "shutdown"})
 
 SHARD_PRAGMAS = frozenset({"page_count", "freelist_count", "page_size"})
 VECTOR_TABLES = {
     ("file", "float32"): "code_vector_file_f32",
-    ("line", "float32"): "code_vector_line_f32",
+    ("chunk", "float32"): "code_vector_chunk_f32",
     ("file", "float64"): "code_vector_file_f64",
-    ("line", "float64"): "code_vector_line_f64",
+    ("chunk", "float64"): "code_vector_chunk_f64",
 }
 
 # Widest wire cost of one id inside an id page: a 19-digit SQLite integer, its sign, and the
@@ -71,7 +55,7 @@ def _deny(code: str, **details: Any) -> dict[str, Any]:
     return {"status": "DENIED", "code": code, **details}
 
 
-# --- typed read surface (ARC-064) ----------------------------------------------------------------
+# --- typed read surface ----------------------------------------------------------------
 #
 # Every operation below is an exact typed read: the caller names a FACT, never a table, a column, a
 # filter clause, or SQL. Each statement is a constant declared in this module with all variable data
@@ -79,11 +63,9 @@ def _deny(code: str, **details: Any) -> dict[str, Any]:
 # placeholder run from a validated list's LENGTH. Arguments are checked before the shard is touched,
 # because a denial raised after the read would still have let the caller pick the query.
 
-# The typed reads carry their own parameter-schema version, separate from FUNNEL_PROTOCOL: the
-# protocol number governs the identity handshake and moves when the daemon's wire contract does,
-# while this one moves when an op's ARGUMENTS change. A request that does not carry this exact
-# number is denied Ã¢â‚¬â€ never served on a default, because a silent fallback is precisely the
-# compatibility path ARC-064 forbids and the P-01 ruling rejects.
+# The typed reads carry a parameter-schema version, which moves when an op's ARGUMENTS change. A
+# request that does not carry this exact number is denied, never served on a default, because a
+# silent fallback is precisely the compatibility path KAI-326 forbids.
 READ_SCHEMA_VERSION = 1
 
 
@@ -102,17 +84,13 @@ STATUS_WARNING_ROWS = _page_rows(256)
 PROFILE_ROWS = _page_rows(4096)            # generator_config_json dominates a profile row
 FILE_STATUS_ROWS = _page_rows(160)         # two integers, a state word, and a 64-char digest
 FACT_ROWS = _page_rows(256)
-CHUNK_ROWS = _page_rows(320)
-CHUNK_VECTOR_ROWS = _page_rows(48 * 1024)  # a 4096-d float32 embedding is ~21.9 KB of base64
-# ARC-064 bounds the REQUEST as well: an id set larger than this is refused rather than encoded into
-# a frame the transport would reject, and the client batches instead.
-CHUNK_ID_REQUEST_ROWS = 500
+CHUNK_ROWS = _page_rows(160)               # four integers and a 64-char digest
 
 PROFILE_STATES = frozenset({"building", "ready", "active", "rollback", "retired", "failed"})
 FILE_STATUS_STATES = frozenset({
     "pending", "ready", "ineligible_empty", "blocked_context", "blocked_resource", "failed",
 })
-VECTOR_SCOPES = frozenset({"file", "line"})
+VECTOR_SCOPES = frozenset({"file", "chunk"})
 STORAGE_SUFFIX = {"float32": "f32", "float64": "f64"}
 STORAGE_WIDTH = {"float32": 4, "float64": 8}
 INTEGRITY_FACTS = frozenset({
@@ -127,7 +105,7 @@ PROFILE_COLUMNS = (
     "payload_pruned_at", "payload_rows",
 )
 BUILD_CONTROL_COLUMNS = (
-    "state", "file_profile_key", "line_profile_key", "fenced_inventory_revision", "lease_token",
+    "state", "file_profile_key", "chunk_profile_key", "fenced_inventory_revision", "lease_token",
     "started_at", "heartbeat_at", "lease_expires_at", "last_error_code", "updated_at",
 )
 CALIBRATION_COLUMNS = (
@@ -142,14 +120,14 @@ WARNING_COLUMNS = (
     "checked_at",
 )
 BUILD_STATUS_COLUMNS = (
-    "state", "is_building", "file_profile_id", "line_profile_id", "fenced_inventory_revision",
+    "state", "is_building", "file_profile_id", "chunk_profile_id", "fenced_inventory_revision",
     "expected_vector_count", "committed_vector_count", "lease_expires_at", "last_error_code",
     "updated_at",
 )
 FILE_STATUS_COLUMNS = ("profile_key", "file_id", "state", "source_sha256")
-CHUNK_COLUMNS = ("chunk_id", "embedding_model", "dim", "created_at", "is_test")
+CHUNK_COLUMNS = ("chunk_id", "file_id", "start_line", "end_line", "chunk_sha256")
 CAPACITY_COLUMNS = (
-    "storage_layout_id", "eligible_file_vector_count", "eligible_line_vector_count",
+    "storage_layout_id", "eligible_file_vector_count", "eligible_chunk_vector_count",
     "eligible_vector_count", "committed_target_vector_count", "remaining_vector_count",
     "effective_bytes_per_vector", "projected_persistent_bytes", "projected_remaining_payload_bytes",
     "reusable_page_bytes", "projected_filesystem_growth_bytes", "peak_transient_bytes",
@@ -170,7 +148,7 @@ _WARNING_PAGE_SQL = (
     "CASE state WHEN 'blocked' THEN 0 ELSE 1 END,code,scope,COALESCE(profile_id,'') LIMIT ?"
 )
 _BUILD_STATUS_SQL = (
-    "SELECT b.state,b.is_building,b.file_profile_id,b.line_profile_id,b.fenced_inventory_revision,"
+    "SELECT b.state,b.is_building,b.file_profile_id,b.chunk_profile_id,b.fenced_inventory_revision,"
     "b.expected_vector_count,b.committed_vector_count,b.lease_expires_at,b.last_error_code,"
     "b.updated_at,m.last_applied_inventory_revision "
     "FROM code_vector_build_status_view AS b "
@@ -180,7 +158,7 @@ _BUILD_CONTROL_SQL = (
     "SELECT " + ",".join(BUILD_CONTROL_COLUMNS) +
     " FROM code_vector_build_control WHERE control_id=1"
 )
-_WATERMARK_SQL = (
+_APPLIED_REVISION_SQL = (
     "SELECT last_applied_inventory_revision FROM code_vector_maintenance_state WHERE state_id=1"
 )
 _CALIBRATION_SQL = (
@@ -199,11 +177,11 @@ _PROFILE_PAGE_SQL = {
         " WHERE v.profile_key=p.profile_key)"
         f" ELSE 0 END FROM code_vector_{scope}_profiles p"
     )
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _NEXT_PROFILE_KEY_SQL = {
     scope: f"SELECT COALESCE(MAX(profile_key),0)+1 FROM code_vector_{scope}_profiles"
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
 }
 _PROFILE_FILTER_SQL = {
     "profile_key": "p.profile_key=?",
@@ -215,29 +193,37 @@ _FILE_STATUS_PAGE_SQL = (
 )
 _FILE_STATUS_CURSOR_SQL = "(profile_key>? OR (profile_key=? AND file_id>?))"
 _FILE_STATUS_ORDER_SQL = " ORDER BY profile_key,file_id LIMIT ?"
+# The chunk registry, read three ways: one file's blocks, a named set of ids, or a page of the whole
+# corpus. Hydrating a search hit needs the span and the file; rebuilding a file's vectors needs the
+# ids it already holds; the integrity scan walks the corpus and owns neither.
+_CHUNK_PAGE_SQL = "SELECT " + ",".join(CHUNK_COLUMNS) + " FROM code_vector_chunks"
+_CHUNK_FILE_SQL = "file_id=?"
+_CHUNK_IDS_SQL = "chunk_id IN ({run})"
+_CHUNK_CURSOR_SQL = "chunk_id>?"
+_CHUNK_ORDER_SQL = " ORDER BY chunk_id LIMIT ?"
 _FACT_TYPED_PAYLOAD_SQL = {
     (scope, storage): (
-        f"SELECT v.profile_key,v.{'file_id' if scope == 'file' else 'line_id'},p.profile_id,"
+        f"SELECT v.profile_key,v.{'file_id' if scope == 'file' else 'chunk_id'},p.profile_id,"
         "p.storage_type,p.dimensions,length(v.vector) "
         f"FROM code_vector_{scope}_{suffix} v "
         f"JOIN code_vector_{scope}_profiles p ON p.profile_key=v.profile_key "
         "WHERE (p.storage_type<>? OR length(v.vector)<>p.dimensions*?)"
     )
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
     for storage, suffix in STORAGE_SUFFIX.items()
 }
 _FACT_TYPED_PAYLOAD_ORDER = {
-    scope: f" ORDER BY v.profile_key,v.{'file_id' if scope == 'file' else 'line_id'} LIMIT ?"
-    for scope in ("file", "line")
+    scope: f" ORDER BY v.profile_key,v.{'file_id' if scope == 'file' else 'chunk_id'} LIMIT ?"
+    for scope in ("file", "chunk")
 }
 _FACT_TYPED_PAYLOAD_CURSOR = {
     scope: (f"(v.profile_key>? OR (v.profile_key=? AND "
-            f"v.{'file_id' if scope == 'file' else 'line_id'}>?))")
-    for scope in ("file", "line")
+            f"v.{'file_id' if scope == 'file' else 'chunk_id'}>?))")
+    for scope in ("file", "chunk")
 }
-# The K1 file-status leg, unchanged from the JOIN it replaces except for its keyset and its bound.
+# The integrity scan's file-status leg, unchanged from the JOIN it replaces except for its keyset and its bound.
 # The CASE and the WHERE state the same three conditions, so a row is reported once with the first
-# condition it meets Ã¢â‚¬â€ dropping either half would change which violations are counted.
+# condition it meets: dropping either half would change which violations are counted.
 _FACT_FILE_STATUS_SQL = (
     "SELECT s.profile_key,s.file_id,s.state,"
     "CASE WHEN p.profile_key IS NULL THEN 'profile' "
@@ -274,22 +260,16 @@ _FACT_CAPACITY_SQL = (
 _FACT_CAPACITY_CURSOR = "storage_layout_id>?"
 _FACT_CAPACITY_ORDER = " ORDER BY storage_layout_id LIMIT ?"
 # One native-cosine self-distance sample per profile: the promotion smoke test. It is a typed read
-# rather than a statement because a vector function is exactly what must not travel as SQL text Ã¢â‚¬â€
+# rather than a statement because a vector function is exactly what must not travel as SQL text,
 # the caller names a profile and gets a number back, and the tolerance stays its own decision.
 _SELF_SMOKE_SQL = {
     (scope, storage): (
-        f"SELECT {'file_id' if scope == 'file' else 'line_id'},vector_distance_cos(vector,vector) "
+        f"SELECT {'file_id' if scope == 'file' else 'chunk_id'},vector_distance_cos(vector,vector) "
         f"FROM code_vector_{scope}_{suffix} WHERE profile_key=? LIMIT 1"
     )
-    for scope in ("file", "line")
+    for scope in ("file", "chunk")
     for storage, suffix in STORAGE_SUFFIX.items()
 }
-_CHUNK_PAGE_SQL = {
-    False: "SELECT " + ",".join(CHUNK_COLUMNS) + " FROM chunk_embeddings",
-    True: "SELECT " + ",".join((*CHUNK_COLUMNS, "embedding")) + " FROM chunk_embeddings",
-}
-_CHUNK_MODEL_ORDER = " ORDER BY chunk_id LIMIT ?"
-_CHUNK_ALL_ORDER = " ORDER BY embedding_model,chunk_id LIMIT ?"
 
 
 def _read_field(name: str, expected: str, received: Any) -> KaizenDenied:
@@ -302,17 +282,17 @@ def _read_field(name: str, expected: str, received: Any) -> KaizenDenied:
 
 
 def _require_read_schema(args: dict[str, Any]) -> None:
-    """Refuse any typed read whose parameter schema is not exactly this funnel's (ARC-064, P-01).
+    """Refuse any typed read whose parameter schema is not exactly this funnel's (KAI-326).
 
     ``True`` equals ``1`` in Python, so the version is type-checked as well as compared: a bare
     truthy field must never authenticate the schema.
     """
     version = args.get("schema")
     if isinstance(version, bool) or not isinstance(version, int) or version != READ_SCHEMA_VERSION:
-        raise KaizenDenied(
+        raise owned_denial(
             "DENIED_VECTOR_READ_SCHEMA",
             {"expected_schema": READ_SCHEMA_VERSION, "received_schema": version,
-             "required_action": "upgrade the client to this engine's typed vector read schema"},
+             "required_action": display.text('core.manage.vector_funnel.read_schema')},
             exit_code=2,
         )
 
@@ -329,6 +309,12 @@ def _read_int(args: dict[str, Any], name: str, *, default: int | None = None,
     return value
 
 
+@overload
+def _read_text(args: dict[str, Any], name: str, *, allowed: frozenset[str] | None = ...,
+               required: Literal[True], max_length: int | None = ...) -> str: ...
+@overload
+def _read_text(args: dict[str, Any], name: str, *, allowed: frozenset[str] | None = ...,
+               required: bool = ..., max_length: int | None = ...) -> str | None: ...
 def _read_text(args: dict[str, Any], name: str, *, allowed: frozenset[str] | None = None,
                required: bool = False, max_length: int | None = None) -> str | None:
     value = args.get(name)
@@ -390,18 +376,6 @@ def _read_text_set(args: dict[str, Any], name: str, allowed: frozenset[str], *,
     for element in value:
         if not isinstance(element, str) or element not in allowed:
             raise _read_field(name, "one of " + ",".join(sorted(allowed)), element)
-    return tuple(value)
-
-
-def _read_id_set(args: dict[str, Any], name: str, *, cap: int) -> tuple[str, ...]:
-    value = args.get(name)
-    if not isinstance(value, (list, tuple)) or not value:
-        raise _read_field(name, "non-empty list of ids", value)
-    if len(value) > cap:
-        raise _read_field(name, f"at most {cap} ids", len(value))
-    for element in value:
-        if not isinstance(element, str):
-            raise _read_field(name, "text id", element)
     return tuple(value)
 
 

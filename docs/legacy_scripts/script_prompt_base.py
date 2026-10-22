@@ -79,7 +79,7 @@ def find_repo_root(start: Path) -> Path:
     return start
 
 
-REPO_ROOT = find_repo_root(SCRIPT_DIR)
+TOOL_ROOT = find_repo_root(SCRIPT_DIR)
 
 SETTINGS_MARKER = "# ==== SETTINGS (current defaults; rewritten in place by the script) ===="
 SESSIONS_MARKER = "# ==== SESSIONS (root-hash working contexts; newest last) ===="
@@ -133,9 +133,9 @@ DEFAULT_SETTINGS = OrderedDict(
         ("assist_mode", "on"),
         ("copy_to_clipboard", "yes"),
         ("backup_mode", "ask"),
-        ("backup_folder", str(REPO_ROOT / "user" / "user-generated-prompts")),
-        ("prompt_archive_folder", str(REPO_ROOT / "user" / "prompts-given")),
-        ("result_log_folder", str(REPO_ROOT / "user" / "prompt-results-logs")),
+        ("backup_folder", str(TOOL_ROOT / "user" / "user-generated-prompts")),
+        ("prompt_archive_folder", str(TOOL_ROOT / "user" / "prompts-given")),
+        ("result_log_folder", str(TOOL_ROOT / "user" / "prompt-results-logs")),
     )
 )
 
@@ -256,9 +256,9 @@ FIELD_META = {attr: (label, explain, default) for attr, label, explain, default 
 # Field attributes the assist loop may suggest values for (risk_level last).
 KNOWN_FIELDS = tuple(attr for attr, _l, _e, _d in INTERVIEW_FIELDS) + ("risk_level",)
 
-OPENING_MARKER = "==== GENERATED PROMPT — paste into your LLM ===="
+OPENING_MARKER = "==== GENERATED PROMPT: paste into your LLM ===="
 CLOSING_MARKER = "==== END GENERATED PROMPT ===="
-ASSIST_OPEN = "==== ASSIST REQUEST — paste into any LLM, then paste the reply back ===="
+ASSIST_OPEN = "==== ASSIST REQUEST: paste into any LLM, then paste the reply back ===="
 ASSIST_CLOSE = "==== END ASSIST REQUEST ===="
 PASTE_SENTINEL = "<<END>>"
 PASTE_CAP = 100_000
@@ -317,13 +317,13 @@ Acceptance criteria
 
 Implementation requirements
 - Use Python 3.10+ and the standard library only.
-- Keep the script fully self-contained: one file with all prompt templates embedded as string constants — never read template text from another file at runtime, and never import from sibling scripts.
+- Keep the script fully self-contained: one file with all prompt templates embedded as string constants; never read template text from another file at runtime, and never import from sibling scripts.
 - Use single number or letter shortcuts for modes and commands; reserve free typing for descriptive values; allow q to quit at any question.
 - Copy generated prompts to the clipboard when supported, but always print the prompt between unmistakable markers.
 - Protect one-click launches: keep the terminal open at the end when running interactively outside VS Code so the user cannot lose the prompt.
 - Add docstrings to every function and helper class so a Python learner can understand the script.
 - Never write generated prompt text to a sibling log.
-- Keep tests and any other working documents under the repo's gitignored work area (AI/work/); do not add new repo folders for them.
+- Keep tests and any other working documents under the repo's gitignored work area (work/); do not add new repo folders for them.
 - The script may optionally include the same copy-paste LLM-assist loop this generator uses, but it must stay fully functional without it.
 
 Build in two passes
@@ -335,7 +335,7 @@ Build in two passes
   - persistence and recall of prior runs where the goal benefits;
   - single number/letter controls, with descriptive values typed in full;
   - the emitted artifact prints between clear markers and is self-contained;
-  - tests live under AI/work and pass; every function and class has a docstring.
+  - tests live under work/ and pass; every function and class has a docstring.
 - Only present the script after this self-review pass.
 
 Prompt/result logging instructions for this run
@@ -351,7 +351,7 @@ Verification plan
 Checkpoint instruction
 Before making non-trivial edits, show the user the small spec, key decisions, assumptions, acceptance criteria, and verification plan. If a required decision is missing, ask a precise question instead of guessing."""
 
-NEW_SCRIPT_ONLINE_TEMPLATE = """You are {llm_name}, an online assistant. You cannot access my files, repository, or tools — everything you need is in this prompt. Do not reference or assume any local files; I will save your output myself.
+NEW_SCRIPT_ONLINE_TEMPLATE = """You are {llm_name}, an online assistant. You cannot access my files, repository, or tools; everything you need is in this prompt. Do not reference or assume any local files; I will save your output myself.
 
 Goal
 Help me build a new prompt-generation script for this request: {task}.
@@ -427,7 +427,7 @@ Required workflow
 6. Implement with existing repo conventions: interactive terminal flow, sibling .log with SETTINGS and RUN HISTORY zones, no prompt text in logs, UTF-8, pathlib, and standard library only unless explicitly approved. Keep each script fully self-contained: one file with embedded templates. Use single number or letter shortcuts for modes and commands, free typing only for descriptive values, and allow q to quit.
 7. Add function and class docstrings so someone learning Python can understand the script.
 8. Copy generated prompts to the clipboard when supported, print them between unmistakable markers, and protect one-click launches.
-9. Keep tests and working documents under the repo's gitignored work area (AI/work/); only create new repo folders when explicitly asked.
+9. Keep tests and working documents under the repo's gitignored work area (work/); only create new repo folders when explicitly asked.
 10. Verify using external signal: real script runs, log snapshots, and unittest coverage.
 
 Quality bar
@@ -435,7 +435,7 @@ Quality bar
 - Never present unverified work as verified.
 - Keep generated scripts readable, deterministic, and safe for repeated local use."""
 
-META_ONLINE_TEMPLATE = """You are {llm_name}, an online assistant. You cannot access my files or repository — everything you need is in this prompt. Do not reference or assume any local files.
+META_ONLINE_TEMPLATE = """You are {llm_name}, an online assistant. You cannot access my files or repository; everything you need is in this prompt. Do not reference or assume any local files.
 
 Use this reusable operating prompt whenever I ask you to help create or change a prompt-generation script.
 

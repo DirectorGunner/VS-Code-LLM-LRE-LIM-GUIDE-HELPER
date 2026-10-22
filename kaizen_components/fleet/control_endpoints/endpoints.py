@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
+from ...paths import shown_error
 from ..control_http_support import (
     BaseHTTPRequestHandler,
+    ControlService,
     KaizenDenied,
     _CONTENTION_CODES,
     _LOOPBACK_HOSTS,
@@ -22,9 +28,9 @@ from ..control_http_support import (
 def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 def assert_bind_allowed(host: str, tailnet_probe: Callable[[], bool]) -> None:
-    """Pure guard, run BEFORE binding (plan §C.2). Loopback (127.0.0.1/::1/localhost) is always allowed
+    """Pure guard, run BEFORE binding. Loopback (127.0.0.1/::1/localhost) is always allowed
     with no network. A wildcard (""/0.0.0.0/::) is always refused (a control port must never be exposed
-    on every interface). Any other host requires ``tailnet_probe()`` True -- a non-loopback control bind
+    on every interface). Any other host requires ``tailnet_probe()`` True, a non-loopback control bind
     is legitimate only on the tailnet, never a bare public interface."""
     normalized = (host or "").strip().lower()
     if normalized in _LOOPBACK_HOSTS:
@@ -32,13 +38,13 @@ def assert_bind_allowed(host: str, tailnet_probe: Callable[[], bool]) -> None:
     if normalized in _WILDCARD_HOSTS:
         raise KaizenDenied(
             "DENIED_CONTROL_BIND_WILDCARD",
-            {"host": host, "required_action": "bind 127.0.0.1 for local control, or a tailnet address"},
+            {"host": host, "required_action": word('runtime.fleet.required_action.bind_local_control_tailnet')},
             exit_code=2,
         )
     if not tailnet_probe():
         raise KaizenDenied(
             "DENIED_CONTROL_BIND_OFF_TAILNET",
-            {"host": host, "required_action": "bind a tailnet interface (join the tailnet) or use loopback"},
+            {"host": host, "required_action": word('runtime.fleet.required_action.bind_tailnet_interface_join')},
             exit_code=2,
         )
 def _make_handler(service: "ControlService"):
@@ -53,12 +59,12 @@ def _make_handler(service: "ControlService"):
 
         # Set TCP_NODELAY on every accepted connection. socketserver leaves Nagle ENABLED by default
         # and BaseHTTPRequestHandler writes unbuffered (wbufsize = 0), so each response leaves as two
-        # segments -- the flushed header block, then the body. Nagle withholds that second segment
+        # segments, the flushed header block, then the body. Nagle withholds that second segment
         # until the first is acknowledged, and the peer's delayed-ACK timer sits on the acknowledgment,
         # adding a fixed ~40 ms to EVERY request. Measured live over the tailnet: a wired peer with a
         # 1.7 ms round trip saw a 43 ms request floor with only a 5 ms spread (a network cause would
         # scatter), while six parallel clients reached 136 writes/s (~7 ms each) because their stalls
-        # overlapped -- proving the delay was per-connection waiting, never server processing.
+        # overlapped, proving the delay was per-connection waiting, never server processing.
         disable_nagle_algorithm = True
 
         def handle(self) -> None:
@@ -73,13 +79,13 @@ def _make_handler(service: "ControlService"):
             except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                 self.close_connection = True
 
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: N802 -- stdlib override name
-            service._log("control-http " + (fmt % args))
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: N802 (stdlib override name)
+            service._log("control-http " + (format % args))
 
         def _send(self, status: int, payload: dict[str, Any]) -> None:
-            # ALWAYS explicit utf-8 encode -- never rely on the default encoding (Windows cp1252 GOTCHA
+            # ALWAYS explicit utf-8 encode, never rely on the default encoding (Windows cp1252 GOTCHA
             # g_20260708084954: a default-encoded emit corrupts non-ASCII and can raise).
-            data = json.dumps(payload).encode("utf-8")
+            data = json_text(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -95,29 +101,29 @@ def _make_handler(service: "ControlService"):
                 return True
             return False
 
-        def do_GET(self) -> None:  # noqa: N802 -- stdlib handler name
+        def do_GET(self) -> None:  # noqa: N802 (stdlib handler name)
             try:
                 split = urlsplit(self.path)
                 status, payload = service.handle_get(split.path, parse_qs(split.query))
                 self._send(status, payload)
             except KaizenDenied as denied:
                 self._send(_status_for_code(denied.code), denied.payload())
-            except Exception as error:  # noqa: BLE001 -- a handler bug is a 500, never a server crash
+            except Exception as error:  # noqa: BLE001 (a handler bug is a 500, never a server crash)
                 if self._gone(error):
                     return
-                self._send(500, {"status": "ERROR", "code": "ERROR_CONTROL_INTERNAL", "message": str(error)})
+                self._send(500, {"status": "ERROR", "code": "ERROR_CONTROL_INTERNAL", "message": shown_error(error)})
 
-        def do_POST(self) -> None:  # noqa: N802 -- stdlib handler name
+        def do_POST(self) -> None:  # noqa: N802 (stdlib handler name)
             try:
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                 except (TypeError, ValueError):
                     self._send(400, {"status": "DENIED", "code": "DENIED_CONTROL_MALFORMED",
-                                     "required_action": "Content-Length must be a non-negative integer"})
+                                     "required_action": word('runtime.fleet.required_action.content_length_non_negative')})
                     return
                 if length < 0:
                     self._send(400, {"status": "DENIED", "code": "DENIED_CONTROL_MALFORMED",
-                                     "required_action": "Content-Length must be a non-negative integer"})
+                                     "required_action": word('runtime.fleet.required_action.content_length_non_negative')})
                     return
                 if length > _MAX_BODY_BYTES:
                     # DRAIN the in-flight body (bounded) BEFORE responding: the client is still writing;
@@ -139,17 +145,17 @@ def _make_handler(service: "ControlService"):
                     wire = json.loads(raw.decode("utf-8")) if raw else {}
                 except (ValueError, UnicodeDecodeError):
                     self._send(400, {"status": "DENIED", "code": "DENIED_CONTROL_MALFORMED",
-                                     "required_action": "send a JSON body"})
+                                     "required_action": word('runtime.fleet.required_action.send_json_body')})
                     return
                 split = urlsplit(self.path)
                 status, payload = service.handle_post(split.path, wire)
                 self._send(status, payload)
             except KaizenDenied as denied:
                 self._send(_status_for_code(denied.code), denied.payload())
-            except Exception as error:  # noqa: BLE001 -- a handler bug is a 500, never a server crash
+            except Exception as error:  # noqa: BLE001 (a handler bug is a 500, never a server crash)
                 if self._gone(error):
                     return
-                self._send(500, {"status": "ERROR", "code": "ERROR_CONTROL_INTERNAL", "message": str(error)})
+                self._send(500, {"status": "ERROR", "code": "ERROR_CONTROL_INTERNAL", "message": shown_error(error)})
 
     return _ControlHandler
 def _status_for_code(code: str | None) -> int:
@@ -184,7 +190,7 @@ def _split_bind(bind: str) -> tuple[str, int]:
             return text, 0
     return text, 0
 def _route_of(path: str) -> str:
-    """Normalize URL path to route key (strip query + trailing slash, empty -> "/"); load-bearing for BOTH signature binding (F6) and routing."""
+    """Normalize URL path to route key (strip query + trailing slash, empty -> "/"); routing depends on it."""
     return urlsplit(path).path.rstrip("/") or "/"
 def _parse_cursor(cursor: str) -> tuple[str, str] | None:
     if not cursor or "|" not in cursor:
@@ -207,8 +213,8 @@ def get_events(base_url: str, since: str = "", wait: float = 0, timeout: float =
     path = f"/v1/events?since={quote(since)}&wait={wait}"
     return _get(base_url, path, timeout)
 def post(base_url: str, path: str, body: Any, origin_node: str, timeout: float = 5.0) -> dict[str, Any]:
-    """POST a plain-JSON mutating control request carrying ``origin_node`` for attribution (CP-4: the
-    tailnet is the trust boundary — no envelopes). On an HTTPError the JSON body is READ and PARSED
+    """POST a plain-JSON mutating control request carrying ``origin_node`` for attribution (the
+    tailnet is the trust boundary, so no envelopes). On an HTTPError the JSON body is READ and PARSED
     (denials are structured payloads, not raw exceptions), so the caller always gets a dict."""
     wire = dict(body) if isinstance(body, dict) else {}
     wire["origin_node"] = origin_node
@@ -217,7 +223,7 @@ def _get(base_url: str, path: str, timeout: float) -> dict[str, Any]:
     request = urllib.request.Request(base_url.rstrip("/") + path, method="GET")
     return _send(request, timeout)
 def _post(base_url: str, path: str, wire: Any, timeout: float) -> dict[str, Any]:
-    data = json.dumps(wire).encode("utf-8")
+    data = json_text(wire).encode("utf-8")
     request = urllib.request.Request(
         base_url.rstrip("/") + path,
         data=data,
@@ -230,7 +236,7 @@ def _send(request: urllib.request.Request, timeout: float) -> dict[str, Any]:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        # A DENIED/ERROR body is structured JSON on the error stream -- read + parse it so the caller
+        # A DENIED/ERROR body is structured JSON on the error stream, read + parse it so the caller
         # sees {status: DENIED, code: ...} rather than an exception.
         try:
             return json.loads(error.read().decode("utf-8"))

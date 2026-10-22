@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..supervisor_core import (
     MODEL_CATALOG_TTL_SECONDS,
     Mapping,
@@ -18,16 +21,21 @@ from ..supervisor_core import (
     time,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorSessionCapabilitiesPart:
+
+class SupervisorSessionCapabilitiesPart(SupervisorShared):
     def _handle_session_capabilities(self, args: dict[str, Any]) -> dict[str, Any]:
         """Return per-engine capability descriptors (plan "Canonical engine names and capability
         discovery"). Engine ids on the wire are the canonical set (``local_llm``, ``codex``, ``claude``);
         the internal ``claude_cli`` lane key is normalized away here. Boot caches local truth plus
         fail-closed vendor placeholders; only ``refresh: true`` runs vendor discovery. Discovery never
-        starts an authenticated turn and Codex schema scratch stays below the D-workspace runtime."""
+        starts an authenticated turn and Codex schema scratch stays below the workspace runtime."""
         refresh = args.get("refresh") is True
-        # fix glue-shutdown / PART A #1: force:true (only meaningful with refresh:true) bypasses the TTL
+        # force:true (only meaningful with refresh:true) bypasses the TTL
         # fresh-gate for this pass so an explicit user-driven discovery (Discover/Re-discover, runtime-start
         # glue) always re-probes even against a minutes-old snapshot recorded while the runtime was DOWN.
         force = refresh and args.get("force") is True
@@ -47,7 +55,7 @@ class SupervisorSessionCapabilitiesPart:
                     and descriptor["availability"].get("code") == _CAPABILITY_DISCOVERY_PENDING
                     for descriptor in (self._capabilities or [])
                 )
-                # PART A #2: a persisted-UNAVAILABLE local descriptor is ALSO re-probe-eligible on refresh:false
+                # A persisted-UNAVAILABLE local descriptor is ALSO re-probe-eligible on refresh:false
                 # so an idle poll heals the catalog once a stopped local runtime comes back up (no click). This
                 # is rate-limited below; the 'discovering' pending path above stays unthrottled (it is a one-shot
                 # hydration, not a re-probe of a down endpoint).
@@ -64,7 +72,7 @@ class SupervisorSessionCapabilitiesPart:
                 local_pending or (local_unavailable and self._local_self_heal_reprobe_due(observed_at))
             ):
                 self._refresh_local_capability()
-            # ARC-039: refresh:false MUST serve instantly and MUST NOT run a live probe. When the
+            # refresh:false MUST serve instantly and MUST NOT run a live probe. When the
             # in-memory cache is missing on a booted daemon, hydrate from the persisted snapshot instead
             # of probing; the snapshot carries probed_at so the wire object surfaces staleness.
             if missing and (self._booted or loopback_ready):
@@ -103,8 +111,6 @@ class SupervisorSessionCapabilitiesPart:
         by_engine = {
             item.get("id"): item for item in engines if isinstance(item, Mapping)
         }
-        codex_hook_capture = self._codex_hook_capture_configured()
-        claude_hook_capture = self._claude_hook_capture_available()
         targets: list[dict[str, Any]] = []
         for target_id, label, engine_id, provider_id, transport_id in _PROVIDER_TARGET_SPECS:
             if target_id == "transformers":
@@ -116,9 +122,9 @@ class SupervisorSessionCapabilitiesPart:
                 availability = dict(source.get("availability") or {
                     "state": "unavailable",
                     "code": "DENIED_TRANSFORMERS_RUNTIME_UNAVAILABLE",
-                    "message": "No validated local Transformers catalog is available.",
+                    "message": word('runtime.orchestration.supervision.answer.validated_local_transformers_catalog'),
                 })
-                provenance = source.get("provenance") if isinstance(source.get("provenance"), Mapping) else {}
+                provenance = found if isinstance(found := source.get("provenance"), Mapping) else {}
                 catalog_hash = provenance.get("catalog_root_hash")
                 detected = any("transformers" in model.get("runtime_ids", []) for model in models)
                 targets.append({
@@ -129,7 +135,7 @@ class SupervisorSessionCapabilitiesPart:
                     "availability": availability,
                     "observation": {
                         "state": "unavailable", "code": "DENIED_OBSERVE_NOT_APPLICABLE",
-                        "message": "In-process local runtimes use governed direct transport.",
+                        "message": word('runtime.orchestration.supervision.answer.process_local_runtimes_use'),
                     },
                     "drivable": bool(source.get("drivable") is True and availability.get("state") == "available"),
                     "auth_modes": list(source.get("auth_modes") or ["none"]),
@@ -143,7 +149,7 @@ class SupervisorSessionCapabilitiesPart:
                 platform_id = "ollama" if target_id == "ollama" else "openai_compatible"
                 try:
                     binding = self._local_platform_binding(platform_id, managed_only=True)
-                except Exception:  # noqa: BLE001 -- target output exposes no endpoint details
+                except Exception:  # noqa: BLE001 (target output exposes no endpoint details)
                     binding = None
                 detected = binding is not None
                 local_engine = by_engine.get("local_llm") or {}
@@ -169,7 +175,7 @@ class SupervisorSessionCapabilitiesPart:
                     availability = {
                         "state": "unavailable",
                         "code": "DENIED_LOCAL_RUNTIME_NOT_MANAGED",
-                        "message": f"No {label} runtime is selected.",
+                        "message": word('runtime.orchestration.supervision.answer.runtime_selected', label=label),
                     }
                     models = (
                         self._managed_ollama_model_descriptors()
@@ -180,7 +186,7 @@ class SupervisorSessionCapabilitiesPart:
                     availability = {
                         "state": "discovering",
                         "code": _CAPABILITY_DISCOVERY_PENDING,
-                        "message": f"{label} is selected; model discovery is pending.",
+                        "message": word('runtime.orchestration.supervision.answer.selected_model_discovery_pending', label=label),
                     }
                     models = (
                         self._managed_ollama_model_descriptors()
@@ -208,7 +214,7 @@ class SupervisorSessionCapabilitiesPart:
                     "availability": availability,
                     "observation": {
                         "state": "unavailable", "code": "DENIED_OBSERVE_NOT_APPLICABLE",
-                        "message": "Local runtimes use governed direct transport.",
+                        "message": word('runtime.orchestration.supervision.answer.local_runtimes_use_governed'),
                     },
                     "drivable": bool(
                         detected and platform is not None
@@ -241,7 +247,7 @@ class SupervisorSessionCapabilitiesPart:
                         "DENIED_EXTENSION_RUNTIME_UNREGISTERED"
                         if extension_surface else "DENIED_CLI_UNAVAILABLE"
                     ),
-                    "message": f"{label} was not detected for this daemon window.",
+                    "message": word('runtime.orchestration.supervision.answer.detected_daemon_window', label=label),
                 }
                 models = []
             else:
@@ -270,50 +276,29 @@ class SupervisorSessionCapabilitiesPart:
                     availability = dict(exact.get("availability") or {
                         "state": "unavailable",
                         "code": "DENIED_PROVIDER_MODEL_CATALOG_UNAVAILABLE",
-                        "message": f"{label} exact model discovery failed.",
+                        "message": word('runtime.orchestration.supervision.answer.exact_model_discovery_failed', label=label),
                     })
                 elif models or provider_default_preflight:
                     availability = {
                         "state": "available",
                         "code": "PROVIDER_TRANSPORT_DETECTED",
                         "message": (
-                            f"{label} transport and exact model catalog are detected."
+                            word('runtime.orchestration.supervision.answer.transport_exact_model_catalog', label=label)
                             if models else
-                            f"{label} transport is detected; no-prompt preflight resolves its effective model."
+                            word('runtime.orchestration.supervision.answer.transport_detected_prompt_preflight', label=label)
                         ),
                     }
                 else:
                     availability = {
                         "state": "unavailable",
                         "code": "DENIED_PROVIDER_MODEL_CATALOG_UNAVAILABLE",
-                        "message": f"{label} is detected, but no attributable model catalog is available.",
+                        "message": word('runtime.orchestration.supervision.answer.detected_but_attributable_model', label=label),
                     }
-            shared_claude_capture = provider_id == "claude" and claude_hook_capture
-            shared_codex_capture = provider_id == "codex" and codex_hook_capture
-            if shared_codex_capture:
-                observation = {
-                    "state": "partial",
-                    "code": "CODEX_HOOK_CAPTURE_PARTIAL_TRUST_NOT_ATTESTED",
-                    "message": (
-                        "Project Codex lifecycle hooks are configured, but /hooks trust and execution are not attested. "
-                        "Captured payloads are partial and cannot identify CLI versus IDE or recover transient UI/reasoning."
-                    ),
-                }
-            elif shared_claude_capture:
-                observation = {
-                    "state": "partial",
-                    "code": "CLAUDE_HOOK_CAPTURE_PARTIAL_SHARED_UNATTRIBUTED",
-                    "message": (
-                        "Shared Claude lifecycle hooks are configured with explicit gaps. Captures cannot identify CLI versus "
-                        "Extension or recover transient or hidden reasoning between delivered hook events."
-                    ),
-                }
-            else:
-                observation = {
-                    "state": "unavailable",
-                    "code": "DENIED_OBSERVE_CAPTURE_UNAVAILABLE",
-                    "message": f"{label} has no independent provider-UI capture channel.",
-                }
+            observation = {
+                "state": "unavailable",
+                "code": "DENIED_OBSERVE_CAPTURE_UNAVAILABLE",
+                "message": word('runtime.orchestration.supervision.answer.independent_provider_ui_capture', label=label),
+            }
             targets.append({
                 "id": target_id, "label": label, "engine_id": engine_id,
                 "provider_id": provider_id, "transport_id": transport_id,

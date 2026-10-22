@@ -1,8 +1,7 @@
-"""Retained test-data and ordinary-work allocation schemas.
+"""Retained test-data schema.
 
 The quoted ``tests`` table is a regular retained table shared by the control database and every
-vector shard. The quoted ``temp`` table exists only in the control database; its name describes
-ordinary work allocation metadata, not SQLite temporary storage.
+vector shard. Ordinary-work allocations live in operation_receipt rows, not here.
 """
 
 from __future__ import annotations
@@ -135,51 +134,9 @@ TESTS_IMMUTABLE_DDL: tuple[str, ...] = (
     """,
 )
 
-TEMP_TABLE_DDL = f"""
-CREATE TABLE IF NOT EXISTS "temp" (
-    allocation_id TEXT PRIMARY KEY CHECK (
-        length(allocation_id) = 64
-        AND allocation_id = lower(allocation_id)
-        AND allocation_id NOT GLOB '*[^0-9a-f]*'
-    ),
-    run_id TEXT NOT NULL UNIQUE CHECK (
-        length(run_id) = 22
-        AND run_id GLOB '{_RUN_ID_GLOB}'
-        AND {_RUN_ID_CALENDAR_CHECK}
-    ),
-    allocation_kind TEXT NOT NULL CHECK (allocation_kind = 'ordinary_work'),
-    subject TEXT NOT NULL CHECK (
-        length(subject) BETWEEN 1 AND 32
-        AND subject NOT GLOB '*[^a-z_]*'
-        AND substr(subject, 1, 1) <> '_'
-        AND substr(subject, -1, 1) <> '_'
-        AND instr(subject, '__') = 0
-        AND length(subject) - length(replace(subject, '_', '')) BETWEEN 0 AND 3
-        AND subject NOT IN (
-            'con', 'prn', 'aux', 'nul',
-            'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
-            'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
-        )
-    ),
-    relative_path TEXT NOT NULL UNIQUE CHECK (
-        relative_path = 'AI/work/' || run_id || '/' || subject
-    ),
-    created_at TEXT NOT NULL CHECK (length(trim(created_at)) > 0),
-    ownership_state TEXT NOT NULL CHECK (length(trim(ownership_state)) BETWEEN 1 AND 64),
-    cleanup_state TEXT NOT NULL CHECK (length(trim(cleanup_state)) BETWEEN 1 AND 64),
-    cleanup_time TEXT,
-    integrity_sha256 TEXT NOT NULL CHECK (
-        length(integrity_sha256) = 64
-        AND integrity_sha256 = lower(integrity_sha256)
-        AND integrity_sha256 NOT GLOB '*[^0-9a-f]*'
-    )
-) STRICT
-"""
-
 CONTROL_TEST_DATA_DDL: tuple[str, ...] = (
     TESTS_TABLE_DDL,
     *TESTS_IMMUTABLE_DDL,
-    TEMP_TABLE_DDL,
 )
 
 VECTOR_TEST_DATA_DDL: tuple[str, ...] = (
@@ -190,7 +147,6 @@ VECTOR_TEST_DATA_DDL: tuple[str, ...] = (
 
 __all__ = (
     "CONTROL_TEST_DATA_DDL",
-    "TEMP_TABLE_DDL",
     "TEST_ROW_COLUMNS",
     "TESTS_IMMUTABLE_DDL",
     "TESTS_TABLE_DDL",

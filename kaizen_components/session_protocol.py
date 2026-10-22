@@ -12,6 +12,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from kaizen_components.json_text import json_text
 from .redaction import scan_for_secrets
 
 
@@ -39,7 +40,7 @@ ARTIFACT_UNAVAILABLE_STATES = ("expired", "unavailable")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _ARTIFACT_REF_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
 _IMAGE_MEDIA_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
-_CACHE_SOURCE_ROOT = "ai/runtime/orchestration/ui-cache"
+_CACHE_SOURCE_ROOT = "runtime/orchestration/ui-cache"
 
 
 class SessionProtocolError(ValueError):
@@ -93,11 +94,11 @@ def pack_session_policy_snapshot(snapshot_json: str, client_features: Any = None
     merged = dict(existing) if isinstance(existing, Mapping) else {}
     merged["diff_snapshots"] = source.get("diff_snapshots") is True
     payload["client_features"] = merged
-    return json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return json_text(payload, sort_keys=True, separators=(",", ":"))
 
 
 def read_session_client_features(snapshot_json: Any) -> dict[str, bool]:
-    """Read C1 client negotiation fail-closed; legacy/malformed snapshots are false."""
+    """Read session client negotiation fail-closed; legacy/malformed snapshots are false."""
 
     try:
         payload = json.loads(snapshot_json) if isinstance(snapshot_json, str) and snapshot_json else {}
@@ -234,6 +235,7 @@ def validate_image_refs(value: Any) -> list[dict[str, Any]]:
         if not isinstance(item, Mapping) or set(item) - allowed or not required.issubset(item):
             raise SessionProtocolError("DENIED_ATTACHMENT_INVALID", field)
         item_id = _bounded_text(item.get("id"), f"{field}.id", "DENIED_ATTACHMENT_INVALID")
+        assert item_id is not None  # a required id is bounded text or refused
         if item_id in seen:
             raise SessionProtocolError("DENIED_ATTACHMENT_INVALID", f"{field}.id")
         seen.add(item_id)
@@ -332,6 +334,7 @@ def _validate_context_refs(value: Any, *, resolved_files: bool) -> list[dict[str
         if set(item) != required:
             raise SessionProtocolError("DENIED_CONTEXT_INVALID", field)
         item_id = _bounded_text(item.get("id"), f"{field}.id", "DENIED_CONTEXT_INVALID")
+        assert item_id is not None  # a required id is bounded text or refused
         if item_id in seen:
             raise SessionProtocolError("DENIED_CONTEXT_INVALID", f"{field}.id")
         seen.add(item_id)

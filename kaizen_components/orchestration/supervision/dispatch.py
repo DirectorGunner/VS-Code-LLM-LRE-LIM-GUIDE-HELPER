@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from ...paths import shown_error
+from ..control_presentation import denial_payload
+
+from kaizen_components.language_text import word
+
 from ..supervisor_core import (
     KaizenDenied,
     json,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorDispatchPart:
+
+class SupervisorDispatchPart(SupervisorShared):
     def _handle_attach(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Cross-machine attach over loopback (§B.5): take a session's ownership + bump its epoch, with
+        """Cross-machine attach over loopback: take a session's ownership + bump its epoch, with
         new_owning_node = THIS daemon's node. A stale expected_node_epoch refuses DENIED_STALE_FENCE."""
         session_id = args.get("session_id")
         expected_owning_node = args.get("expected_owning_node")
@@ -18,44 +30,44 @@ class SupervisorDispatchPart:
         node_id = self._my_node_id()
         if node_id is None:
             return {"status": "DENIED", "code": "DENIED_FLEET_NOT_ACTIVE",
-                    "required_action": "attach needs distribution on (a fleet node id)"}
+                    "required_action": word('daemon.request.attach_fleet', command=word('daemon.command.attach'))}
         if not (session_id and expected_owning_node is not None and expected_node_epoch is not None):
             return {"status": "DENIED", "code": "DENIED_ATTACH_FIELDS_REQUIRED",
-                    "required_action": "attach needs session_id, expected_owning_node, expected_node_epoch"}
+                    "required_action": word('daemon.request.attach_fields', command=word('daemon.command.attach'))}
         try:
-            from ... import session_records
+            from ...session_record_store.records_and_timeline import attach_session
 
-            return session_records.attach_session(
+            return attach_session(
                 session_id, new_owning_node=node_id,
                 expected_owning_node=expected_owning_node, expected_node_epoch=int(expected_node_epoch),
             )
         except KaizenDenied as denied:
-            return denied.payload()
-        except Exception as error:  # noqa: BLE001 -- an attach error must not kill the accept loop
-            return {"status": "ERROR", "code": "ERROR_ATTACH", "message": str(error)}
+            return denial_payload(denied)
+        except Exception as error:  # noqa: BLE001 (an attach error must not kill the accept loop)
+            return {"status": "ERROR", "code": "ERROR_ATTACH", "message": shown_error(error)}
 
     def _handle_dispatch_poll(self, args: dict[str, Any]) -> dict[str, Any]:
         """One executor cycle: accept/start/run/complete self-targeted requested dispatches (bounded).
         Returns {executed: [...], skipped: n}. No fleet ⇒ DENIED_FLEET_NOT_ACTIVE."""
         if self._fleet is None:
             return {"status": "DENIED", "code": "DENIED_FLEET_NOT_ACTIVE",
-                    "required_action": "distribution is off or fleet.db failed to open on this daemon"}
+                    "required_action": word('daemon.request.fleet_unavailable')}
         limit = int(args["max"]) if args.get("max") is not None else 1
         return self._poll_dispatches(max_per_poll=limit)
 
     def _handle_orchestrate(self, args: dict[str, Any]) -> dict[str, Any]:
-        """The headless start-work verb (§B.5 / §D): a convenience = a D7 dispatch request to SELF (this
+        """The headless start-work verb: a convenience = a remote dispatch request to SELF (this
         node, which must hold the granted lease on scope) + an immediate dispatch/poll cycle. Returns
         {request, poll}. No fleet ⇒ DENIED_FLEET_NOT_ACTIVE; the request refuses DENIED_DISPATCH_UNLEASED
         when this node does not hold the lease (surfaced structured)."""
         if self._fleet is None:
             return {"status": "DENIED", "code": "DENIED_FLEET_NOT_ACTIVE",
-                    "required_action": "distribution is off or fleet.db failed to open on this daemon"}
+                    "required_action": word('daemon.request.fleet_unavailable')}
         scope_key = args.get("scope")
         task = args.get("task")
         if not (scope_key and task):
             return {"status": "DENIED", "code": "DENIED_ORCHESTRATE_FIELDS_REQUIRED",
-                    "required_action": "orchestrate needs --scope and --task"}
+                    "required_action": word('daemon.request.orchestrate_fields', command=word('daemon.command.orchestrate'), scope=word('daemon.flag.scope'), task=word('daemon.flag.task'))}
         from ...fleet import dispatch_remote
 
         try:
@@ -64,12 +76,12 @@ class SupervisorDispatchPart:
                 summary=f"Orchestrate (self-dispatch) {task}.",
             )
         except KaizenDenied as denied:
-            return denied.payload()
+            return denial_payload(denied)
         poll = self._poll_dispatches(max_per_poll=1)
         return {"status": "OK", "request": request, "poll": poll}
 
     def _poll_dispatches(self, *, max_per_poll: int = 1) -> dict[str, Any]:
-        """The M14 dispatch executor (§B.5), loopback/CLI-driven -- NO background thread (deterministic).
+        """The dispatch executor, loopback/CLI-driven, NO background thread (deterministic).
 
         Read a FRESH reduce_dispatches; for each dispatch whose target is THIS node in state 'requested'
         (bounded by max_per_poll): accept -> start -> run the injected ``self._dispatch_runner(task,
@@ -111,15 +123,15 @@ class SupervisorDispatchPart:
         if self._dispatch_runner is None:
             # TRUTHFUL: no runner wired (the default). A real deployment injects an adapter runner.
             dispatch_remote.fail_dispatch(self._fleet, dispatch_id, "no runner configured")
-            return {"dispatch_id": dispatch_id, "state": "failed", "reason": "no runner configured"}
+            return {"dispatch_id": dispatch_id, "state": "failed", "reason": word('runtime.orchestration.supervision.answer.runner_configured')}
         workdir = self.runtime_dir / "dispatch-work" / dispatch_id
         workdir.mkdir(parents=True, exist_ok=True)
         try:
             produced = self._dispatch_runner(task, str(workdir))
-        except Exception as error:  # noqa: BLE001 -- a runner failure fails the dispatch truthfully
-            self.log(f"dispatch {dispatch_id} runner error: {error}")
+        except Exception as error:  # noqa: BLE001 (a runner failure fails the dispatch truthfully)
+            self.log(f"dispatch {dispatch_id} runner error: {shown_error(error)}")
             dispatch_remote.fail_dispatch(self._fleet, dispatch_id, f"runner error: {type(error).__name__}")
-            return {"dispatch_id": dispatch_id, "state": "failed", "reason": f"runner error: {type(error).__name__}"}
+            return {"dispatch_id": dispatch_id, "state": "failed", "reason": word('runtime.orchestration.supervision.answer.runner_error', name=type(error).__name__)}
         artifact_text = (produced or {}).get("artifact_text", "") if isinstance(produced, dict) else ""
         branch = (produced or {}).get("branch") if isinstance(produced, dict) else None
         artifacts_dir = self.runtime_dir / "dispatch-artifacts"
@@ -144,5 +156,5 @@ class SupervisorDispatchPart:
             return {}
         return payload if isinstance(payload, dict) else {}
 
-    # --- H2.1 session/capabilities (per-engine capability discovery) ----------------------------
+    # --- session/capabilities (per-engine capability discovery) ---------------------------------
 

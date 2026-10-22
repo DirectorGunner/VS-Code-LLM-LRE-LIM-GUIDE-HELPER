@@ -1,0 +1,228 @@
+schema_version = 1
+
+[[rules]]
+id = "common.math.primed_equations"
+revision = 1
+description = "Preserve primed identifiers and equality expressions using function notation."
+rationale = "Prime marks, equality signs, and function products carry mathematical meaning."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<!')\b[A-Za-z](?:_[A-Za-z0-9]+)?'(?![A-Za-z0-9_])[ \t]*
+(?:==[ \t]*[A-Za-z_][A-Za-z0-9_]*\([^()\r\n]+\)
+(?:[ \t]*[*/+-][ \t]*[A-Za-z_][A-Za-z0-9_]*\([^()\r\n]+\))*)?
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "math.equation"
+reason = "Preserve mathematical identifiers, operators, and operands."
+[[rules.fixtures]]
+name = "inverse"
+input = "T' where M' == Inverse(M) T' == Inverse(T) * Inverse(M)"
+protected = ["T' ", "M' == Inverse(M)", "T' == Inverse(T) * Inverse(M)"]
+rewrite = ["where"]
+[[rules.fixtures]]
+name = "other_function"
+input = "X' == Rotate(X) + Offset(Y)"
+protected = ["X' == Rotate(X) + Offset(Y)"]
+[[rules.fixtures]]
+name = "narrative"
+input = "The writer's explanation describes the transformation."
+protected = []
+rewrite = ["The writer's explanation describes the transformation."]
+[[rules.fixtures]]
+name = "quoted_letters"
+input = "Letters 'a' and 'T', dot and underscore."
+protected = []
+rewrite = ["Letters 'a' and 'T', dot and underscore."]
+
+[[rules]]
+id = "common.math.signed_decimal"
+revision = 1
+description = "Preserve a signed decimal or exponent number, including one written without its leading zero."
+rationale = "A sign before a fraction or an exponent changes the value, so the sign, digits and exponent stay together."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![\w.])[-+−]
+(?:[0-9]+\.[0-9]+(?:[eE][-+]?[0-9]+)?|\.[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9]+[eE][-+]?[0-9]+)
+(?![\w.])
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "math.number"
+reason = "The sign, digits and exponent must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = "Offset the sample by -.5 before rounding."
+protected = ["-.5"]
+rewrite = ["Offset the sample by", "before rounding."]
+[[rules.fixtures]]
+name = "exponent"
+input = "The minimum is -1.5e-3 in every mode."
+protected = ["-1.5e-3"]
+rewrite = ["The minimum is", "in every mode."]
+[[rules.fixtures]]
+name = "minus_sign"
+input = "Use −0.25 for the left edge."
+protected = ["−0.25"]
+rewrite = ["Use", "for the left edge."]
+[[rules.fixtures]]
+name = "integer"
+input = "The call returns -1 on failure."
+protected = []
+rewrite = ["The call returns -1 on failure."]
+[[rules.fixtures]]
+name = "range"
+input = "Read pages 5-10 first."
+protected = []
+rewrite = ["Read pages 5-10 first."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Lists use - as a marker."
+protected = []
+rewrite = ["Lists use - as a marker."]
+
+[[rules]]
+id = "common.math.compact_expression"
+revision = 1
+description = "Preserve an expression without spaces that joins a number to a variable or call, or holds a product."
+rationale = "Operands joined by operators without spaces, such as U+0041 or 2^n, change meaning when reworded."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![\w.(\-+*/^%×÷−])(?=[(\-+−0-9.A-Za-z_])
+(?:
+  (?:\({0,3}[-+−]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\){0,3}[-+*/^%×÷−]){1,16}+
+  \({0,3}[-+−]?(?:[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))\){0,3}
+  (?:[-+*/^%×÷−]\({0,3}[-+−]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+
+     |[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))\){0,3}){0,16}+
+| \({0,3}[-+−]?(?:[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))\){0,3}
+  (?:[-+*/^%×÷−]\({0,3}[-+−]?(?:[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))
+     \){0,3}){0,16}+
+  [-+*/^%×÷−]\({0,3}[-+−]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\){0,3}
+  (?:[-+*/^%×÷−]\({0,3}[-+−]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+
+     |[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))\){0,3}){0,16}+
+| (?:\({0,3}[-+−]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+
+     |[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))\){0,3}[-/−]){0,16}+
+  \({0,3}[-+−]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+
+     |[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))\){0,3}
+  [+*^%×÷]
+  \({0,3}[-+−]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+
+     |[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))\){0,3}
+  (?:[-+*/^%×÷−]\({0,3}[-+−]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+
+     |[A-Za-z](?:_?[0-9])?(?![A-Za-z0-9_(])|[A-Za-z_][A-Za-z0-9_]*\([^()\s]*\))\){0,3}){0,16}+
+)
+(?![\w.])
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "math.expression"
+reason = "Operands, operators and grouping must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = "Sample at (y-.5)*2 to center it."
+protected = ["(y-.5)*2"]
+rewrite = ["Sample at", "to center it."]
+[[rules.fixtures]]
+name = "product"
+input = "Scale with x*2.0 for dense screens."
+protected = ["x*2.0"]
+rewrite = ["Scale with", "for dense screens."]
+[[rules.fixtures]]
+name = "power"
+input = "The table grows as 2^n per level."
+protected = ["2^n"]
+rewrite = ["The table grows as", "per level."]
+[[rules.fixtures]]
+name = "code_point"
+input = "Write U+0041 for the letter."
+protected = ["U+0041"]
+rewrite = ["Write", "for the letter."]
+[[rules.fixtures]]
+name = "hyphenated"
+input = "Use the 32-bit build for UTF-8 text."
+protected = []
+rewrite = ["Use the 32-bit build for UTF-8 text."]
+[[rules.fixtures]]
+name = "range"
+input = "Pick a value (1-100) first."
+protected = []
+rewrite = ["Pick a value (1-100) first."]
+[[rules.fixtures]]
+name = "linked_number"
+input = "See [entry 2016-0718](entries.md) for details."
+protected = []
+rewrite = ["See [entry 2016-0718](entries.md) for details."]
+[[rules.fixtures]]
+name = "letters_only"
+input = "Check the I/O and N/A columns."
+protected = []
+rewrite = ["Check the I/O and N/A columns."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Mix the red and blue values."
+protected = []
+rewrite = ["Mix the red and blue values."]
+
+[[rules]]
+id = "common.math.spaced_equation"
+revision = 1
+description = "Preserve an equation or inequality written with spaces between single letter, numeric or function terms."
+rationale = "Single letter, numeric or function terms around an equals or comparison sign form an equation."
+[rules.scope]
+containers = ["inline", "table_cell"]
+[rules.match]
+kind = "regex"
+flags = 64
+pattern = '''
+(?<![\w.'\-+*/^×÷−])(?<![-+*/^×÷−=<>≠≤≥≈][ \t]{1,3})
+(?:(?:(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)[A-Za-z]?(?![A-Za-z0-9_(])
+  |[A-Za-z](?![A-Za-z0-9(])(?:_[A-Za-z0-9]+)?(?:\^[0-9A-Za-z]+)?|[A-Za-z_][A-Za-z0-9_]*\([^()\r\n]*\)))
+(?:[ \t]*[-+*/^×÷−][ \t]*
+   [-+−]?(?:(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)[A-Za-z]?(?![A-Za-z0-9_(])
+   |[A-Za-z](?![A-Za-z0-9(])(?:_[A-Za-z0-9]+)?(?:\^[0-9A-Za-z]+)?|[A-Za-z_][A-Za-z0-9_]*\([^()\r\n]*\))){0,12}+
+[ \t]*(?:==|!=|<=|>=|[=<>≠≤≥≈])[ \t]*
+(?:[-+−]?(?:(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)[A-Za-z]?(?![A-Za-z0-9_(])
+  |[A-Za-z](?![A-Za-z0-9(])(?:_[A-Za-z0-9]+)?(?:\^[0-9A-Za-z]+)?|[A-Za-z_][A-Za-z0-9_]*\([^()\r\n]*\)))
+(?:[ \t]*[-+*/^×÷−][ \t]*
+   [-+−]?(?:(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)[A-Za-z]?(?![A-Za-z0-9_(])
+   |[A-Za-z](?![A-Za-z0-9(])(?:_[A-Za-z0-9]+)?(?:\^[0-9A-Za-z]+)?|[A-Za-z_][A-Za-z0-9_]*\([^()\r\n]*\))){0,12}+
+'''
+[rules.effect]
+action = "preserve"
+content_kind = "math.equation"
+reason = "Terms, operators and the comparison must remain exact."
+[[rules.fixtures]]
+name = "mixed"
+input = "The line follows y = 2x + 1 for every point."
+protected = ["y = 2x + 1"]
+rewrite = ["The line follows", "for every point."]
+[[rules.fixtures]]
+name = "function"
+input = "f(x) = x^2 - 1"
+protected = ["f(x) = x^2 - 1"]
+[[rules.fixtures]]
+name = "inequality"
+input = "Keep n >= 0 at all times."
+protected = ["n >= 0"]
+rewrite = ["Keep", "at all times."]
+[[rules.fixtures]]
+name = "menu_path"
+input = "Open Settings > Advanced to change it."
+protected = []
+rewrite = ["Open Settings > Advanced to change it."]
+[[rules.fixtures]]
+name = "narrative"
+input = "x = the horizontal offset"
+protected = []
+rewrite = ["the horizontal offset"]

@@ -29,7 +29,7 @@ from .workspace_path_authority import WorkspacePathAuthority, WorkspacePathError
 
 
 DENIED_PARTIAL_APPLY = DENIED_STALE
-_CACHE_RELATIVE = Path("AI") / "runtime" / "orchestration" / "ui-cache" / "diffs" / "sha256"
+_CACHE_RELATIVE = Path("runtime") / "orchestration" / "ui-cache" / "diffs" / "sha256"
 _APPLY_EXTENTS = frozenset(("none", "complete", "partial", "uncertain"))
 _FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 

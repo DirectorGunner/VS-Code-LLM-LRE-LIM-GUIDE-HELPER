@@ -1,13 +1,13 @@
-"""Coordination engine over a FleetStore (v8 M10b, plan §B.2 / §B.3 / §B.4, gate F3).
+"""Coordination engine over a FleetStore.
 
-Enforcement ON (F3; M10a was shadow/F2). The epoch fence and the authoritative lease mutex now REFUSE
+Enforcement is ON: the epoch fence and the authoritative lease mutex REFUSE
 instead of merely RECORDING. Every action still APPENDS append-only coord_events through the store's
-single write path (:meth:`FleetStore.append_coord_event` -- kind x marker + redaction + immediate
-commit) or READS fresh reducer projections; nothing mutates a mutable row. What changed at M10b:
+single write path (:meth:`FleetStore.append_coord_event`, kind x marker + redaction + immediate
+commit) or READS fresh reducer projections; nothing mutates a mutable row. The enforcement points:
 
 - **epoch fence (:func:`_fence_check`).** A stale ``assumed_epoch`` on a grantor action STILL appends
   the ``conflict/detected`` {would_block: DENIED_STALE_FENCE} audit event, THEN raises
-  ``DENIED_STALE_FENCE`` (exit 2) -- a stale controller epoch is split-brain control, always wrong, in
+  ``DENIED_STALE_FENCE`` (exit 2), a stale controller epoch is split-brain control, always wrong, in
   BOTH lease modes. ``assumed_epoch`` is REQUIRED on all four grantor actions and a MISSING one
   (``None``) refuses ``DENIED_FENCE_EPOCH_REQUIRED`` after the same audit append: there is no unfenced
   grantor path, because a default that disables the check is indistinguishable from having no check.
@@ -15,15 +15,15 @@ commit) or READS fresh reducer projections; nothing mutates a mutable row. What 
   Granting a scope whose reduced state is "held" refuses ``DENIED_LEASE_HELD`` (contention blocks;
   renewing the CURRENT holder's own grant is the renewal path, allowed). On a sync-configured store an
   authoritative grant/renew FIRST ``pull_and_reduce()``s; any pull exception ⇒ ``DENIED_LEASE_HUB_UNREACHABLE``
-  (freshness under partition). Advisory keeps M10a behavior byte-for-byte (AP; never pulls, never
+  (freshness under partition). Advisory stays AP (never pulls, never
   contends).
 - **contested claim under a pinned coordinator (:func:`claim_coordinator`).** A contested claim while
   the current coordinator's mode is "pinned" refuses ``DENIED_COORD_DIVERGED`` instead of recording;
-  roaming keeps M10a record-and-return contested semantics.
-- **isolated sentinel (§B.3).** ``claim_coordinator`` / ``transfer_coordinator`` with ``isolated=True``
-  stamp {iso: true, iso_sentinel} on the payload (RECORD-level; reconcile is M15).
+  roaming keeps record-and-return contested semantics.
+- **isolated sentinel.** ``claim_coordinator`` / ``transfer_coordinator`` with ``isolated=True``
+  stamp {iso: true, iso_sentinel} on the payload (RECORD-level; reconcile happens on reconnect).
 
-Grantor model (§B.2): the coordinator is the SOLE grantor. Lease REQUESTS are unordered append-only
+Grantor model: the coordinator is the SOLE grantor. Lease REQUESTS are unordered append-only
 (``lease/requested``, no epoch); GRANTS carry ``(scope_key, lease_epoch, grant_seq)`` where lease_epoch
 = the coordinator's current epoch and grant_seq is grantor-local monotonic (single grantor => no gapless
 cross-node sequence exists or is needed). Grantor-only actions refuse (KaizenDenied
@@ -39,7 +39,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
+from ..paths import shown_error
 from . import reducers
 
 DEFAULT_TTL_S = 900
@@ -50,13 +52,13 @@ GitRunner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 # --- fresh reducer wrappers (never cached) -------------------------------------------------------
 
-# --- epoch-fence ENFORCEMENT (M10b flips M10a's record-and-proceed to record-then-refuse) ---------
+# --- epoch-fence ENFORCEMENT ---------
 
 # --- coordinator role ----------------------------------------------------------------------------
 
 # --- leases --------------------------------------------------------------------------------------
 
-# --- shadow handoff (§B.4 sequence, F2 shadow mode) ----------------------------------------------
+# --- shadow handoff (the handoff sequence in shadow mode) ----------------------------------------
 
 def current_leases(store: Any, now: str | None = None) -> dict[str, dict[str, Any]]:
     from .coordination_leases.coordinator_role import current_leases as implementation
@@ -83,15 +85,15 @@ def _default_git_runner(repo_root: str) -> GitRunner:
 
 
 class HandoffEngine:
-    """The §B.4 handoff sequence in SHADOW mode (F2). Executes quiesce->snapshot->WIP->push->release
+    """The handoff sequence in SHADOW mode. Executes quiesce->snapshot->WIP->push->release
     over an injected FleetStore + a git repo, but every divergence/conflict outcome is only RECORDED (a
     ``divergence/detected`` coord_event) and NOTHING blocks. Each step appends a ``handoff/<marker>``
     coord_event; an exception past any step becomes ``handoff/aborted`` + a truthful return (never
     raises past a step).
 
-    Policy gates (ledger #24): WIP commits require ``allow_wip_commit=True`` (labs / an owner-granted
+    Policy gates: WIP commits require ``allow_wip_commit=True`` (labs / an owner-granted
     ``kz/*`` profile); absent that, the DEFAULT is a patch artifact (``git diff HEAD`` written to
-    ``artifact_dir``) -- silent commits NEVER happen. Push requires ``allow_push=True`` AND a
+    ``artifact_dir``), silent commits NEVER happen. Push requires ``allow_push=True`` AND a
     ``hub_remote``; "pushed" means pushed (a ``handoff/pushed`` event is emitted ONLY after a real push
     is CONFIRMED by an ls-remote sha match), else the intent is recorded as ``would_push`` on the
     released payload with NO pushed event.
@@ -134,7 +136,7 @@ class HandoffEngine:
         )
 
     def shadow_handoff(self, scope_key: str, *, quiesce: Callable[[], None] | None = None) -> dict[str, Any]:
-        """Run the full §B.4 sequence for ``scope_key`` in shadow mode. Returns the step record
+        """Run the full handoff sequence for ``scope_key`` in shadow mode. Returns the step record
         ``{status, scope_key, steps[...], dirty, head_sha, artifact, pushed_sha, divergences[...],
         released_id, completed_id}``. Never raises: any step exception => ``handoff/aborted`` + a
         truthful record with ``status: "ABORTED"`` and the failing step."""
@@ -178,13 +180,13 @@ class HandoffEngine:
             record["head_sha"] = head_sha
             steps.append("snapshot")
 
-            # (4) WIP: commit (labs) or patch artifact (default, ledger #24)
+            # (4) WIP: commit (labs) or patch artifact (default)
             current_step = "wip"
             if self.allow_wip_commit:
                 self._git_out("add", "-A")
                 # Hooks RUN (never --no-verify): a hook failure surfaces as wip_commit=None and is
                 # recorded truthfully; silently bypassing the owner's hooks is not a default this
-                # engine gets to make (the F2 standing-profile decision may revisit explicitly).
+                # engine gets to make.
                 self._git_out("commit", "-m", f"kz-wip: shadow handoff {scope_key}")
                 commit_rc, commit_sha = self._git_out("rev-parse", "HEAD")
                 record["wip_commit"] = commit_sha if commit_rc == 0 else None
@@ -197,9 +199,9 @@ class HandoffEngine:
             # (5) push: real push + CONFIRM (labs), else record would_push
             current_step = "push"
             if self.allow_push and self.hub_remote:
-                pushed_sha = self._push_and_confirm()
+                pushed_sha = self._push_and_confirm(self.hub_remote)
                 if pushed_sha is not None:
-                    # sha only in the synced event -- hub_remote can be a machine-local path/URL (would
+                    # sha only in the synced event, hub_remote can be a machine-local path/URL (would
                     # trip the redaction pass-path); it stays in the returned record.
                     pushed = self.store.append_coord_event(
                         "handoff", "pushed", summary=f"Shadow handoff pushed {scope_key} to hub.",
@@ -215,10 +217,10 @@ class HandoffEngine:
                     steps.append("push-unconfirmed")
             else:
                 # Machine-local hub_remote stays OUT of the synced payload; record the intent as a flag.
-                record["would_push"] = {"enabled": bool(self.hub_remote), "reason": "push not enabled (shadow default)"}
+                record["would_push"] = {"enabled": bool(self.hub_remote), "reason": word('runtime.fleet.answer.push_enabled_shadow_default')}
                 steps.append("would-push")
 
-            # (6) divergence checks (recorded, never blocking) -- computed before release payload
+            # (6) divergence checks (recorded, never blocking), computed before release payload
             current_step = "divergence"
             self._divergence_checks(scope_key, dirty, head_sha, divergences)
             steps.append("divergence-check")
@@ -240,7 +242,7 @@ class HandoffEngine:
             current_step = "completed"
             completed_payload: dict[str, Any] = {"shadow": True}
             if record["artifact"]:
-                # Only the BASENAME goes in the synced coord_event -- the absolute path is machine-local
+                # Only the BASENAME goes in the synced coord_event, the absolute path is machine-local
                 # (may be a home path) and would trip the redaction pass-path; the full path stays in the
                 # returned record (never synced).
                 completed_payload["artifact"] = Path(record["artifact"]).name
@@ -253,23 +255,23 @@ class HandoffEngine:
             record["completed_id"] = completed["id"]
             steps.append("completed")
             return record
-        except Exception as error:  # noqa: BLE001 -- a step exception => aborted + truthful return
+        except Exception as error:  # noqa: BLE001 (a step exception => aborted + truthful return)
             record["status"] = "ABORTED"
             record["failed_step"] = current_step
-            record["error"] = str(error)
+            record["error"] = shown_error(error)
             try:
                 aborted = self.store.append_coord_event(
                     "handoff", "aborted", summary=f"Shadow handoff aborted at {current_step} for {scope_key}.",
-                    scope_key=scope_key, payload={"failed_step": current_step, "reason": str(error)[:180]},
+                    scope_key=scope_key, payload={"failed_step": current_step, "reason": shown_error(error)[:180]},
                 )
                 record["aborted_id"] = aborted["id"]
-            except Exception:  # noqa: BLE001 -- even the abort record is best-effort
+            except Exception:  # noqa: BLE001 (even the abort record is best-effort)
                 pass
             return record
 
     def _write_patch_artifact(self, scope_key: str) -> str | None:
         """Write ``git diff HEAD`` to ``artifact_dir/handoff-<ts>.patch`` (the policy-gated-commit
-        fallback, ledger #24). Returns the path, or None when no artifact_dir is configured."""
+        fallback). Returns the path, or None when no artifact_dir is configured."""
         if not self.artifact_dir:
             return None
         proc = self.git("diff", "HEAD")
@@ -278,20 +280,20 @@ class HandoffEngine:
         directory.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
         path = directory / f"handoff-{stamp}.patch"
-        path.write_text(diff_text, encoding="utf-8")
+        path.write_text(diff_text, encoding="utf-8", newline="\n")
         return str(path)
 
-    def _push_and_confirm(self) -> str | None:
+    def _push_and_confirm(self, remote: str) -> str | None:
         """``git push <hub> HEAD`` then CONFIRM by matching the local HEAD sha against
         ``git ls-remote <hub>``. Returns the confirmed sha, or None if push/confirm failed (=> a
-        divergence, never a pushed event -- "pushed" means pushed)."""
+        divergence, never a pushed event, "pushed" means pushed)."""
         head_rc, head_sha = self._git_out("rev-parse", "HEAD")
         if head_rc != 0 or not head_sha:
             return None
-        push_rc, _ = self._git_out("push", self.hub_remote, "HEAD")
+        push_rc, _ = self._git_out("push", remote, "HEAD")
         if push_rc != 0:
             return None
-        ls_rc, ls_out = self._git_out("ls-remote", self.hub_remote)
+        ls_rc, ls_out = self._git_out("ls-remote", remote)
         if ls_rc != 0:
             return None
         # Confirm the head sha appears in the remote's advertised refs.
@@ -303,8 +305,8 @@ class HandoffEngine:
         return None
 
     def _divergence_checks(self, scope_key: str, dirty: bool | None, head_sha: str | None, divergences: list[str]) -> None:
-        """Record (never block) the §B.4 divergence conditions: dirty-non-holder, and HEAD != a prior
-        grant's ``watermark_sha`` when one was carried."""
+        """Record (never block) the divergence conditions: dirty-non-holder, and HEAD != a prior
+        grant's ``confirmed_sha`` when one was carried."""
         # dirty-non-holder: the workspace is dirty but this node is not the lease holder.
         if dirty:
             leases = current_leases(self.store)
@@ -314,30 +316,30 @@ class HandoffEngine:
                 self._record_divergence("DIRTY_NON_HOLDER", scope_key, {"holder": holder})
                 divergences.append("DIRTY_NON_HOLDER")
 
-        # HEAD != recorded watermark_sha (out-of-band edit) when a prior grant carried one.
-        watermark = self._prior_watermark_sha(scope_key)
-        if watermark is not None and head_sha is not None and watermark != head_sha:
+        # HEAD != recorded confirmed_sha (out-of-band edit) when a prior grant carried one.
+        confirmed = self._prior_confirmed_sha(scope_key)
+        if confirmed is not None and head_sha is not None and confirmed != head_sha:
             self._record_divergence(
-                "HEAD_NOT_WATERMARK", scope_key, {"head_sha": head_sha, "watermark_sha": watermark}
+                "HEAD_NOT_CONFIRMED", scope_key, {"head_sha": head_sha, "confirmed_sha": confirmed}
             )
-            divergences.append("HEAD_NOT_WATERMARK")
+            divergences.append("HEAD_NOT_CONFIRMED")
 
-    def _prior_watermark_sha(self, scope_key: str) -> str | None:
-        """The most recent ``watermark_sha`` carried by a prior lease/granted for this scope, if any."""
+    def _prior_confirmed_sha(self, scope_key: str) -> str | None:
+        """The most recent ``confirmed_sha`` carried by a prior lease/granted for this scope, if any."""
         latest: str | None = None
         for event in self.store.coord_events():
             if event.get("event_kind") != "lease" or event.get("marker") != "granted":
                 continue
             if event.get("scope_key") != scope_key:
                 continue
-            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-            if payload.get("watermark_sha"):
-                latest = payload["watermark_sha"]
+            payload = carried if isinstance(carried := event.get("payload"), dict) else {}
+            if payload.get("confirmed_sha"):
+                latest = payload["confirmed_sha"]
         return latest
 
     def _release_lease_best_effort(self, scope_key: str) -> None:
         """Release the lease if this node holds it; a non-holder/no-lease is silently fine (the handoff
-        still records its release step -- shadow mode never blocks)."""
+        still records its release step, shadow mode never blocks)."""
         try:
             release_lease(self.store, scope_key, summary=f"Handoff release for {scope_key}.")
         except KaizenDenied:

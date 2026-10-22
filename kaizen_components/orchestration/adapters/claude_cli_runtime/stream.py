@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any, NoReturn, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from ..claude_cli_support import (
     CLAUDE_CLI_CANCELED,
     CLAUDE_CLI_CHILD_EXITED,
@@ -22,13 +26,19 @@ from ..claude_cli_support import (
     uuid,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration import children
+    from kaizen_components.orchestration.adapters.claude_cli_shared import ClaudeCliAdapterShared
+else:
+    ClaudeCliAdapterShared = object
 
-class ClaudeCliAdapterStreamPart:
 
-    def _unsupported(self) -> None:
+class ClaudeCliAdapterStreamPart(ClaudeCliAdapterShared):
+
+    def _unsupported(self) -> NoReturn:
         raise ClaudeCliAdapterError(
             DENIED_TOOL_UNSUPPORTED,
-            required_action="use Observe mode or a governed provider transport for tool and approval control",
+            required_action=word('runtime.orchestration.adapters.required_action.use_observe_mode_governed'),
         )
 
     def _handle_stream_event(
@@ -40,7 +50,7 @@ class ClaudeCliAdapterStreamPart:
         if not isinstance(nested, Mapping) or not isinstance(nested.get("type"), str):
             raise ClaudeCliAdapterError(
                 DENIED_WORKER_PROTOCOL,
-                required_action="repair malformed Claude stream_event output",
+                required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_stream_event'),
             )
         event_type = str(nested["type"])
         if event_type == "content_block_delta":
@@ -48,7 +58,7 @@ class ClaudeCliAdapterStreamPart:
             if not isinstance(delta, Mapping) or not isinstance(delta.get("type"), str):
                 raise ClaudeCliAdapterError(
                     DENIED_WORKER_PROTOCOL,
-                    required_action="repair malformed Claude content delta output",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_content_delta'),
                 )
             delta_type = delta["type"]
             if delta_type == "text_delta":
@@ -56,7 +66,7 @@ class ClaudeCliAdapterStreamPart:
                 if not isinstance(text, str) or not text:
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_PROTOCOL,
-                        required_action="repair malformed Claude text delta output",
+                        required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_text'),
                     )
                 self._delta(turn_id, text)
                 return text, None
@@ -65,7 +75,7 @@ class ClaudeCliAdapterStreamPart:
                 if not isinstance(text, str) or not text:
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_PROTOCOL,
-                        required_action="repair malformed Claude reasoning delta output",
+                        required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_reasoning'),
                     )
                 return None, text
             if delta_type in ("input_json_delta", "tool_use_delta"):
@@ -76,7 +86,7 @@ class ClaudeCliAdapterStreamPart:
             if not isinstance(block, Mapping):
                 raise ClaudeCliAdapterError(
                     DENIED_WORKER_PROTOCOL,
-                    required_action="repair malformed Claude content block output",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_content'),
                 )
             block_type = block.get("type")
             if block_type in ("tool_use", "server_tool_use"):
@@ -104,13 +114,13 @@ class ClaudeCliAdapterStreamPart:
         if not isinstance(frame_type, str) or not frame_type:
             raise ClaudeCliAdapterError(
                 DENIED_WORKER_PROTOCOL,
-                required_action="repair malformed Claude stream-json output",
+                required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_stream'),
             )
         session_id = frame.get("session_id")
         if session_id is not None and session_id != self._vendor_session_id:
             raise ClaudeCliAdapterError(
                 DENIED_WORKER_PROTOCOL,
-                required_action="restart the Claude conversation with matching session identity",
+                required_action=word('runtime.orchestration.adapters.required_action.restart_claude_conversation_matching'),
             )
         if frame_type == "stream_event":
             delta, reasoning = self._handle_stream_event(frame, turn_id)
@@ -122,7 +132,7 @@ class ClaudeCliAdapterStreamPart:
             if subtype == "init" and model is not None and resolved_model is None:
                 raise ClaudeCliAdapterError(
                     DENIED_WORKER_PROTOCOL,
-                    required_action="repair malformed Claude effective model metadata",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_effective'),
                 )
             if subtype == "init" and resolved_model is not None:
                 with self._state_lock:
@@ -140,7 +150,7 @@ class ClaudeCliAdapterStreamPart:
             if text is not None and not isinstance(text, str):
                 raise ClaudeCliAdapterError(
                     DENIED_WORKER_PROTOCOL,
-                    required_action="repair malformed Claude terminal result output",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_terminal'),
                 )
             code = frame.get("error_code")
             return None, None, text if isinstance(text, str) else "", (
@@ -158,17 +168,13 @@ class ClaudeCliAdapterStreamPart:
 
     def _wire_prompt(self, prompt: str) -> bytes:
         return (
-            json.dumps(
-                {
+            json_text({
                     "type": "user",
                     "message": {
                         "role": "user",
                         "content": [{"type": "text", "text": prompt}],
                     },
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+                }, separators=(",", ":"))
             + "\n"
         ).encode("utf-8")
 
@@ -214,7 +220,7 @@ class ClaudeCliAdapterStreamPart:
             if process.stdin is None or process.stdout is None or process.stderr is None:
                 raise ClaudeCliAdapterError(
                     DENIED_WORKER_PROTOCOL,
-                    required_action="repair Claude CLI stdio ownership",
+                    required_action=word('runtime.orchestration.adapters.required_action.repair_claude_cli_stdio'),
                 )
             stderr_reader = threading.Thread(
                 target=self._drain_stderr,
@@ -244,7 +250,7 @@ class ClaudeCliAdapterStreamPart:
                     )
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_OVERSIZE,
-                        required_action="reduce Claude CLI stream-json event size",
+                        required_action=word('runtime.orchestration.adapters.required_action.reduce_claude_cli_stream'),
                     )
                 total += len(raw)
                 if total > MAX_TURN_PAYLOAD_BYTES:
@@ -257,7 +263,7 @@ class ClaudeCliAdapterStreamPart:
                     )
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_OVERSIZE,
-                        required_action="reduce Claude CLI turn output size",
+                        required_action=word('runtime.orchestration.adapters.required_action.reduce_claude_cli_turn'),
                     )
                 try:
                     frame = json.loads(raw)
@@ -268,7 +274,7 @@ class ClaudeCliAdapterStreamPart:
                     )
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_PROTOCOL,
-                        required_action="repair malformed Claude stream-json output",
+                        required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_stream'),
                     )
                 if not isinstance(frame, Mapping):
                     self._record_capture(
@@ -277,7 +283,7 @@ class ClaudeCliAdapterStreamPart:
                     )
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_PROTOCOL,
-                        required_action="repair malformed Claude stream-json output",
+                        required_action=word('runtime.orchestration.adapters.required_action.repair_malformed_claude_stream'),
                     )
                 delta, _reasoning, message, error = self._handle_frame(frame, raw, turn_id)
                 if delta is not None:
@@ -290,7 +296,7 @@ class ClaudeCliAdapterStreamPart:
                     if terminal_seen:
                         raise ClaudeCliAdapterError(
                             DENIED_WORKER_PROTOCOL,
-                            required_action="repair duplicate Claude terminal result output",
+                            required_action=word('runtime.orchestration.adapters.required_action.repair_duplicate_claude_terminal'),
                         )
                     terminal_seen = True
                     with self._state_lock:
@@ -303,7 +309,7 @@ class ClaudeCliAdapterStreamPart:
                     self._record_gap(turn_id, "stderr_drain_timeout")
                     raise ClaudeCliAdapterError(
                         DENIED_WORKER_PROTOCOL,
-                        required_action="repair Claude CLI stderr termination",
+                        required_action=word('runtime.orchestration.adapters.required_action.repair_claude_cli_stderr_termination'),
                     )
             if stderr_errors:
                 raise stderr_errors[0]

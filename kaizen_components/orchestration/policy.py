@@ -1,4 +1,4 @@
-"""Default-deny policy chokepoint (v8 M3, plan §3.4 / §4).
+"""Default-deny policy chokepoint.
 
 ONE decision seam every lane funnels through before any vendor/tool action runs. It is
 default-deny and fail-closed: nothing unmatched is ever silently allowed (the default is
@@ -16,14 +16,14 @@ Design:
 - INVARIANTS are a module-level tuple documented as NON-REMOVABLE: they live in code and no DB
   rule can override them. An exact_command allow rule over ``git push`` still denies; a path_prefix
   allow rule over a protected prefix still denies.
-- Protected prefixes are LOADED from the DB (active ``private_policy`` rows WHERE
-  ``trigger='protected-path'``), never hardcoded -- so tracked source ships no real protected path.
+- Protected prefixes come from approved machine-rule metadata in the installation's private scope.
+  No generated machine identity or configured protected path is hardcoded in tracked source.
   Vendor global-config paths resolve via ``os.path.expanduser`` at engine construction.
 
 Purity: record-plane logic only. This module imports NONE of subprocess/socket/asyncio/http.server
 (it lives in the allowlisted ``orchestration/`` prefix but is pure logic + DB reads/writes). It
-persists ``ask`` decisions as C4 ``approval_requests`` via :mod:`session_records` and reloads pending
-ones on daemon restart, so a re-surfaced approval is never lost.
+persists ``ask`` decisions as ``approval_requests`` rows through the session record store and reloads
+pending ones on daemon restart, so a re-surfaced approval is never lost.
 """
 
 from __future__ import annotations
@@ -86,7 +86,6 @@ from .policy_support import (
     os,
     posixpath,
     re,
-    session_records,
     shlex,
     threading,
     utc_text_hash,
@@ -175,7 +174,6 @@ __all__ = [
     "posixpath",
     "prefix_match",
     "re",
-    "session_records",
     "shipped_protected_paths",
     "shlex",
     "snapshot_from_json",

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.json_text import json_text
 from ..supervisor_core import (
     Mapping,
     _LOCAL_CATALOG_MAX_BYTES,
@@ -21,8 +24,25 @@ from ..supervisor_core import (
     time,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorLocalPlatformProbePart:
+
+class SupervisorLocalPlatformProbePart(SupervisorShared):
+    @staticmethod
+    def _llama_cpp_process_gate(binding: _LocalPlatformBinding):
+        from ... import llama_cpp_availability
+        from ..local_runtime_pointer import resolve_devroot
+
+        if binding.platform_id != "openai_compatible":
+            return None
+        devroot = resolve_devroot()
+        if devroot is None:
+            raise llama_cpp_availability.RuntimeUnavailable("unknown", "DEVROOT is unavailable")
+        return llama_cpp_availability.require_running(devroot, base_url=binding.base_url)
+
     @staticmethod
     def _local_platform_identity(platform_id: str) -> tuple[str, str]:
         if platform_id == "ollama":
@@ -39,7 +59,7 @@ class SupervisorLocalPlatformProbePart:
     ) -> _LocalPlatformBinding | None:
         """Resolve one platform's endpoint and freeze its credential-free identity.
 
-        Resolution order (ARC-021/D20): explicit daemon-owned environment override -> validated
+        Resolution order (EXT-302): explicit daemon-owned environment override -> validated
         DEVROOT-local active pointer written by Fleet & Engines. No unmanaged platform default exists.
         Activation authority is the DEVROOT pointer file, never Turso state; an invalid pointer is
         logged and treated as absent so discovery fails closed to the next tier.
@@ -142,7 +162,7 @@ class SupervisorLocalPlatformProbePart:
                     return
                 request = urllib.request.Request(
                     show_url,
-                    data=json.dumps({"model": model_id}, separators=(",", ":")).encode("utf-8"),
+                    data=json_text({"model": model_id}, separators=(",", ":")).encode("utf-8"),
                     headers={"Accept": "application/json", "Content-Type": "application/json"},
                     method="POST",
                 )
@@ -185,12 +205,15 @@ class SupervisorLocalPlatformProbePart:
         import unicodedata
         import urllib.parse
         import urllib.request
+        from ... import llama_cpp_availability
 
+        available = self._llama_cpp_process_gate(binding)
         detail_deadline = time.monotonic() + (_LOCAL_CATALOG_TIMEOUT * 0.9)
         if binding.platform_id == "ollama":
             url = f"{binding.base_url.removesuffix('/v1')}/api/tags"
         else:
-            url = f"{binding.base_url}/models"
+            assert available is not None  # every platform but Ollama passed the llama.cpp gate
+            url = f"{available.request_base_url}/models"
         headers: dict[str, str] = {"Accept": "application/json"}
         if binding.platform_id == "openai_compatible" and binding.api_key:
             headers["Authorization"] = f"Bearer {binding.api_key}"
@@ -198,14 +221,21 @@ class SupervisorLocalPlatformProbePart:
         redirect_validator = self._local_catalog_redirect_validator(binding.base_url)
 
         class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, response_headers, newurl):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                if available is not None:
+                    raise ValueError("the verified runtime endpoint must not redirect")
                 target = urllib.parse.urljoin(req.full_url, newurl)
                 redirect_validator(target)
-                return super().redirect_request(req, fp, code, msg, response_headers, target)
+                return super().redirect_request(req, fp, code, msg, headers, target)
 
-        opener = urllib.request.build_opener(_ValidatingRedirectHandler()).open
+        handlers: list[urllib.request.BaseHandler] = [_ValidatingRedirectHandler()]
+        if available is not None:
+            handlers.insert(0, urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*handlers).open
         with opener(request, timeout=_LOCAL_CATALOG_TIMEOUT) as response:
             raw = response.read(_LOCAL_CATALOG_MAX_BYTES + 1)
+        if available is not None:
+            llama_cpp_availability.verify(available)
         if len(raw) > _LOCAL_CATALOG_MAX_BYTES:
             raise ValueError("catalog response exceeds byte limit")
         data = json.loads(raw.decode("utf-8", "strict"))
@@ -250,15 +280,18 @@ class SupervisorLocalPlatformProbePart:
         return models
 
     def _probe_local_platform_models(self, binding: _LocalPlatformBinding) -> list[dict[str, Any]]:
-        """Single-flight + short-memo front for the bounded catalog probe (fix F3 #4).
+        """Single-flight + short-memo front for the bounded catalog probe.
 
         One pass's lanes (the engine probe and the forced provider-target probe) hit the same endpoint
         identity; a dead endpoint must cost ONE bounded timeout per pass, not two. Concurrent callers
         coalesce on the in-flight probe, and a completed outcome (models OR failure) is reused ONLY while
-        the pass that recorded it is still in flight -- any probe outside a pass (refresh:false self-heal,
+        the pass that recorded it is still in flight, any probe outside a pass (refresh:false self-heal,
         pre-boot serial build, a later forced re-discover) always probes fresh, so a runtime coming up is
         observed within one poll and a forced pass is never answered from a stale memo."""
+        available = self._llama_cpp_process_gate(binding)
         key = binding.endpoint_config_hash
+        if available is not None:
+            key += f":{available.selection.fingerprint}:{available.process.pid}:{available.process.born}"
 
         def memoized_outcome() -> list[dict[str, Any]] | None:
             with self._local_catalog_probe_lock:
@@ -289,16 +322,17 @@ class SupervisorLocalPlatformProbePart:
             # Degenerate: the in-flight probe landed no reusable outcome. Probe directly (bounded)
             # rather than wait again on a possibly leaked slot; skip memoization on this path.
             return self._probe_local_platform_models_bounded(binding)
-        outcome: list[dict[str, Any]] | BaseException
+        outcome: list[dict[str, Any]] | BaseException | None = None
         try:
             models = self._probe_local_platform_models_bounded(binding)
             outcome = models
-        except Exception as error:  # noqa: BLE001 -- the failure memoizes so the pass's second lane reuses it
+        except Exception as error:  # noqa: BLE001 (the failure memoizes so the pass's second lane reuses it)
             outcome = error
             raise
         finally:
             with self._local_catalog_probe_lock:
-                self._local_catalog_probe_memo[key] = (self._capability_publish_seq, outcome)
+                if outcome is not None:  # an interrupt that is not an Exception leaves nothing to reuse
+                    self._local_catalog_probe_memo[key] = (self._capability_publish_seq, outcome)
                 self._local_catalog_probe_inflight.pop(key, None)
             inflight.set()
         return models
@@ -311,7 +345,7 @@ class SupervisorLocalPlatformProbePart:
         def probe() -> None:
             try:
                 result["models"] = self._probe_local_platform_models_once(binding)
-            except Exception as error:  # noqa: BLE001 -- the caller maps every failure to a redacted descriptor
+            except Exception as error:  # noqa: BLE001 (the caller maps every failure to a redacted descriptor)
                 result["error"] = error
 
         worker = threading.Thread(
@@ -343,4 +377,3 @@ class SupervisorLocalPlatformProbePart:
             "default_effort": None,
             "capabilities": [],
         } for model_id in read_managed_ollama_models(on_issue=self.log)]
-

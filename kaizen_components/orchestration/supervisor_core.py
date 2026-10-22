@@ -1,22 +1,20 @@
-"""Supervisor daemon runtime (v8 M1, plan §3.3 / §A.3 / §5.3).
+"""Supervisor daemon runtime.
 
 The runtime behind ``kaizen.py daemon run``. It owns vendor/tool children truthfully
 on Windows + POSIX and keeps the agent-run ledger honest across crashes:
 
-- Single-instance: a pidfile + start-nonce under ``AI/runtime/orchestration/runtime/``.
+- Single-instance: a pidfile + start-nonce under the project data root's ``runtime/orchestration/runtime/``.
   A second ``daemon run`` whose pidfile names a live process refuses.
 - Loopback control channel (loopback.py): per-OS owner-only IPC; ``daemon status`` is
   a loopback client.
 - Child ownership (children.py): Windows Job Object KILL_ON_JOB_CLOSE / POSIX process
   group -> a daemon close reaps the whole tree. THE invariant is the boot orphan-sweep;
   the Job Object is an optimization.
-- Boot orphan-sweep: for every non-terminal run this workspace owns whose recorded
-  pid+start-nonce is dead, truthfully force-finalize (T8 ``canceled``, dangling spans
-  closed via the finalize escape hatch). It does not mutate Git metadata.
+- Boot orphan-sweep: for every live child this workspace owns whose recorded
+  pid+start-nonce is dead, release its ownership claim truthfully. It does not
+  mutate Git metadata. The durable record is the typed
+  session/turn/message/model-execution plane.
 - Heartbeat + parent-liveness (ppid poll) + exponential backoff on the reconnect loop.
-- Event funnel: normalized ``event_kind``x``marker`` appended via the agent_runs entry
-  points CONNECT-PER-CALL (no standing kaizen.db handle); a reducer snapshot per run
-  every 50 events.
 
 STDOUT is pristine: every log line goes to stderr and a file under the runtime dir,
 never stdout, so a future adapter can hand a child's stdout straight through.
@@ -43,9 +41,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import agent_runs
+from kaizen_components.json_text import json_text
+from ..db import now
 from ..denials import KaizenDenied
-from ..paths import REPO_ROOT, RUNTIME_ROOT
+from ..paths import DATA_ROOT, PROJECT_RUNTIME_ROOT, SOURCE_ROOT, ensure_data_folder
 from ..redaction import assert_redacted
 from ..session_protocol import (
     SessionProtocolError,
@@ -64,9 +63,7 @@ from . import children, loopback, policy, session_receipts
 from .artifact_cache import ArtifactCache
 from .approvals import ApprovalBroker
 from .continuation import CONTINUATION_MAX_BYTES, ContinuationTooLarge, build_continuation_prompt
-from .claude_worker_protocol import MODEL_CATALOG_TTL_SECONDS
 from .connection_service import project_workflow_capabilities, unavailable_workflow_capabilities
-from .conversation_service import bind_model_io, recover_stranded_model_io
 from .diff_snapshots import DiffSnapshotError, DiffSnapshotManager
 from .engine import (
     OWNER_EXTENSION_SILENT,
@@ -75,18 +72,8 @@ from .engine import (
     KeepaliveRegistry,
     validate_window_id,
 )
-from .history_service import HistoryService, build_session_list
-from .model_io_store import ModelIOStore
-from .provider_io_protocol import (
-    CODEX_OBSERVE_HOOK_EVENTS,
-    ProviderChunkAssembler,
-    ProviderPairAssembler,
-    validate_inline_payload,
-    validate_provider_chunk,
-    validate_provider_event,
-    validate_provider_pair,
-)
-from .provider_io_store import ProviderIOStore
+from .history_service import build_session_list
+from .provider_io_protocol import validate_provider_event
 from .modes import CLAUDE_MAX_TURNS_CEILING as _CLAUDE_MAX_TURNS_CEILING
 from .modes import dist_mode
 from .session_drive import (
@@ -128,27 +115,28 @@ from .workflow_service import (
 )
 from .workflow_history import WorkflowJournal
 
-# Runtime state lives inside gitignored AI/runtime and never follows ambient TEMP/TMP variables.
-RUNTIME_DIR = RUNTIME_ROOT / "orchestration" / "runtime"
+# Runtime state lives inside the data root's untracked runtime/ folder and never follows ambient TEMP/TMP variables.
+RUNTIME_DIR = PROJECT_RUNTIME_ROOT / "orchestration" / "runtime"
 PIDFILE = RUNTIME_DIR / "supervisor.pid"
 TOKENFILE = RUNTIME_DIR / "control.token"
 OWNERSHIP_FILE = RUNTIME_DIR / "owned_runs.json"
 LOGFILE = RUNTIME_DIR / "supervisor.log"
 
-SNAPSHOT_EVERY = 50  # Reducer snapshot cadence in normalized events per agent run.
 _HEARTBEAT_SECONDS = 2.0
 _BACKOFF_BASE = 0.5
 _BACKOFF_MAX = 30.0
-# fix daemon-lifecycle: bounded hard-exit fallback. Once the run loop breaks (parent gone / rule-driven),
+# Bounded hard-exit fallback. Once the run loop breaks (parent gone / rule-driven),
 # graceful shutdown gets this long to complete; past it a watchdog os._exit(0)s so a stuck keepalive
 # serve thread or refcount can never keep the process alive. Comfortably exceeds a healthy quiesce.
 _SHUTDOWN_HARD_EXIT_SECONDS = 20.0
-# fix glue-shutdown / PART B: a capability probe pass bounds each per-engine join and its overall wall so a
-# Stop mid-pass never wedges teardown behind a slow probe (Claude SDK init ~135s). An abandoned probe's
-# thread is daemon and its engine keeps its previous/pending descriptor -- never a crash on missing results.
+# A capability probe pass bounds each per-engine join and its overall wall so a
+# Stop mid-pass never wedges teardown behind a slow probe. An abandoned probe's
+# thread is daemon and its engine keeps its previous/pending descriptor, never a crash on missing results.
 _CAPABILITY_PROBE_JOIN_SECONDS = 5.0
 _CAPABILITY_PROBE_PASS_BUDGET_SECONDS = 140.0
-# fix glue-shutdown / PART A #2: a persisted-unavailable local descriptor is re-probe-eligible on a plain
+# A served model catalog older than this is re-probed on the next capabilities read.
+MODEL_CATALOG_TTL_SECONDS = 300
+# A persisted-unavailable local descriptor is re-probe-eligible on a plain
 # refresh:false poll, rate-limited to at most one such self-heal per this window (the probe itself is bounded).
 _LOCAL_SELF_HEAL_REPROBE_SECONDS = 30.0
 # A graceful Stop wakes refresh followers but never waits materially on probe-owned locks.
@@ -185,10 +173,9 @@ _USER_INPUT_MAX_OPTIONS = 20
 # _CLAUDE_MAX_TURNS_CEILING is imported from .modes (the shared supervisor-free home) so the daemon
 # write/validation path and the zero-process session_reads projection cap Claude max_turns identically.
 _CLAUDE_DEFAULT_MAX_TURNS = 8
-_CLAUDE_CAPABILITY_PROBE_SUMMARY = "Claude capability probe."
 _CAPABILITY_DISCOVERY_PENDING = "CAPABILITY_DISCOVERY_PENDING"
 _CAPABILITY_DISCOVERY_FAILED = "CAPABILITY_DISCOVERY_FAILED"
-# UIX-017: coarse streaming-generation progress markers. One EVENTS_<n> marker per stride admitted
+# Coarse streaming-generation progress markers. One EVENTS_<n> marker per stride admitted
 # deltas, hard-capped per turn, so a long stream shows motion in the composer strip without flooding the
 # 200-entry progress ring with per-token appends.
 _GENERATION_PROGRESS_STRIDE = 40
@@ -245,7 +232,7 @@ def _sanitize_user_input_questions(value: Any) -> list[dict[str, Any]] | None:
             if options:
                 clean["options"] = options
         questions.append(clean)
-    encoded = json.dumps({"questions": questions}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encoded = json_text({"questions": questions}, separators=(",", ":")).encode("utf-8")
     return questions if len(encoded) <= _USER_INPUT_BODY_MAX_BYTES else None
 
 
@@ -276,16 +263,8 @@ def _validated_user_input_answers(record: Mapping[str, Any], value: Any) -> dict
         answers[str(question_id)] = answer
     return answers
 
-# M-CLAUDE (M5b) hooked governor. The ONLY surface `daemon hooks install` writes is the workspace-local
-# .claude/settings.local.json (NEVER ~/.claude, C:\Program Files\ClaudeCode, or .vscode/settings.json).
-# The shim path is relative-from-repo-root so the written command is portable across clones.
-CLAUDE_LOCAL_SETTINGS_REL = (".claude", "settings.local.json")
-HOOK_SHIM_REL = ("kaizen_components", "orchestration", "claude_hook_shim.py")
-CODEX_PROJECT_HOOKS_REL = (".codex", "hooks.json")
-CODEX_HOOK_SHIM_REL = ("kaizen_components", "orchestration", "codex_hook_shim.py")
 
-
-# H2.1 canonical engine ids on the wire + UI (plan "Canonical engine names"). The internal registry
+# canonical engine ids on the wire + UI (plan "Canonical engine names"). The internal registry
 # lane key stays `claude_cli`; normalization to `claude` happens at THIS boundary only. WIRE_ENGINES is
 # the public order `_registered_engines()` publishes; ENGINE_ALIASES maps input aliases -> the wire id.
 WIRE_ENGINES: tuple[str, ...] = ("local_llm", "codex", "claude")
@@ -294,7 +273,7 @@ ENGINE_ALIASES: dict[str, str] = {"claude_cli": "claude"}
 # Ollama tags probe timeout (seconds) for the local_llm model catalog. Short + bounded: a missing
 # server degrades the lane rather than blocking the capabilities response.
 _LOCAL_CATALOG_TIMEOUT = 2.0
-# fix F3 #4: one probe pass costs a dead local endpoint ONE bounded timeout, not two. Concurrent callers
+# One probe pass costs a dead local endpoint ONE bounded timeout, not two. Concurrent callers
 # coalesce on a single in-flight probe per endpoint identity, and a completed outcome is reused only
 # within the pass that recorded it (see _probe_local_platform_models); probes outside a pass stay fresh.
 _LOCAL_CATALOG_MAX_BYTES = 256 * 1024
@@ -307,7 +286,6 @@ _LOCAL_MODEL_CAPABILITIES = ("completion", "thinking", "tools", "vision")
 _SESSION_ID_MAX_BYTES = 256
 _LOCAL_PLATFORM_IDS = ("ollama", "openai_compatible")
 _LOCAL_PROFILE_PLATFORM_IDS = (*_LOCAL_PLATFORM_IDS, "transformers")
-_CLAUDE_PROVIDER_RUNTIME_ENV = "KAIZEN_CLAUDE_PROVIDER_RUNTIME_ROOT"
 _PROVIDER_TARGET_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
     ("codex_extension", "Codex Extension", "codex", "codex", "codex-vscode"),
     ("claude_code_extension", "Claude Code Extension", "claude", "claude", "claude-vscode"),
@@ -347,13 +325,6 @@ _LOCAL_LLM_CODE_FEATURE_EVIDENCE: dict[str, str] = {
 
 
 @dataclass(frozen=True)
-class _ClaudeProviderTarget:
-    """Frozen (node_exe, worker.js) command pair + integrity fingerprint for a validated off-system-drive Claude provider runtime."""
-    command: tuple[str, str]
-    fingerprint: str
-
-
-@dataclass(frozen=True)
 class _LocalPlatformBinding:
     """One daemon-owned, credential-in-memory local platform binding."""
 
@@ -379,59 +350,9 @@ class _ExtensionRuntimeRegistration:
     protocol: str
 
 
-def _validated_claude_provider_target(repo_root: Path) -> _ClaudeProviderTarget | None:
-    """Freeze one fully validated provider version target; session cache/runtime stay workspace-local."""
-    from . import claude_runtime
-
-    raw = os.environ.get(_CLAUDE_PROVIDER_RUNTIME_ENV)
-    candidate = Path(raw).expanduser() if raw else repo_root
-    if not candidate.is_absolute():
-        return None
-    candidate = candidate.resolve()
-    if os.name == "nt":
-        system_drive = os.environ.get("SystemDrive", "").rstrip("\\/").casefold()
-        if not candidate.drive or (system_drive and candidate.drive.rstrip("\\/").casefold() == system_drive):
-            return None
-    try:
-        validated = claude_runtime.validate_runtime(
-            candidate, source_root=claude_runtime.source_package_root(),
-        )
-        target = Path(validated["target"]).resolve()
-        integrity = validated["integrity"]
-        node = Path(str(integrity["node_executable"])).resolve()
-        worker = (target / "dist" / "worker.js").resolve()
-        if target not in worker.parents or not worker.is_file() or not node.is_file():
-            return None
-        pointer, integrity = validated["pointer"], validated["integrity"]
-        fingerprint = hashlib.sha256(json.dumps(
-            {"pointer": pointer, "integrity": integrity}, sort_keys=True, separators=(",", ":"), default=str,
-        ).encode("utf-8")).hexdigest()
-        return _ClaudeProviderTarget((str(node), str(worker)), fingerprint)
-    except (OSError, KeyError, TypeError, claude_runtime.ClaudeRuntimeError):
-        return None
-
-
-def _validated_claude_provider_command(repo_root: Path) -> list[str] | None:
-    """Expose the validated command list as a narrow provider-validation test seam."""
-
-    target = _validated_claude_provider_target(repo_root)
-    return list(target.command) if target is not None else None
-
-
-@dataclass(frozen=True)
-class _SessionPolicyGate:
-    """One authenticated Codex hook identity bound to one immutable session snapshot."""
-
-    gate_id: str
-    profile_hash: str
-    agent_run_id: str
-    session_id: str
-    snapshot: policy.PolicySnapshot
-
-
 @dataclass(frozen=True)
 class _DurableContinuationHistory:
-    """Rehydrated durable messages, dropped-invalid count, expired-artifact descriptors — payload of `_driven_continuation_history`."""
+    """Rehydrated durable messages, dropped-invalid count, expired-artifact descriptors: payload of `_driven_continuation_history`."""
     messages: tuple[dict[str, Any], ...]
     invalid_message_count: int
     expired_artifacts: tuple[dict[str, Any], ...]
@@ -470,10 +391,10 @@ class _WorkflowProbeToken:
 
 
 class _BufferedRecorder:
-    """Hold adapter preflight events until a durable T5 recorder exists.
+    """Hold adapter preflight events until a durable run recorder exists.
 
-    Vendor ``open`` validates launcher, credentials, protocol/version, sandbox, and hook loading before
-    C1/T5 creation. It may also emit harmless lifecycle diagnostics. This sink keeps those events out of
+    Vendor ``open`` validates launcher, credentials, protocol/version, and sandbox before
+    session and run creation. It may also emit harmless lifecycle diagnostics. This sink keeps those events out of
     the ledger until the run exists, then flushes them behind the mandatory first ``profile/point`` event.
     """
 
@@ -514,9 +435,8 @@ class _ApprovalBrokerUnavailable(RuntimeError):
 
 
 def ensure_runtime_dir() -> Path:
-    """Creates/returns the gitignored runtime dir; idempotent."""
-    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-    return RUNTIME_DIR
+    """Creates/returns the data root's runtime dir through the data root's binding check; idempotent."""
+    return ensure_data_folder(RUNTIME_DIR)
 
 
 def normalize_engine(engine: str | None) -> str:
@@ -558,8 +478,8 @@ class SingleInstanceError(Exception):
 
 
 class _Namespace(argparse.Namespace):
-    """Minimal Namespace builder for the agent_runs entry points (they take argparse
-    Namespaces; we build them in code so the funnel never shells out to kaizen.py)."""
+    """Minimal Namespace builder for record entry points that take argparse
+    Namespaces; built in code so the daemon never shells out to kaizen.py."""
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__()
@@ -568,6 +488,45 @@ class _Namespace(argparse.Namespace):
 
 
 
-# Explicitly export the complete legacy supervisor namespace, including private
-# helpers consumed by the mechanically separated class fragments.
-__all__ = tuple(name for name in globals() if not name.startswith("__"))
+# The names the supervision parts import from this module, private helpers included.
+__all__ = [
+    "Any", "ApprovalBroker", "ArtifactCache", "CONTINUATION_MAX_BYTES", "Callable", "ContinuationTooLarge",
+    "DATA_ROOT", "DRIVEN_APPROVAL_TIMEOUT_DEFAULT", "DiffSnapshotError", "DiffSnapshotManager", "DrivenSession",
+    "ENGINE_ALIASES", "EngineExitPolicy", "KaizenDenied", "KeepaliveRegistry", "LOGFILE", "MODEL_CATALOG_TTL_SECONDS",
+    "Mapping", "MaterializedTurn", "OWNERSHIP_FILE", "OWNER_EXTENSION_SILENT", "OWNER_VISIBLE_TERMINAL",
+    "OwnershipRegistry", "OwnershipStateError", "PIDFILE", "PINNED_CLAUDE_SDK_VERSION", "Path", "RUNTIME_DIR",
+    "SESSION_LONG_POLL_MAX_S", "SOURCE_ROOT", "SessionArtifactError", "SessionArtifactMaterializer",
+    "SessionProtocolError", "SingleInstanceError", "TOKENFILE", "TURN_IDLE", "TURN_RUNNING", "TURN_TERMINAL",
+    "TurnReservation", "WIRE_ENGINES", "WorkflowJournal", "WorkflowServiceError", "WorkspacePathAuthority",
+    "WorkspacePathError", "WorkspaceWriterLease", "WriterClaim", "WriterClaimBinding", "_ApprovalBrokerUnavailable",
+    "_BACKOFF_BASE", "_BACKOFF_MAX", "_BufferedRecorder", "_CAPABILITY_DISCOVERY_FAILED",
+    "_CAPABILITY_DISCOVERY_PENDING", "_CAPABILITY_PROBE_JOIN_SECONDS", "_CAPABILITY_PROBE_PASS_BUDGET_SECONDS",
+    "_CLAUDE_DEFAULT_MAX_TURNS", "_CLAUDE_MAX_TURNS_CEILING", "_CONTROL_IN_FLIGHT_INIT_LOCK",
+    "_DurableContinuationHistory", "_EXTENSION_PACKAGE_MAX_BYTES", "_EXTENSION_RUNTIME_ALLOWLIST",
+    "_EXTENSION_RUNTIME_FIELDS", "_ExtensionRuntimeRegistration", "_GENERATION_PROGRESS_MAX",
+    "_GENERATION_PROGRESS_STRIDE", "_HEARTBEAT_SECONDS", "_LOCAL_CATALOG_MAX_BYTES", "_LOCAL_CATALOG_MAX_MODELS",
+    "_LOCAL_CATALOG_TIMEOUT", "_LOCAL_LLM_CODE_FEATURE_EVIDENCE", "_LOCAL_MODEL_CAPABILITIES",
+    "_LOCAL_MODEL_DETAIL_MAX_BYTES", "_LOCAL_MODEL_DETAIL_WORKERS", "_LOCAL_MODEL_ID_MAX_BYTES",
+    "_LOCAL_MODEL_ID_MAX_UTF16_UNITS", "_LOCAL_PLATFORM_IDS", "_LOCAL_PROFILE_PLATFORM_IDS",
+    "_LOCAL_SELF_HEAL_REPROBE_SECONDS", "_LOGFILE_MAX_BYTES", "_LOG_TRUNCATION_MARKER", "_LOOPBACK_RESPONSE_BUDGET",
+    "_LocalPlatformBinding", "_MutationInterceptionUnavailable", "_Namespace", "_PIDFILE_MAX_BYTES",
+    "_PROVIDER_TARGET_SPECS", "_SESSION_ID_MAX_BYTES", "_SESSION_LIST_RUN_LIMIT", "_SHUTDOWN_DRIVEN_JOIN_SECONDS",
+    "_SHUTDOWN_HARD_EXIT_SECONDS", "_SHUTDOWN_LOCK_ACQUIRE_SECONDS", "_SOURCE_WRITER_MODES", "_TOKENFILE_MAX_BYTES",
+    "_USER_INPUT_ANSWERS_MAX_BYTES", "_USER_INPUT_ANSWER_MAX_BYTES", "_USER_INPUT_BODY_MAX_BYTES",
+    "_USER_INPUT_MAX_OPTIONS", "_USER_INPUT_MAX_QUESTIONS", "_VendorPreflightRefused", "_WORKFLOW_RELAUNCH_BOOTSTRAP",
+    "_WorkflowProbeStopBinding", "_WorkflowProbeToken", "_bounded_user_input_text", "_public_value",
+    "_registered_engines", "_sanitize_user_input_questions", "_validated_user_input_answers", "annotations",
+    "argparse", "assert_redacted", "build_continuation_prompt", "build_session_list",
+    "build_workflow_relaunch_intent", "canonical_snippet", "canonical_title", "canonical_workflow_probe_input",
+    "children", "compose_governed_prompt", "copy", "dataclass", "deque", "discover_external_workflow_events",
+    "dist_mode", "ensure_data_folder", "ensure_runtime_dir", "hashlib", "json", "loopback", "normalize_engine", "now",
+    "observation_route_proofs", "os", "pack_session_policy_snapshot", "parse_feature_flags", "platform", "policy",
+    "project_workflow_capabilities", "read_resume_metadata", "read_session_client_features", "run_driven_turn",
+    "scan_external_claude_transcripts", "secrets", "session_receipts", "shutil", "subprocess", "sys", "threading",
+    "time", "unavailable_workflow_capabilities", "unsupported_workflow_control", "uuid",
+    "validate_canonical_workflow_probe_input", "validate_context_refs", "validate_durable_context_refs",
+    "validate_image_refs", "validate_provider_event", "validate_resume_metadata", "validate_window_id",
+    "validate_workflow_input", "validate_workflow_relaunch_intent", "validate_workflow_route_probe",
+    "workflow_input_sha256", "workflow_probe_input_sha256", "workflow_relaunch_intent_sha256",
+    "workflow_relaunch_prompt",
+]

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..codex_support import (
     DECISION_APPROVED,
     DECISION_DENIED,
@@ -15,8 +18,13 @@ from ..codex_support import (
     threading,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.adapters.codex_shared import CodexAdapterShared
+else:
+    CodexAdapterShared = object
 
-class CodexAdapterApprovalsPart:
+
+class CodexAdapterApprovalsPart(CodexAdapterShared):
 
     @staticmethod
     def _choice_label(question: Mapping[str, Any], approved: bool) -> str | None:
@@ -34,7 +42,7 @@ class CodexAdapterApprovalsPart:
 
     def _answer_user_input(self, params: dict[str, Any]) -> dict[str, Any]:
         action = policy.RequestedAction(actor=self._actor(params), verb="tool", raw={"vendor": dict(params)})
-        questions = params.get("questions") if isinstance(params.get("questions"), list) else []
+        questions = listed if isinstance(listed := params.get("questions"), list) else []
         resolved = self._resolve_user_input_action(action, params, questions)
         approved = resolved.decision == DECISION_APPROVED
         free_text_ids = {
@@ -176,8 +184,8 @@ class CodexAdapterApprovalsPart:
         schema = params.get("requestedSchema")
         content: dict[str, Any] = {}
         if approved and mode in ("form", "openai/form") and isinstance(schema, Mapping):
-            properties = schema.get("properties") if isinstance(schema.get("properties"), Mapping) else {}
-            required = schema.get("required") if isinstance(schema.get("required"), list) else []
+            properties = declared if isinstance(declared := schema.get("properties"), Mapping) else {}
+            required = named if isinstance(named := schema.get("required"), list) else []
             for key, definition in properties.items():
                 if isinstance(definition, Mapping) and "default" in definition:
                     content[str(key)] = definition["default"]
@@ -210,7 +218,7 @@ class CodexAdapterApprovalsPart:
             return BrokerApprovalResult(DECISION_DENIED)
         try:
             persisted = self.policy_engine.record_ask(decision, self.session_id)
-        except Exception as error:  # noqa: BLE001 -- ask persistence must not break the reply path
+        except Exception as error:  # noqa: BLE001 (ask persistence must not break the reply path)
             self._log(f"record_ask failed ({type(error).__name__})")
             return BrokerApprovalResult(DECISION_DENIED)
         if not isinstance(persisted, Mapping) or persisted.get("status") != "OK":
@@ -225,15 +233,16 @@ class CodexAdapterApprovalsPart:
                 "item": correlation_hint,
             },
         )
-        if self._approval_cb is None:
+        callback = self._approval_cb
+        if callback is None:
             return BrokerApprovalResult(DECISION_DENIED)  # fail-closed: no human surface -> deny
         box: dict[str, str] = {}
         done = threading.Event()
 
         def _run() -> None:
             try:
-                box["decision"] = self._approval_cb(request)
-            except Exception as error:  # noqa: BLE001 -- resolver bug fails closed
+                box["decision"] = callback(request)
+            except Exception as error:  # noqa: BLE001 (resolver bug fails closed)
                 self._log(f"on_approval resolver error ({type(error).__name__})")
                 box["decision"] = DECISION_DENIED
             finally:
@@ -258,7 +267,7 @@ class CodexAdapterApprovalsPart:
         if self.active_turn_id is not None:
             raise CodexAdapterError(
                 "DENIED_SESSION_NOT_IDLE",
-                required_action="interrupt or kill the active Codex turn before close",
+                required_action=word('runtime.orchestration.adapters.required_action.interrupt_kill_active_codex'),
             )
         result = self.kill()
         if result.get("status") != "OK":
@@ -266,7 +275,7 @@ class CodexAdapterApprovalsPart:
         return {"status": "OK", "closed": True, "termination_proven": True}
 
     def kill(self) -> dict[str, Any]:
-        """Terminal teardown (§A.3 every-exit-path-terminal). Stop the reader first (so it cannot race
+        """Terminal teardown (every-exit-path-terminal). Stop the reader first (so it cannot race
         the synthesized closes), then reap the OWNED child tree before releasing its thread lease and
         runtime. A failed reap stays attached for an idempotent retry and is reported fail-closed."""
         self._closing = True
@@ -276,7 +285,7 @@ class CodexAdapterApprovalsPart:
         if rpc is not None:
             try:
                 rpc.close()
-            except Exception as error:  # noqa: BLE001 -- continue to the owned-child hard stop
+            except Exception as error:  # noqa: BLE001 (continue to the owned-child hard stop)
                 self._log(f"rpc close error ({type(error).__name__})")
                 cleanup_errors.append("rpc_close_failed")
 
@@ -286,7 +295,7 @@ class CodexAdapterApprovalsPart:
             try:
                 child.kill_tree()
                 termination_proven = child.poll() is not None
-            except Exception as error:  # noqa: BLE001 -- surface a bounded fail-closed result
+            except Exception as error:  # noqa: BLE001 (surface a bounded fail-closed result)
                 self._log(f"child kill_tree error ({type(error).__name__})")
                 termination_proven = False
             if termination_proven:
@@ -323,7 +332,7 @@ class CodexAdapterApprovalsPart:
         if self._leased_thread is not None:
             try:
                 self._lease.release(self._leased_thread, self._nonce)
-            except Exception as error:  # noqa: BLE001 -- preserve fail-closed lease state
+            except Exception as error:  # noqa: BLE001 (preserve fail-closed lease state)
                 self._log(f"thread lease release error ({type(error).__name__})")
                 cleanup_errors.append("thread_lease_release_failed")
             else:
@@ -347,7 +356,8 @@ class CodexAdapterApprovalsPart:
               correlation_id: str | None = None, payload: dict[str, Any] | None = None,
               code: str | None = None) -> None:
         """Emit one normalized recorder event {event_kind, marker, correlation_id, summary, payload}.
-        The supervisor funnels these to T5/T6/T8; tests capture them in a list. NEVER writes the DB
+        The supervisor funnels these to the run, event, and finalize writes; tests capture them in a
+        list. NEVER writes the DB
         here and NEVER prints to stdout (logging goes to the injected logger)."""
         event: dict[str, Any] = {
             "event_kind": event_kind,
@@ -360,7 +370,7 @@ class CodexAdapterApprovalsPart:
             event["code"] = code
         try:
             self._recorder(event)
-        except Exception as error:  # noqa: BLE001 -- a recorder sink bug must not break the adapter
+        except Exception as error:  # noqa: BLE001 (a recorder sink bug must not break the adapter)
             self._log(f"recorder sink error ({type(error).__name__})")
 
 

@@ -1,0 +1,106 @@
+schema_version = 1
+
+# The source defect checks: damage a source already holds in its code, read with string literals blanked and, where a
+# language marks them, comments removed.
+
+[words."common.code_defects.c_family"]
+description = "Languages with C-family statements and // and /* */ comments; code with no language is read as one too."
+values = [
+    "c", "cpp", "csharp", "java", "javascript", "typescript", "jsx", "tsx", "go", "rust", "kotlin", "swift", "glsl",
+    "hlsl", "objective-c", "php", "scala", "dart", "dctl",
+]
+
+[words."common.code_defects.hash_comment_languages"]
+description = "Languages whose comments start with #."
+values = [
+    "python", "pycon", "bash", "yaml", "toml", "ini", "powershell", "ruby", "perl", "r", "make", "cmake", "docker",
+    "properties",
+]
+
+[patterns."common.code_defects.string_literal"]
+expression = '''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*\''''
+flags = 32
+rationale = """\
+    A double- or single-quoted string literal on one line, blanked so a URL or prose in it is never read as code."""
+
+[patterns."common.code_defects.for_header"]
+expression = '\bfor\s*\([^)]*\)'
+flags = 32
+rationale = "A C-family for loop's header, whose semicolons are no statements."
+
+[maps."common.code_defects.blanked"]
+description = """\
+    Each pattern whose matches a code line has replaced before the flattening checks read it, and the text that \
+    replaces them."""
+values = { "common.code_defects.string_literal" = '""', "common.code_defects.for_header" = "for()" }
+
+[patterns."common.code_defects.comment_code"]
+expression = """\
+    //[^\\n]*?(?:\\)\\s*\\{|__[A-Z]+__\\s+[A-Za-z_]|;\\s*(?:return\\b|(?:int|float|double|char|void|auto|const|var|let|\
+    unsigned|bool)\\s+[A-Za-z_])|[^\\s/](?:const|let|var)\\s+(?:mut\\s+)?[A-Za-z_$][\\w$]*\\s*(?::[^=;]*)?=(?!=)|\
+    [^\\s/]\\s{2,}(?:(?:const|let|var)\\s+(?:mut\\s+)?[A-Za-z_$][\\w$]*\\s*(?::[^=;]*)?=(?!=)|\"\"\\s*[,:])|\
+    \\{[^{}]*;[^{}]*\\})"""
+flags = 32
+rationale = """\
+    A // comment followed by code its lost line break joined to it: a signature opening its body, a qualifier such as \
+    __DEVICE__, a return or a typed declaration after a semicolon, a declaration joined to the comment's last word, a \
+    declaration or a blanked string followed by a comma or a colon two or more spaces after the comment's text, or a \
+    braced statement. A declaration after a space is a commented-out statement."""
+
+[patterns."common.code_defects.slash_comment"]
+expression = '//.*$|/\*.*?(?:\*/|$)'
+flags = 32
+rationale = "A C-family comment on one line."
+
+[patterns."common.code_defects.hash_comment"]
+expression = '#.*$'
+flags = 32
+rationale = "A # comment on one line."
+
+[numbers."common.code_defects.long_line"]
+description = "A C-family line longer than this many characters holding enough statements was flattened."
+value = 160
+
+[numbers."common.code_defects.long_line_statements"]
+description = "The semicolons a long C-family line holds when it was flattened from several statements."
+value = 3
+
+[patterns."common.code_defects.python_indented_body"]
+expression = 'line ([0-9]+): expected an indented block after .* on line ([0-9]+)'
+flags = 32
+rationale = """\
+    Python's compiler message for a block opener without an indented body, with the body's and the opener's lines."""
+
+[words."common.code_defects.elisions"]
+description = "A line holding only one of these stands for omitted code, not a statement."
+values = ["...", "…"]
+
+[patterns."common.code_defects.yaml_empty_key"]
+expression = '\s*[^#\s-][^#]*?:\s*'
+flags = 32
+rationale = "A YAML key with nothing after its colon."
+
+[patterns."common.code_defects.yaml_key"]
+expression = '\s*[^#\s-][^#]*?:(?:\s|$)'
+flags = 32
+rationale = "A YAML key."
+
+[numbers."common.code_defects.flattened_yaml_pairs"]
+description = "YAML whose nesting was flattened holds at least this many empty keys each followed by a key no deeper."
+value = 2
+
+[patterns."common.code_defects.digit_member"]
+expression = '(?:(?<=[(=+\-*])|(?<=[(=+\-*] ))[A-Za-z]\.[0-9]+\b(?!\.[0-9])'
+flags = 32
+rationale = """\
+    After a parenthesis or an arithmetic operator, a one-letter name followed by a dot and digits, such as (y.5) for \
+    (y-.5); a slash is left out, since it separates names such as H.264/H.265 more often than it divides."""
+
+[patterns."common.code_defects.split_identifier"]
+expression = '[A-Za-z0-9]_ [A-Za-z]|(?<!\w)__ \w+__(?!\w)|(?<!\w)__\w+ __(?!\w)|(?<!\w)[a-z] _[A-Z](?!\w)'
+flags = 32
+rationale = "An identifier split by a space beside an underscore, such as p_ Width, p _B or __ TEXTURE__."
+
+[numbers."common.code_defects.heading_run"]
+description = "This many headings of one level with nothing between them read like table cells or diagram labels."
+value = 3

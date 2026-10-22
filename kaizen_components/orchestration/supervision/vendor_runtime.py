@@ -75,7 +75,7 @@ def cleanup_vendor_runtime(
     shutil.rmtree(root)
     try:
         setattr(adapter, "_kaizen_vendor_runtime", None)
-    except Exception:  # noqa: BLE001 -- cleanup metadata is best-effort
+    except Exception:  # noqa: BLE001 (cleanup metadata is best-effort)
         pass
     retire(base)
 

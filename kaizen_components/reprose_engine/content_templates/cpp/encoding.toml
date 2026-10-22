@@ -1,0 +1,81 @@
+schema_version = 1
+
+[[rules]]
+id = "cpp.encoding.byte_ranges"
+revision = 1
+description = "cpp encoding byte_ranges"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["inline", "line", "paragraph", "table_cell"]
+[rules.match]
+kind = "repeated_regex"
+pattern = "(?P<data>0x[0-9A-Fa-f']+[ \\t]+-[ \\t]+0x[0-9A-Fa-f']+[ \\t]*:[ \\t]*0b[01*_]+[ \\t]+[1-9][ \\t]+bytes?)"
+capture = "data"
+minimum_matches = 2
+[rules.effect]
+action = "preserve"
+prose_boundary = true
+content_kind = "cpp.encoding"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "mixed"
+input = "0x00 - 0x7f : 0b0******* 1 byte 0x80 - 0x3fff : 0b10****** 2 bytes The decoder reads the prefix."
+protected = ["0x00 - 0x7f : 0b0******* 1 byte", "0x80 - 0x3fff : 0b10****** 2 bytes"]
+rewrite = ["The decoder reads the prefix."]
+[[rules.fixtures]]
+name = "narrative"
+input = "The range starts at 0x00 and ends at 0x7f."
+protected = []
+rewrite = ["The range starts at 0x00 and ends at 0x7f."]
+
+[[rules]]
+id = "cpp.encoding.conversion_examples"
+revision = 1
+description = "cpp encoding conversion_examples"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["inline", "line", "paragraph", "table_cell"]
+[rules.match]
+kind = "repeated_regex"
+pattern = "(?<![\\w])(?:0[xX][0-9A-Fa-f']+|-?[0-9]+)[ \\t]+=>[ \\t]+(?:ZigZag[ \\t]+=>[ \\t]+)?(?:0[xX][0-9A-Fa-f']+|-?[0-9]+)(?:[ \\t]+(?:=>[ \\t]+)?0[xX][0-9A-Fa-f']+(?![\\w']|[ \\t]*=>))*(?![\\w])"
+minimum_matches = 2
+[rules.effect]
+action = "preserve"
+prose_boundary = true
+content_kind = "cpp.encoding"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "mixed"
+input = "Encoding Examples -42 => ZigZag => 0x53 => 0x53 0x123 => 0x81 0x23 Read the encoded integer length."
+protected = ["-42 => ZigZag => 0x53 => 0x53", "0x123 => 0x81 0x23"]
+rewrite = ["Read the encoded integer length."]
+[[rules.fixtures]]
+name = "narrative"
+input = "The value 0x123 requires two bytes."
+protected = []
+rewrite = ["The value 0x123 requires two bytes."]
+
+[[rules]]
+id = "cpp.encoding.example_caption"
+revision = 1
+description = "cpp encoding example_caption"
+rationale = "Preserve literal source data while exposing adjacent narrative."
+[rules.scope]
+containers = ["inline", "paragraph", "table_cell"]
+[rules.match]
+kind = "regex"
+pattern = "Encoding Examples(?=[ \\t]+-?(?:0[xX][0-9A-Fa-f]+|[0-9]+)[ \\t]+=>)"
+[rules.effect]
+action = "preserve"
+content_kind = "cpp.encoding"
+reason = "The matched source syntax or data must remain byte-identical."
+[[rules.fixtures]]
+name = "mixed"
+input = "Encoding Examples 0x1 => 0x01 Follow the byte order."
+protected = ["Encoding Examples"]
+rewrite = ["Follow the byte order."]
+[[rules.fixtures]]
+name = "narrative"
+input = "Encoding Examples illustrate byte ordering."
+protected = []
+rewrite = ["Encoding Examples illustrate byte ordering."]

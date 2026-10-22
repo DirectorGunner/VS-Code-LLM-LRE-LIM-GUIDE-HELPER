@@ -1,36 +1,36 @@
-"""Fan-out write-scope scheduler (v8 M7, plan §5.3 M7 / §A.5, deps M4+M6).
+"""Fan-out write-scope scheduler.
 
-Three multi-engine strategies over the SAME governed adapters (M4 Codex, M6 local-LLM), each with a
-distinct write-isolation posture (§A.5 matrix):
+Three multi-engine strategies over the SAME governed adapters, each with a
+distinct write-isolation posture:
 
 - **compare**   -> same prompt to N engines READ-ONLY -> anonymized aggregation + Borda rank (exclude
   self-vote, llm-council) -> synthesis/winner. Write isolation: none is needed because compare REFUSES
   any write-capable lane (a candidate must be read_only).
 - **delegate**  -> a read-only planner produces a plan; ONLY the executor gets write scope. The plan is
-  DATA composed into the executor's prompt -- never eval/exec/templated as code (local_llm parity).
-- **parallel-apply** -> N writers concurrently, ONE git worktree per writer (the §A.5 invariant: one
-  writable workspace per active writer). Lifecycle per §A.3/§A.5: create -> record -> work ->
-  LEDGER-COMMIT -> teardown, where teardown is DESTRUCTIVE-AFTER-COMMIT (ledger #18): the writer's
+  DATA composed into the executor's prompt, never eval/exec/templated as code (local_llm parity).
+- **parallel-apply** -> N writers concurrently, ONE git worktree per writer (the invariant: one
+  writable workspace per active writer). Lifecycle: create -> record -> work ->
+  LEDGER-COMMIT -> teardown, where teardown is DESTRUCTIVE-AFTER-COMMIT: the writer's
   terminal subagent span is emitted BEFORE any worktree removal, and a removal failure retries with
-  backoff then QUARANTINES (never blocks finalize, never raises). Worktree creation is MAX_PATH-aware
-  (ledger #22): the path length is pre-checked BEFORE any git call.
+  backoff then QUARANTINES (never blocks finalize, never raises). Worktree creation is MAX_PATH-aware:
+  the path length is pre-checked BEFORE any git call.
 
 Engine-agnostic seam (the LANE protocol): the Codex adapter returns NO answer text (raw notifications
-reach on_event only; the fake app-server emits no prose), so a lane is an OPAQUE answer-producer -- any
+reach on_event only; the fake app-server emits no prose), so a lane is an OPAQUE answer-producer, any
 object with ``.name`` (str), ``.read_only`` (bool), ``.run(prompt) -> {text, turns_used, status}`` and
 an optional ``.kill()``. Two adapter-backed constructors ship (:func:`lane_from_local_llm`,
-:func:`lane_from_codex`); a third-engine lane (M-CLAUDE) drops in behind the same protocol.
+:func:`lane_from_codex`); a lane for another engine drops in behind the same protocol.
 
 Every strategy mints a shared ``dispatch_group_id`` and stamps it (plus ``strategy`` and the leg role)
 into EVERY recorder event payload, so a fan-out is one correlatable ledger group. A per-dispatch
 :class:`CostCeiling` is ADMISSION CONTROL over the summed ``turns_used``: once the budget is spent, no
 NEW leg starts (a truthful ``close_canceled``, code CEILING_HIT). A leg admitted under budget runs to
-completion, so the final sum can overshoot by at most that one leg's cost -- a leg's turn count is not
+completion, so the final sum can overshoot by at most that one leg's cost, a leg's turn count is not
 knowable before it runs (bound a lane's own ``max_turns`` to bound the overshoot).
 
-Dispatch-level events use T6 ``subagent`` terminals, ``finalization`` terminals, and non-terminal
+Dispatch-level events use ``subagent`` terminals, ``finalization`` terminals, and non-terminal
 ``verification/point`` diagnostics such as a malformed ballot. The recorder sink is the same
-never-raise ``_emit`` shape M4/M6 adapters use; tests capture events in a list.
+never-raise ``_emit`` shape the engine adapters use; tests capture events in a list.
 
 This module owns no DB and no backend import; it MAY use subprocess for git worktree ops (orchestration/
 is import-guard allowlisted). Git is resolved through :func:`shutil.which` so the Windows ``git`` shim
@@ -49,13 +49,16 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from kaizen_components.language_text import word
+from ..paths import shown_error, shown_path
+
 # --- refusal / terminal codes ------------------------------------------------------------------
 
 # compare refuses a write-capable candidate lane (read-only aggregation is the whole point).
 DENIED_WRITE_LANE_IN_COMPARE = "DENIED_WRITE_LANE_IN_COMPARE"
 # delegate refuses a planner that is not read-only (only the executor may write).
 DENIED_WRITER_PLANNER = "DENIED_WRITER_PLANNER"
-# WorktreeManager refuses a worktree path whose length would exceed the MAX_PATH budget (ledger #22),
+# WorktreeManager refuses a worktree path whose length would exceed the MAX_PATH budget,
 # BEFORE any git call.
 DENIED_MAX_PATH = "DENIED_MAX_PATH"
 # A read-only local-LLM lane was asked for but its adapter carries a write/exec-verb tool.
@@ -152,7 +155,7 @@ class CostCeiling:
     """A per-dispatch turn budget, enforced as ADMISSION CONTROL. ``max_turns_total`` caps the summed
     ``turns_used`` across all lane runs (candidates AND rankers); ``None`` means unbounded.
     :meth:`can_spend` is consulted BEFORE each additional lane run: once ``spent >= max_turns_total`` it
-    returns False and that leg is skipped (a truthful close_canceled, code CEILING_HIT) -- no NEW leg
+    returns False and that leg is skipped (a truthful close_canceled, code CEILING_HIT), no NEW leg
     ever starts over budget. An admitted leg runs to completion (its cost is unknowable in advance), so
     the final sum can overshoot by at most the last admitted leg's cost; bound each lane's own
     ``max_turns`` to bound that overshoot."""
@@ -182,10 +185,10 @@ _FENCE_LANGS = ("json",)
 # --- worktree manager --------------------------------------------------------------------------
 
 class WorktreeManager:
-    """One git worktree per parallel-apply writer (the §A.5 invariant). Git ops go through an injected
+    """One git worktree per parallel-apply writer (the write-isolation invariant). Git ops go through an injected
     ``runner`` (default :func:`_default_git_runner`); teardown removal can additionally use an injected
     ``remove_fn`` (default :func:`shutil.rmtree`). All destructive teardown is retry+backoff and
-    NEVER raises -- a final failure returns a quarantine marker (ledger #22)."""
+    NEVER raises, a final failure returns a quarantine marker."""
 
     def __init__(self, repo_root: str | Path, *, runner: Callable[[list[str], str], subprocess.CompletedProcess] | None = None,
                  remove_fn: Callable[[str], Any] | None = None, max_path: int = 200,
@@ -212,17 +215,16 @@ class WorktreeManager:
 
     def create(self, group_id: str, writer_name: str) -> Path:
         """Create a worktree + branch for a writer. MAX_PATH-aware: the target path length is checked
-        BEFORE any git call -- an over-budget path raises DENIED_MAX_PATH with zero git invocations
-        (ledger #22). Then ``git worktree add -b kz/<group>/<writer> <path>`` off the repo root."""
+        BEFORE any git call, an over-budget path raises DENIED_MAX_PATH with zero git invocations.
+        Then ``git worktree add -b kz/<group>/<writer> <path>`` off the repo root."""
         path = self.worktree_path(group_id, writer_name)
         if len(str(path)) > self.max_path:
             raise DispatchError(
                 DENIED_MAX_PATH,
-                path=str(path),
+                path=shown_path(path),
                 length=len(str(path)),
                 max_path=self.max_path,
-                required_action="shorten the group/writer names or repo path; the worktree path exceeds "
-                                "the MAX_PATH budget (checked before any git call)",
+                required_action=word('runtime.orchestration.required_action.shorten_group_writer_names'),
             )
         self._base.mkdir(parents=True, exist_ok=True)
         branch = self.branch_name(group_id, writer_name)
@@ -230,10 +232,10 @@ class WorktreeManager:
         if getattr(result, "returncode", 1) != 0:
             raise DispatchError(
                 "DENIED_WORKTREE_CREATE",
-                path=str(path),
+                path=shown_path(path),
                 branch=branch,
                 stderr=getattr(result, "stderr", "")[:400],
-                required_action="git worktree add failed; inspect stderr",
+                required_action=word('runtime.orchestration.required_action.git_worktree_add_failed'),
             )
         return path
 
@@ -241,8 +243,8 @@ class WorktreeManager:
         """Destructive teardown, retry+backoff, NEVER raises. Try ``git worktree remove --force`` first;
         on failure fall back to ``remove_fn`` (rmtree) + ``git worktree prune``. Retries ``self.retries``
         times with ``self.backoff`` between attempts. On final failure return
-        ``{"removed": False, "quarantined": True, "path": ...}`` -- teardown quarantines, never blocks
-        finalize (§A.3/§A.5, ledger #22)."""
+        ``{"removed": False, "quarantined": True, "path": ...}``, teardown quarantines, never blocks
+        finalize."""
         path_str = str(path)
         last_error = ""
         for attempt in range(self.retries):
@@ -252,8 +254,8 @@ class WorktreeManager:
                 if getattr(result, "returncode", 1) == 0:
                     return {"removed": True, "quarantined": False, "path": path_str}
                 last_error = getattr(result, "stderr", "") or "git worktree remove nonzero exit"
-            except Exception as error:  # noqa: BLE001 -- teardown never raises; capture + retry/quarantine
-                last_error = str(error)
+            except Exception as error:  # noqa: BLE001 (teardown never raises; capture + retry/quarantine)
+                last_error = shown_error(error)
             # Fallback: rmtree the dir then prune the stale worktree registration.
             try:
                 if Path(path_str).exists():
@@ -261,8 +263,8 @@ class WorktreeManager:
                 self._git(["worktree", "prune"])
                 if not Path(path_str).exists():
                     return {"removed": True, "quarantined": False, "path": path_str}
-            except Exception as error:  # noqa: BLE001 -- fallback failure is retried / then quarantined
-                last_error = str(error)
+            except Exception as error:  # noqa: BLE001 (fallback failure is retried / then quarantined)
+                last_error = shown_error(error)
             if attempt < self.retries - 1:
                 time.sleep(self.backoff)
         return {"removed": False, "quarantined": True, "path": path_str, "error": str(last_error)[:400]}
@@ -298,7 +300,7 @@ class WorktreeManager:
 
 class Dispatcher:
     """The fan-out scheduler. Emits dispatch-level subagent/finalization terminals and verification points through
-    the injected never-raise ``recorder`` sink (M4/M6 ``_emit`` parity), stamping the shared
+    the injected never-raise ``recorder`` sink, stamping the shared
     ``dispatch_group_id`` + ``strategy`` + leg role into every payload. ``id_factory`` mints the group id
     (deterministic in tests); ``clock`` is injectable for determinism though the strategies are
     synchronous per-leg."""
@@ -318,7 +320,7 @@ class Dispatcher:
     def _emit(self, event_kind: str, marker: str, *, summary: str, group_id: str, strategy: str,
               correlation_id: str | None = None, payload: dict[str, Any] | None = None,
               code: str | None = None) -> None:
-        """Emit one normalized recorder event (M4/M6 ``_emit`` shape). Every payload carries
+        """Emit one normalized recorder event. Every payload carries
         ``dispatch_group_id`` + ``strategy`` (+ the caller's role/lane/writer keys). NEVER raises past a
         recorder-sink bug and NEVER prints to stdout."""
         body: dict[str, Any] = dict(payload or {})
@@ -335,8 +337,8 @@ class Dispatcher:
             event["code"] = code
         try:
             self._recorder(event)
-        except Exception as error:  # noqa: BLE001 -- a recorder sink bug must not break the dispatcher
-            self._log(f"dispatch recorder sink error: {error}")
+        except Exception as error:  # noqa: BLE001 (a recorder sink bug must not break the dispatcher)
+            self._log(f"dispatch recorder sink error: {shown_error(error)}")
 
     def _run_lane_leg(self, lane: Any, prompt: str, *, group_id: str, strategy: str, role: str,
                       ceiling: CostCeiling) -> dict[str, Any]:
@@ -346,7 +348,7 @@ class Dispatcher:
         CEILING_HIT for the skipped leg and return ``{skipped: True, ...}`` (the leg never runs, so the
         total never exceeds). Otherwise emit ``subagent open`` (role stamped), run ``lane.run(prompt)``,
         add turns to the ceiling, and emit ``close_ok``/``close_fail`` (a run() exception is a truthful
-        ``close_fail`` code LANE_ERROR -- the dispatch continues; a single lane never crashes it)."""
+        ``close_fail`` code LANE_ERROR, the dispatch continues; a single lane never crashes it)."""
         correlation = self._id_factory("leg")
         base = {"lane": lane.name, "role": role, "read_only": bool(getattr(lane, "read_only", False))}
         if not ceiling.can_spend():
@@ -359,13 +361,13 @@ class Dispatcher:
                    group_id=group_id, strategy=strategy, correlation_id=correlation, payload=dict(base))
         try:
             out = lane.run(prompt)
-        except Exception as error:  # noqa: BLE001 -- a lane failure is truthful, never fatal to dispatch
-            self._log(f"lane {lane.name} run error: {error}")
+        except Exception as error:  # noqa: BLE001 (a lane failure is truthful, never fatal to dispatch)
+            self._log(f"lane {lane.name} run error: {shown_error(error)}")
             self._emit("subagent", "close_fail", summary=f"{role} lane {lane.name} raised",
                        group_id=group_id, strategy=strategy, correlation_id=correlation,
-                       payload={**base, "error": str(error)}, code=LANE_ERROR)
+                       payload={**base, "error": shown_error(error)}, code=LANE_ERROR)
             return {"lane": lane.name, "role": role, "skipped": False, "text": "", "turns_used": 0,
-                    "status": "ERROR", "error": str(error), "correlation_id": correlation}
+                    "status": "ERROR", "error": shown_error(error), "correlation_id": correlation}
         turns_used = int(out.get("turns_used", 0))
         ceiling.add(turns_used)
         text = str(out.get("text", ""))
@@ -386,8 +388,8 @@ class Dispatcher:
         """Same prompt -> N READ-ONLY candidate lanes -> anonymized aggregation + Borda (exclude
         self-vote) -> winner/synthesis.
 
-        1. REFUSE (DENIED_WRITE_LANE_IN_COMPARE) if any candidate lane is write-capable (read_only False)
-           -- compare is read-only aggregation by contract.
+        1. REFUSE (DENIED_WRITE_LANE_IN_COMPARE) if any candidate lane is write-capable (read_only False)::
+           compare is read-only aggregation by contract.
         2. Run each candidate (subagent open -> close_ok/close_fail, role='candidate'), ceiling-gated.
         3. Anonymize completed candidates behind labels 'A','B',... assigned via ``shuffle`` (an
            injectable permutation over candidate indices; default identity). The label->lane map stays
@@ -400,7 +402,7 @@ class Dispatcher:
            points); winner = highest total, earliest-label tiebreak.
 
         Returns ``{group_id, winner:{lane,text}, table, ballots_used, dropped_ballots, ceiling_hit,
-        legs, labels}``. Synthesis v1 = the winner's text.
+        legs, labels}``. The synthesis is the winner's text.
         """
         group_id = group_id or self._id_factory("dispatch")
         strategy = "compare"
@@ -409,8 +411,7 @@ class Dispatcher:
                 raise DispatchError(
                     DENIED_WRITE_LANE_IN_COMPARE,
                     lane=getattr(lane, "name", "?"),
-                    required_action="compare candidates must be read-only; a write-capable lane is "
-                                    "refused (compare is read-only aggregation)",
+                    required_action=word('runtime.orchestration.required_action.compare_candidates_read_write'),
                 )
         ceiling = CostCeiling(max_turns_total)
 
@@ -496,11 +497,11 @@ class Dispatcher:
 
     def delegate(self, plan_prompt: str, planner: Any, executor: Any, *,
                  max_turns_total: int | None = None, group_id: str | None = None) -> dict[str, Any]:
-        """planner -> executor; ONLY the executor gets write scope (§A.5).
+        """planner -> executor; ONLY the executor gets write scope.
 
-        REFUSE (DENIED_WRITER_PLANNER) unless ``planner.read_only`` is True -- the planner must not write.
+        REFUSE (DENIED_WRITER_PLANNER) unless ``planner.read_only`` is True, the planner must not write.
         The planner produces a plan (subagent open/close, role='planner'); the executor then runs a
-        prompt composing OUR instruction + the plan text AS DATA (never eval/exec/templated as code --
+        prompt composing OUR instruction + the plan text AS DATA (never eval/exec/templated as code,
         local_llm parity), role='executor'. Returns ``{group_id, plan, execution, legs, ceiling_hit}``.
         """
         group_id = group_id or self._id_factory("dispatch")
@@ -509,15 +510,14 @@ class Dispatcher:
             raise DispatchError(
                 DENIED_WRITER_PLANNER,
                 planner=getattr(planner, "name", "?"),
-                required_action="the delegate planner must be read-only; only the executor gets write "
-                                "scope",
+                required_action=word('runtime.orchestration.required_action.delegate_planner_read_executor'),
             )
         ceiling = CostCeiling(max_turns_total)
         plan_leg = self._run_lane_leg(planner, plan_prompt, group_id=group_id, strategy=strategy,
                                       role="planner", ceiling=ceiling)
         plan_text = plan_leg["text"]
         # Compose the executor prompt: OUR instruction framing + the plan as DATA. The plan text is
-        # untrusted -- it is only string-embedded into a prompt (inert), never executed/templated.
+        # untrusted, it is only string-embedded into a prompt (inert), never executed/templated.
         exec_prompt = _delegate_exec_prompt(plan_prompt, plan_text)
         exec_leg = self._run_lane_leg(executor, exec_prompt, group_id=group_id, strategy=strategy,
                                       role="executor", ceiling=ceiling)
@@ -539,19 +539,19 @@ class Dispatcher:
     def parallel_apply(self, prompt_for: Callable[[str], str], writers: Sequence[Mapping[str, Any]],
                        repo_root: str | Path, *, group_id: str | None = None,
                        worktree_manager: WorktreeManager | None = None) -> dict[str, Any]:
-        """N writers concurrently, ONE git worktree per writer (§A.5). Each writer is a duck-typed
+        """N writers concurrently, ONE git worktree per writer. Each writer is a duck-typed
         ``{name, run_in(worktree_path, prompt) -> dict}``.
 
         Per writer, in its OWN thread: create the worktree -> emit ``subagent open`` role='writer'
         payload {worktree, branch} -> ``run_in(path, prompt_for(name))`` -> **ledger-commit**: emit the
         writer's terminal ``subagent close_ok``/``close_fail`` BEFORE any teardown (destructive-after-
-        commit, ledger #18) -> teardown via ``manager.remove`` -> emit ``finalization close_ok`` on a
+        commit) -> teardown via ``manager.remove`` -> emit ``finalization close_ok`` on a
         clean removal or ``finalization close_fail`` payload {quarantined:true, path} code
         TEARDOWN_QUARANTINED on failure.
 
         A writer exception -> that writer's ``close_fail`` (code WRITER_ERROR) + teardown still attempted;
         a MAX_PATH refusal on create -> that writer's ``close_fail`` code DENIED_MAX_PATH with no worktree
-        and no teardown. The dispatch JOINS all threads and returns TRUTHFULLY -- it NEVER raises for a
+        and no teardown. The dispatch JOINS all threads and returns TRUTHFULLY, it NEVER raises for a
         single writer failure.
 
         Returns ``{group_id, writers: {name: {status, worktree, branch, quarantined}}, zero_leak}`` where
@@ -580,27 +580,27 @@ class Dispatcher:
                     results[name] = record
                 return
             branch = manager.branch_name(group_id, name)
-            record.update({"worktree": str(path), "branch": branch})
+            record.update({"worktree": shown_path(path), "branch": branch})
             self._emit("subagent", "open", summary=f"writer {name} worktree ready",
                        group_id=group_id, strategy=strategy, correlation_id=correlation,
-                       payload={"writer": name, "role": "writer", "worktree": str(path), "branch": branch})
+                       payload={"writer": name, "role": "writer", "worktree": shown_path(path), "branch": branch})
             # --- work ------------------------------------------------------------------------------------
             writer_status = "OK"
             work_out: dict[str, Any] = {}
             try:
                 work_out = writer["run_in"](str(path), prompt_for(name)) or {}
                 writer_status = str(work_out.get("status", "OK"))
-            except Exception as error:  # noqa: BLE001 -- a writer failure is truthful, teardown still runs
-                self._log(f"writer {name} run_in error: {error}")
+            except Exception as error:  # noqa: BLE001 (a writer failure is truthful, teardown still runs)
+                self._log(f"writer {name} run_in error: {shown_error(error)}")
                 writer_status = "ERROR"
-                work_out = {"error": str(error)}
+                work_out = {"error": shown_error(error)}
             # --- LEDGER-COMMIT: terminal writer span BEFORE any teardown (destructive-after-commit) -----
             ok = writer_status in ("OK", "completed", "SUCCESS")
             self._emit("subagent", "close_ok" if ok else "close_fail",
                        summary=f"writer {name} work {'done' if ok else 'failed'}",
                        group_id=group_id, strategy=strategy, correlation_id=correlation,
                        payload={"writer": name, "role": "writer", "status": writer_status,
-                                "worktree": str(path), **({} if ok else {"error": work_out.get("error")})},
+                                "worktree": shown_path(path), **({} if ok else {"error": work_out.get("error")})},
                        code=None if ok else WRITER_ERROR)
             record.update({"status": writer_status, "work": work_out})
             # --- teardown (destructive AFTER the commit above; retry+backoff+quarantine, never raises) --

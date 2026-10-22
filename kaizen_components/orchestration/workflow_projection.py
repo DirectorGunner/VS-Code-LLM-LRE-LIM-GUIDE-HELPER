@@ -7,8 +7,9 @@ import json
 import re
 import uuid
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NoReturn
 
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
 
 
@@ -138,7 +139,7 @@ _EXTERNAL_OBSERVATION_METADATA_KEYS = frozenset({
 })
 
 
-def _deny(code: str, field: str, reason: str) -> None:
+def _deny(code: str, field: str, reason: str) -> NoReturn:
     """Raise a payload-free workflow-history denial."""
 
     raise KaizenDenied(
@@ -146,7 +147,7 @@ def _deny(code: str, field: str, reason: str) -> None:
         {
             "field": field,
             "reason": reason,
-            "required_action": "reject the workflow projection and rebuild it from committed model-I/O metadata",
+            "required_action": word('runtime.orchestration.required_action.reject_workflow_projection_rebuild'),
         },
         exit_code=2,
     )
@@ -413,7 +414,7 @@ def _validate_external_observation(raw: Any) -> dict[str, Any]:
 
 
 def _validate_landed_event(row: tuple[Any, ...]) -> tuple[str, int, dict[str, Any]]:
-    """Validate the T6 envelope and strict body, returning its identity, sequence, and projection."""
+    """Validate the event envelope and strict body, returning its identity, sequence, and projection."""
 
     event_id, sequence_no, source_event_id, correlation_id, event_kind, marker, summary, raw_body = row
     if (
@@ -424,7 +425,7 @@ def _validate_landed_event(row: tuple[Any, ...]) -> tuple[str, int, dict[str, An
         or marker != "point"
         or summary != _EVENT_SUMMARY
     ):
-        _deny("DENIED_WORKFLOW_HISTORY_CORRUPT", "event", "workflow projection T6 envelope is invalid")
+        _deny("DENIED_WORKFLOW_HISTORY_CORRUPT", "event", "workflow projection event envelope is invalid")
     body = _validate_body(raw_body)
     if correlation_id != body["workflow_id"] or source_event_id != _event_source_id(body):
         _deny("DENIED_WORKFLOW_HISTORY_CORRUPT", "event", "projection correlation or dedup identity changed")
@@ -442,7 +443,7 @@ def _validate_landed_external_event(row: tuple[Any, ...]) -> tuple[str, int, dic
         or marker != "point"
         or summary != _EXTERNAL_EVENT_SUMMARY
     ):
-        _deny("DENIED_WORKFLOW_HISTORY_CORRUPT", "event", "external projection T6 envelope is invalid")
+        _deny("DENIED_WORKFLOW_HISTORY_CORRUPT", "event", "external projection event envelope is invalid")
     try:
         body = _validate_external_body(raw_body)
     except KaizenDenied as error:

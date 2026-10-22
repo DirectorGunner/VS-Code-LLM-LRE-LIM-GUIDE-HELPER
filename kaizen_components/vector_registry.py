@@ -1,26 +1,27 @@
-"""Corpus registry (ARC-053): the control database's sole catalog of vector corpora.
+"""Corpus registry: the control database's sole catalog of vector corpora.
 
 One row per corpus: identity, type, shard path, embedding-model identity/revision, index state,
 and the live funnel endpoint facts (pid + runtime dir). Corpus granularity is the user's choice
-at any time — rows are data, never a hardcoded layout. The registry table rides the control-DB
-schema manifest; shard files themselves live under AI/db/vectors/ and are ARC-051 derived data.
+at any time; rows are data, never a hardcoded layout. The registry table rides the control-DB
+schema manifest; shard files themselves live under db/vectors/ and are derived data.
 """
 
 from __future__ import annotations
+
+from kaizen_components.language_text import word
 
 from pathlib import Path
 from typing import Any
 
 from .denials import KaizenDenied
-from .paths import DB_ROOT, REPO_ROOT
+from .paths import PROJECT_RUNTIME_ROOT, VECTORS_ROOT, named_join, stored_path
 
-VECTORS_ROOT = DB_ROOT / "vectors"
-FUNNEL_RUNTIME_ROOT = REPO_ROOT / "AI" / "runtime" / "orchestration" / "vector"
+FUNNEL_RUNTIME_ROOT = PROJECT_RUNTIME_ROOT / "orchestration" / "vector"
 
 VECTOR_CORPORA_DDL = """
     CREATE TABLE IF NOT EXISTS vector_corpora (
         corpus_id      TEXT PRIMARY KEY CHECK (length(trim(corpus_id)) > 0),
-        corpus_type    TEXT NOT NULL CHECK (corpus_type IN ('evidence','code')),
+        corpus_type    TEXT NOT NULL CHECK (corpus_type = 'code'),
         shard_path     TEXT NOT NULL CHECK (length(trim(shard_path)) > 0),
         model_identity TEXT,
         model_revision TEXT,
@@ -31,21 +32,20 @@ VECTOR_CORPORA_DDL = """
     )
 """
 
-# The two corpora this repo starts with (S2 ruling). Rows are seeded idempotently at K1 so the
-# registry is never empty; users add/remove corpora as their own choice from here on.
+# The corpus this repo starts with. The row is seeded idempotently at reconcile so the registry is never
+# empty; users add/remove corpora as their own choice from here on.
 DEFAULT_CORPORA = (
     ("code-vectors", "code", "code-vectors.db"),
-    ("evidence", "evidence", "evidence.db"),
 )
 
 
 def seed_default_corpora(conn: Any, now: str) -> None:
-    """Idempotently insert the default corpus rows on an open control-DB connection (K1 path)."""
+    """Idempotently insert the default corpus rows on an open control-DB connection (reconcile path)."""
     for corpus_id, corpus_type, filename in DEFAULT_CORPORA:
         conn.execute(
             "INSERT OR IGNORE INTO vector_corpora (corpus_id, corpus_type, shard_path, updated_at)"
             " VALUES (?, ?, ?, ?)",
-            (corpus_id, corpus_type, f"AI/db/vectors/{filename}", now),
+            (corpus_id, corpus_type, stored_path(VECTORS_ROOT / filename), now),
         )
 
 
@@ -61,7 +61,7 @@ def corpus_row(corpus_id: str) -> dict[str, Any]:
     if row is None:
         raise KaizenDenied(
             "DENIED_VECTOR_CORPUS_UNKNOWN",
-            {"corpus_id": corpus_id, "required_action": "register the corpus in vector_corpora first"},
+            {"corpus_id": corpus_id, "required_action": word('core.manage.storage.corpus_unknown')},
             exit_code=2,
         )
     return {
@@ -116,9 +116,8 @@ def set_index_state(corpus_id: str, index_state: str) -> None:
 
 
 def shard_file(row: dict[str, Any]) -> Path:
-    """Absolute shard path for a registry row (stored repo-relative for portability)."""
-    path = Path(str(row["shard_path"]))
-    return path if path.is_absolute() else (REPO_ROOT / path)
+    """Absolute shard path for a registry row, whose shard_path holds the stored form."""
+    return named_join(str(row["shard_path"]))[1]
 
 
 def funnel_runtime_dir(corpus_id: str) -> Path:

@@ -1,11 +1,11 @@
-"""ARC-021 engine-side authority for the DEVROOT-local installed-runtime active pointer.
+"""Engine-side authority for the DEVROOT-local installed-runtime active pointer.
 
 The extension writes ``$DEVROOT/{Ollama,llama.cpp}/active.json`` atomically (localRuntimeProfiles.ts)
 but until now only environment variables reached the engine, so a CLI-spawned engine and an
 extension-spawned engine could bind different endpoints. This module gives the engine the same
 validated read of that pointer, so ``_local_platform_binding`` resolves explicit env override ->
 validated DEVROOT pointer -> platform default, and activation authority stays a DEVROOT-local file,
-never Turso state (ARC-021, D20).
+never Turso state (EXT-302).
 
 Validation mirrors the extension writer's rules: a bounded physical non-symlink ``active.json``
 inside its platform root, JSON-object schema_version 1, matching platform, and an unauthenticated
@@ -22,6 +22,8 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+
+from ..paths import shown_error, shown_path
 
 MAX_ACTIVE_BYTES = 64 * 1024
 MAX_OLLAMA_MANIFEST_BYTES = 1024 * 1024
@@ -46,18 +48,26 @@ class RuntimePointer:
 
 
 def resolve_devroot() -> Path | None:
-    """Resolve the pointer root: test-scoped override, then DEVROOT, then the install grandparent.
+    """Resolve the pointer root: the test-scoped override, else DEVROOT, else None.
 
     ``KAIZEN_LOCAL_RUNTIME_DEVROOT`` exists so test runs can hide the machine's real active
     pointers without hiding the whole DEVROOT toolchain (Node, TypeScript) from other suites.
+    It must lie inside $DEVROOT or $KAIZEN, so the value alone opens no other folder. No folder
+    stands in for an undeclared DEVROOT.
     """
-    for name in ("KAIZEN_LOCAL_RUNTIME_DEVROOT", "DEVROOT"):
-        raw = str(os.environ.get(name, "")).strip()
-        if raw:
-            root = Path(raw)
-            return root if root.is_absolute() and root.is_dir() else None
-    root = Path(__file__).resolve().parents[3]
-    return root if root.is_dir() else None
+    declared = str(os.environ.get("DEVROOT", "")).strip()
+    devroot = Path(declared) if declared else None
+    override = str(os.environ.get("KAIZEN_LOCAL_RUNTIME_DEVROOT", "")).strip()
+    if override:
+        from ..paths import TOOL_ROOT, path_in_root
+
+        root = Path(override)
+        roots = [path for path in (devroot, TOOL_ROOT) if path is not None and path.is_absolute()]
+        inside = root.is_absolute() and any(path_in_root(path, root) for path in roots)
+        return root if inside and root.is_dir() else None
+    if devroot is None:
+        return None
+    return devroot if devroot.is_absolute() and devroot.is_dir() else None
 
 
 def _validate_base_url(raw: Any) -> str:
@@ -121,13 +131,13 @@ def read_active_pointer(
             raise ValueError("active selection_id is invalid")
         base_url = _validate_base_url(raw.get("base_url"))
     except (OSError, ValueError, json.JSONDecodeError) as error:
-        report(f"runtime pointer invalid ({platform_id}): {error}")
+        report(f"runtime pointer invalid ({platform_id}): {shown_error(error)}")
         return None
     return RuntimePointer(
         platform_id=platform_id,
         selection_id=selection_id,
         base_url=base_url,
-        pointer_path=str(pointer_path),
+        pointer_path=shown_path(pointer_path),
     )
 
 
@@ -175,7 +185,7 @@ def read_managed_ollama_models(
             models.append(model_id)
         return models
     except (OSError, ValueError, json.JSONDecodeError) as error:
-        report(f"managed Ollama manifests invalid: {error}")
+        report(f"managed Ollama manifests invalid: {shown_error(error)}")
         return []
 
 

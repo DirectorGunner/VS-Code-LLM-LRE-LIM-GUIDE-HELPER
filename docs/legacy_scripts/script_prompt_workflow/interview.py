@@ -53,6 +53,7 @@ from script_prompt_base import (
 )
 from script_prompt_support import (
     RunEntry,
+    SessionEntry,
 )
 def ask_interview_step(
     key: str, answers: dict[str, str], session_last: RunEntry | None

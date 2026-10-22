@@ -1,0 +1,240 @@
+{
+  "python": "3.12.10",
+  "cases": {
+    "simple_local": {"symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "global", "oracle": "global", "agrees": true}], "trace": {"calls": ["x.py::run", "x.py::target"], "pairs": [["x.py::run", 2, "target", "x.py::target"]], "error": null}},
+    "parameter_shadow": {"symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "parameter", "oracle": "parameter", "agrees": true}], "trace": {"calls": ["x.py::other", "x.py::run"], "pairs": [["x.py::run", 3, "target", "x.py::other"]], "error": null}},
+    "local_assignment_shadow": {"symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "local", "oracle": "local", "agrees": true}], "trace": {"calls": ["x.py::run", "x.py::run::<lambda>"], "pairs": [["x.py::run", 4, "target", "x.py::run::<lambda>"]], "error": null}},
+    "nested_definition_shadow": {"symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "definition", "oracle": "definition", "agrees": true}], "trace": {"calls": ["x.py::run", "x.py::run::target"], "pairs": [["x.py::run", 4, "target", "x.py::run::target"]], "error": null}},
+    "import_alias": {"symtable": [{"module": "x.py", "scope": ["run"], "name": "alias", "expect": "global", "oracle": "global", "agrees": true}], "trace": {"calls": ["a.py::target", "x.py::run"], "pairs": [["x.py::run", 2, "alias", "a.py::target"]], "error": null}},
+    "module_alias": {"symtable": [], "trace": {"calls": ["a.py::target", "x.py::run"], "pairs": [["x.py::run", 2, "mod.target", "a.py::target"]], "error": null}},
+    "scoped_import": {"symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "global", "oracle": "global", "agrees": true}, {"module": "x.py", "scope": ["unrelated"], "name": "target", "expect": "imported", "oracle": "imported", "agrees": true}], "trace": {"calls": ["a.py::target", "b.py::target", "x.py::run", "x.py::unrelated"], "pairs": [["x.py::run", 5, "target", "a.py::target"], ["x.py::unrelated", 4, "target", "b.py::target"]], "error": null}},
+    "inheritance": {"symtable": [], "trace": {"calls": ["x.py::Base", "x.py::Base::target", "x.py::Child", "x.py::Child::run"], "pairs": [["x.py::Child::run", 4, "self.target", "x.py::Base::target"]], "error": null}},
+    "recursive_call": {"symtable": [], "trace": {"calls": ["x.py::run"], "pairs": [["x.py::run", 1, "run", "x.py::run"]], "error": null}},
+    "reexport": {"symtable": [], "trace": {"calls": ["a.py::target", "x.py::run"], "pairs": [["x.py::run", 2, "target", "a.py::target"]], "error": null}},
+    "dynamic_override": {"symtable": [], "trace": {"calls": ["x.py::Base", "x.py::Base::run", "x.py::Base::target", "x.py::Child", "x.py::Child::target"], "pairs": [["x.py::Base::run", 3, "self.target", "x.py::Base::target"], ["x.py::Base::run", 3, "self.target", "x.py::Child::target"]], "error": null}},
+    "plain_qualified_import": {"symtable": [], "trace": {"calls": ["pkg/sub.py::target", "x.py::run"], "pairs": [["x.py::run", 2, "pkg.sub.target", "pkg/sub.py::target"]], "error": null}},
+    "rebound_static": {"symtable": [], "trace": {"calls": ["x.py::b", "x.py::run"], "pairs": [["x.py::run", 5, "f", "x.py::b"]], "error": null}},
+    "rebound_dynamic": {"symtable": [], "trace": {"calls": ["x.py::a", "x.py::make", "x.py::run"], "pairs": [["x.py", 4, "make", "x.py::make"], ["x.py::run", 5, "f", "x.py::a"]], "error": null}},
+    "super_call": {"symtable": [], "trace": {"calls": ["x.py::A", "x.py::A::m", "x.py::B", "x.py::B::m"], "pairs": [["x.py::B::m", 4, "super().m", "x.py::A::m"]], "error": null}},
+    "reexport_cycle": {"symtable": [], "trace": {"calls": [], "pairs": [], "error": "ImportError: cannot import name 'target' from partially initialized module 'b' (most likely due to a circular import) (<run>/reexport_cycle/b.py)"}},
+    "alias_self_and_chain": {"symtable": [], "trace": {"calls": ["m.py::f", "m.py::run", "m.py::target"], "pairs": [["m.py", 3, "f", "m.py::f"], ["m.py::run", 9, "f", "m.py::f"], ["m.py::run", 10, "c", "m.py::target"]], "error": null}},
+    "alias_mutual_cycle": {"symtable": [], "trace": {"calls": [], "pairs": [], "error": "NameError: name 'y' is not defined"}},
+    "alias_depth_bound": {"symtable": [], "trace": {"calls": ["m.py::run", "m.py::t"], "pairs": [["m.py::run", 16, "a13", "m.py::t"]], "error": null}},
+    "builtin_call": {"symtable": [{"module": "x.py", "scope": ["run"], "name": "len", "expect": "global", "oracle": "global", "agrees": true}], "trace": {"calls": ["x.py::run"], "pairs": [], "error": null}},
+    "stdlib_call": {"symtable": [], "trace": {"calls": ["x.py::run"], "pairs": [], "error": null}},
+    "shadowed_open": {"symtable": [], "trace": {"calls": ["x.py::open", "x.py::run"], "pairs": [["x.py::run", 2, "open", "x.py::open"]], "error": null}},
+    "shadowed_shutil": {"symtable": [], "trace": {"calls": ["x.py::run", "x.py::shutil", "x.py::shutil::copy"], "pairs": [["x.py::run", 4, "shutil.copy", "x.py::shutil::copy"]], "error": null}},
+    "path_api_lookalikes": {"symtable": [], "trace": {"calls": ["x.py::Box", "x.py::Box::read_text", "x.py::Box::write_text", "x.py::copyfile", "x.py::run"], "pairs": [["x.py::run", 7, "box.write_text", "x.py::Box::write_text"], ["x.py::run", 8, "copyfile", "x.py::copyfile"], ["x.py::run", 9, "Box().read_text", "x.py::Box::read_text"]], "error": null}},
+    "attribute_of_call": {"symtable": [], "trace": {"calls": ["x.py::Thing", "x.py::Thing::m", "x.py::get", "x.py::run"], "pairs": [["x.py::run", 5, "get", "x.py::get"], ["x.py::run", 5, "get().m", "x.py::Thing::m"]], "error": null}},
+    "class_attribute_call": {"symtable": [], "trace": {"calls": ["x.py::C", "x.py::C::m", "x.py::run"], "pairs": [["x.py::run", 3, "C.m", "x.py::C::m"]], "error": null}},
+    "import_module_chain": {"symtable": [], "trace": {"calls": ["pkg/sub.py::target", "x.py::run"], "pairs": [["x.py::run", 2, "pkg.sub.target", "pkg/sub.py::target"]], "error": null}},
+    "star_import": {"symtable": [], "trace": {"calls": ["a.py::target", "x.py::run"], "pairs": [["x.py::run", 2, "target", "a.py::target"]], "error": null}},
+    "comprehension_scope": {"symtable": [], "trace": {"calls": ["x.py::other", "x.py::run"], "pairs": [["x.py::run", 3, "target", "x.py::other"]], "error": null}},
+    "global_declaration": {"symtable": [{"module": "x.py", "scope": ["run"], "name": "target", "expect": "global", "oracle": "global", "agrees": true}], "trace": {"calls": ["x.py::run", "x.py::target"], "pairs": [["x.py::run", 4, "target", "x.py::target"]], "error": null}},
+    "instance_variable_call": {"symtable": [], "trace": {"calls": ["x.py::C", "x.py::C::m", "x.py::run"], "pairs": [["x.py::run", 5, "c.m", "x.py::C::m"]], "error": null}},
+    "self_attribute_function": {"symtable": [], "trace": {"calls": ["x.py::C", "x.py::C::__init__", "x.py::C::run", "x.py::target"], "pairs": [["x.py::C::run", 4, "self.f", "x.py::target"]], "error": null}},
+    "inherits_external": {"symtable": [], "trace": {"calls": ["x.py::C", "x.py::C::run"], "pairs": [], "error": null}},
+    "test_import_flag": {"symtable": [], "trace": null},
+    "relative_import_package": {"symtable": [], "trace": {"calls": ["pkg/a.py::target", "pkg/x.py::run"], "pairs": [["pkg/x.py::run", 2, "target", "pkg/a.py::target"]], "error": null}},
+    "dotted_submodule_alias": {"symtable": [], "trace": {"calls": ["pkg/sub.py::target", "x.py::run"], "pairs": [["x.py::run", 2, "s.target", "pkg/sub.py::target"]], "error": null}},
+    "typescript_bindings": {"symtable": [], "trace": null},
+    "module_class_method": {"symtable": [], "trace": {"calls": ["pkg/job.py::NamedJob", "pkg/job.py::NamedJob::create", "x.py::run"], "pairs": [["x.py::run", 2, "job.NamedJob.create", "pkg/job.py::NamedJob::create"]], "error": null}},
+    "mixin_sibling": {"symtable": [], "trace": {"calls": ["x.py::Lonely", "x.py::Painting", "x.py::Painting::footer", "x.py::State", "x.py::State::refresh", "x.py::Window"], "pairs": [["x.py::State::refresh", 4, "self.footer", "x.py::Painting::footer"]], "error": null}},
+    "dotted_import_rebind": {"symtable": [], "trace": {"calls": ["pkg/a.py::f", "pkg/b.py::g", "x.py::H", "x.py::run"], "pairs": [["x.py::run", 5, "pkg.a.f", "pkg/a.py::f"], ["x.py::run", 5, "pkg.b.g", "pkg/b.py::g"]], "error": null}},
+    "namespace_package": {"symtable": [], "trace": {"calls": ["tests/fx/helper.py::Base", "tests/fx/helper.py::Base::go", "tests/fx/test_x.py::T", "tests/fx/test_x.py::T::run"], "pairs": [["tests/fx/test_x.py::T::run", 3, "self.go", "tests/fx/helper.py::Base::go"]], "error": null}},
+    "sibling_module": {"symtable": [], "trace": {"calls": ["tests/helper_fixture.py::Fixture", "tests/helper_fixture.py::Fixture::go", "tests/helper_fixture.py::make", "tests/test_y.py::T", "tests/test_y.py::T::run"], "pairs": [["tests/test_y.py::T::run", 6, "make", "tests/helper_fixture.py::make"], ["tests/test_y.py::T::run", 6, "self.go", "tests/helper_fixture.py::Fixture::go"]], "error": null}},
+    "typescript_builtin_base": {"symtable": [], "trace": null},
+    "package_reexport_import": {"symtable": [], "trace": {"calls": ["pkg/core.py::helper", "x.py::run"], "pairs": [["x.py::run", 2, "core.helper", "pkg/core.py::helper"]], "error": null}},
+    "swapped_callees": {"symtable": [], "trace": {"calls": ["x.py::first", "x.py::run", "x.py::second"], "pairs": [["x.py::run", 4, "first", "x.py::first"], ["x.py::run", 5, "second", "x.py::second"], ["x.py::run", 6, "first", "x.py::first"], ["x.py::run", 6, "second", "x.py::second"]], "error": null}},
+    "mro_first_definer": {"symtable": [], "trace": {"calls": ["x.py::A", "x.py::A::f", "x.py::B", "x.py::C", "x.py::D", "x.py::caller"], "pairs": [["x.py::caller", 16, "D.f", "x.py::A::f"]], "error": null}},
+    "super_diamond": {"symtable": [], "trace": {"calls": ["x.py::A", "x.py::A::f", "x.py::B", "x.py::B::f", "x.py::C", "x.py::C::f", "x.py::D", "x.py::caller", "x.py::plain"], "pairs": [["x.py::B::f", 7, "super().f", "x.py::A::f"], ["x.py::B::f", 7, "super().f", "x.py::C::f"], ["x.py::C::f", 11, "super().f", "x.py::A::f"], ["x.py::caller", 17, "D().f", "x.py::B::f"], ["x.py::plain", 20, "B().f", "x.py::B::f"]], "error": null}},
+    "unknown_base_candidate": {"symtable": [], "trace": {"calls": ["x.py::A", "x.py::A::f", "x.py::B", "x.py::B::run", "x.py::caller", "x.py::make", "x.py::make::M"], "pairs": [["x.py", 10, "make", "x.py::make"], ["x.py::B::run", 12, "self.f", "x.py::A::f"], ["x.py::caller", 15, "B().run", "x.py::B::run"]], "error": null}},
+    "parameter_base_candidate": {
+      "symtable": [],
+      "trace": {
+        "calls": [
+          "x.py::Base",
+          "x.py::Base::m",
+          "x.py::Mixin",
+          "x.py::Special",
+          "x.py::Special::m",
+          "x.py::factory",
+          "x.py::factory::X",
+          "x.py::factory::X::run",
+          "x.py::plain",
+          "x.py::special"
+        ],
+        "pairs": [
+          [
+            "x.py::factory::X::run",
+            15,
+            "self.m",
+            "x.py::Base::m"
+          ],
+          [
+            "x.py::factory::X::run",
+            15,
+            "self.m",
+            "x.py::Special::m"
+          ],
+          [
+            "x.py::plain",
+            19,
+            "factory",
+            "x.py::factory"
+          ],
+          [
+            "x.py::plain",
+            19,
+            "factory(object)().run",
+            "x.py::factory::X::run"
+          ],
+          [
+            "x.py::special",
+            22,
+            "factory",
+            "x.py::factory"
+          ],
+          [
+            "x.py::special",
+            22,
+            "factory(Special)().run",
+            "x.py::factory::X::run"
+          ]
+        ],
+        "error": null
+      }
+    },
+    "subclass_order_dispatch": {"symtable": [], "trace": {"calls": ["x.py::K", "x.py::K::m", "x.py::K::run", "x.py::Mixin", "x.py::Mixin::m", "x.py::S", "x.py::mixed", "x.py::plain"], "pairs": [["x.py::K::run", 6, "self.m", "x.py::K::m"], ["x.py::K::run", 6, "self.m", "x.py::Mixin::m"], ["x.py::mixed", 19, "S().run", "x.py::K::run"], ["x.py::plain", 16, "K().run", "x.py::K::run"]], "error": null}},
+    "override_limit_truncated": {
+      "symtable": [],
+      "trace": {
+        "calls": [
+          "x.py::Base",
+          "x.py::Base::m",
+          "x.py::Base::run",
+          "x.py::S01",
+          "x.py::S01::m",
+          "x.py::S02",
+          "x.py::S03",
+          "x.py::S04",
+          "x.py::S05",
+          "x.py::S06",
+          "x.py::S07",
+          "x.py::S08",
+          "x.py::S09",
+          "x.py::S10",
+          "x.py::S11",
+          "x.py::S12",
+          "x.py::S13",
+          "x.py::S14",
+          "x.py::S15",
+          "x.py::S16",
+          "x.py::S17",
+          "x.py::S18",
+          "x.py::S19",
+          "x.py::S20",
+          "x.py::S21",
+          "x.py::S22",
+          "x.py::S23",
+          "x.py::S24",
+          "x.py::S25",
+          "x.py::S26",
+          "x.py::first",
+          "x.py::plain"
+        ],
+        "pairs": [
+          [
+            "x.py::Base::run",
+            6,
+            "self.m",
+            "x.py::Base::m"
+          ],
+          [
+            "x.py::Base::run",
+            6,
+            "self.m",
+            "x.py::S01::m"
+          ],
+          [
+            "x.py::first",
+            65,
+            "S01().run",
+            "x.py::Base::run"
+          ],
+          [
+            "x.py::plain",
+            62,
+            "Base().run",
+            "x.py::Base::run"
+          ]
+        ],
+        "error": null
+      }
+    },
+    "ancestor_depth_bound": {
+      "symtable": [],
+      "trace": {
+        "calls": [
+          "x.py::C00",
+          "x.py::C00::m",
+          "x.py::C01",
+          "x.py::C02",
+          "x.py::C03",
+          "x.py::C04",
+          "x.py::C05",
+          "x.py::C06",
+          "x.py::C07",
+          "x.py::C08",
+          "x.py::C09",
+          "x.py::C10",
+          "x.py::C11",
+          "x.py::C12",
+          "x.py::C13",
+          "x.py::C14",
+          "x.py::C15",
+          "x.py::C16",
+          "x.py::C17",
+          "x.py::C18",
+          "x.py::C19",
+          "x.py::C20",
+          "x.py::C21",
+          "x.py::C22",
+          "x.py::C23",
+          "x.py::C24",
+          "x.py::C25",
+          "x.py::C26",
+          "x.py::C27",
+          "x.py::C28",
+          "x.py::C29",
+          "x.py::C30",
+          "x.py::C31",
+          "x.py::C32",
+          "x.py::C33",
+          "x.py::C33::run",
+          "x.py::caller"
+        ],
+        "pairs": [
+          [
+            "x.py::C33::run",
+            36,
+            "self.m",
+            "x.py::C00::m"
+          ],
+          [
+            "x.py::caller",
+            38,
+            "C33().run",
+            "x.py::C33::run"
+          ]
+        ],
+        "error": null
+      }
+    },
+    "inconsistent_mro": {"symtable": [], "trace": {"calls": ["x.py::A", "x.py::B", "x.py::C"], "pairs": [], "error": "TypeError: Cannot create a consistent method resolution\norder (MRO) for bases A, B"}},
+    "star_import_shadows_open": {"symtable": [], "trace": {"calls": ["helpers.py::open", "x.py::caller", "y.py::caller"], "pairs": [["x.py::caller", 4, "open", "helpers.py::open"]], "error": null}},
+    "star_import_unknown_source": {"symtable": [], "trace": {"calls": ["dyn.py::open", "x.py::caller", "y.py::caller"], "pairs": [["x.py::caller", 4, "open", "dyn.py::open"]], "error": null}},
+    "star_import_all_excludes": {"symtable": [], "trace": {"calls": ["x.py::caller"], "pairs": [], "error": null}},
+    "star_import_chain_order": {"symtable": [], "trace": {"calls": ["core.py::Tool", "core.py::Tool::run", "core.py::open", "w.py::make", "x.py::caller", "x.py::use", "z.py::caller"], "pairs": [["w.py::make", 4, "Tool().run", "core.py::Tool::run"], ["x.py::caller", 5, "open", "core.py::open"], ["x.py::use", 8, "Tool.run", "core.py::Tool::run"], ["z.py::caller", 5, "open", "core.py::open"]], "error": null}}
+  }
+}

@@ -2,23 +2,29 @@
 
 from __future__ import annotations
 
-from . import readiness
+from typing import Any, Callable, TYPE_CHECKING
+
+from kaizen_components.language_text import word
 from ..supervisor_core import (
     Mapping,
-    MaterializedTurn,
     WorkflowServiceError,
     _GENERATION_PROGRESS_MAX,
     _GENERATION_PROGRESS_STRIDE,
     _SOURCE_WRITER_MODES,
-    hashlib,
     policy,
     validate_workflow_input,
     validate_workflow_relaunch_intent,
     workflow_relaunch_intent_sha256,
 )
 
+if TYPE_CHECKING:
+    from kaizen_components.orchestration.session_drive_support import DrivenSession, WriterClaimBinding
+    from kaizen_components.orchestration.supervisor_shared import SupervisorShared
+else:
+    SupervisorShared = object
 
-class SupervisorSessionBindingsPart:
+
+class SupervisorSessionBindingsPart(SupervisorShared):
     def _writer_apply_recovery_factory(
         self,
         binding: WriterClaimBinding,
@@ -50,7 +56,7 @@ class SupervisorSessionBindingsPart:
         try:
             self._writer_lease.begin_spawn(claim_id)
             self._writer_lease.track_spawned_child(claim_id, pid)
-        except Exception:  # noqa: BLE001 -- the durable marker already records recovery-required
+        except Exception:  # noqa: BLE001 (the durable marker already records recovery-required)
             self._writer_lease.require_recovery("persistent vendor child could not attach to the current claim")
             return self._writer_lease.recovery_denial()
         return None
@@ -85,55 +91,6 @@ class SupervisorSessionBindingsPart:
             return False
         try:
             setter(lambda request, s=session: self._audit_adapter_approval(s, request))
-        except Exception:
-            return False
-        return True
-
-    @staticmethod
-    def _context_manifest_inputs(
-        snapshot: policy.PolicySnapshot,
-        materialized: MaterializedTurn | None = None,
-        *,
-        ordered_payload_ids: tuple[str, ...] = (),
-        ordered_revision_ids: tuple[str, ...] = (),
-    ) -> dict[str, Any]:
-        """Build the frozen root-owned inputs that the Claude adapter expands into query configuration."""
-
-        artifacts = materialized or MaterializedTurn()
-        artifact_hashes = [
-            str(item["sha256"])
-            for item in (*artifacts.attachments, *artifacts.context_refs)
-        ]
-        snapshot_bytes = policy.snapshot_to_json(snapshot).encode("utf-8")
-        return {
-            "ordered_payload_ids": list(ordered_payload_ids),
-            "ordered_revision_ids": list(ordered_revision_ids),
-            "artifact_hashes": artifact_hashes,
-            "policy_snapshot_sha256": hashlib.sha256(snapshot_bytes).hexdigest(),
-        }
-
-    def _bind_context_manifest(
-        self,
-        adapter: Any,
-        snapshot: policy.PolicySnapshot,
-        materialized: MaterializedTurn | None,
-        *,
-        required: bool,
-        ordered_payload_ids: tuple[str, ...] = (),
-        ordered_revision_ids: tuple[str, ...] = (),
-    ) -> bool:
-        """Bind the exact context-manifest inputs before any Claude Query can be created."""
-
-        setter = getattr(adapter, "bind_context_manifest", None)
-        if not callable(setter):
-            return not required
-        try:
-            setter(self._context_manifest_inputs(
-                snapshot,
-                materialized,
-                ordered_payload_ids=ordered_payload_ids,
-                ordered_revision_ids=ordered_revision_ids,
-            ))
         except Exception:
             return False
         return True
@@ -296,15 +253,11 @@ class SupervisorSessionBindingsPart:
             enabled = session.audit_output
         if not enabled:
             return BrokerApprovalResult("approved")
-        if not readiness.domain_ready(self, "model_provider_writes"):
-            return {
-                "decision": "denied",
-                "code": str(self._model_io_status.get("code") or "DENIED_MODEL_IO_PERSISTENCE"),
-                "fatal": True,
-            }
-        if not isinstance(request, Mapping):
-            return {"decision": "denied", "code": "DENIED_AUDIT_OUTPUT_ORIGINAL", "fatal": True}
-        return self._broker_adapter_approval(session, request)
+        return {
+            "decision": "denied",
+            "code": "DENIED_MODEL_IO_PERSISTENCE",
+            "fatal": True,
+        }
 
     def _bind_delta_stream(self, session: DrivenSession) -> bool:
         """Bind normalized adapter deltas only for an explicitly negotiated, proven feature."""
@@ -316,7 +269,7 @@ class SupervisorSessionBindingsPart:
             session.streaming = False
             return True  # optional lane fails closed without denying basic chat
 
-        # UIX-017: a bounded, coarse generation-progress marker so a long streaming turn shows forward
+        # A bounded, coarse generation-progress marker so a long streaming turn shows forward
         # motion in the strip without spamming the 200-entry ring per token. One marker every
         # _GENERATION_PROGRESS_STRIDE admitted deltas, hard-capped at _GENERATION_PROGRESS_MAX markers
         # per turn; the count is the sanitized parameter (EVENTS_<n>), never streamed text.
@@ -364,7 +317,7 @@ class SupervisorSessionBindingsPart:
                 self._live_broker_approval_ids(exclude_run_ids=exclude_run_ids),
             )
             return True
-        except Exception as error:  # noqa: BLE001 -- writer release must fail closed on DB uncertainty
+        except Exception as error:  # noqa: BLE001 (writer release must fail closed on DB uncertainty)
             self.log(f"approval orphan reconciliation failed: {type(error).__name__}")
             self._writer_lease.require_recovery("approval orphan reconciliation did not commit")
             return False
@@ -380,7 +333,7 @@ class SupervisorSessionBindingsPart:
                 or action.verb != "file_write":
             return {
                 "status": "DENIED", "code": "DENIED_WORKSPACE_RECOVERY_REQUIRED", "retryable": False,
-                "required_action": "the adapter could not prove a governed Plan designated-root write",
+                "required_action": word('runtime.orchestration.supervision.required_action.adapter_could_prove_governed'),
             }
         targets = action.canonical_targets()
         if not targets or not all(
@@ -389,7 +342,7 @@ class SupervisorSessionBindingsPart:
         ):
             return {
                 "status": "DENIED", "code": "DENIED_WORKSPACE_RECOVERY_REQUIRED", "retryable": False,
-                "required_action": "Plan writes require canonical targets inside designated roots",
+                "required_action": word('runtime.orchestration.supervision.required_action.plan_writes_require_canonical'),
             }
         if token is not None:
             return self._writer_lease.verify(token, agent_run_id=session.agent_run_id)

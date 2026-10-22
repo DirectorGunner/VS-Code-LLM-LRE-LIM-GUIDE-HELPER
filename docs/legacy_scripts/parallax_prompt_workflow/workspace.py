@@ -24,12 +24,13 @@ from parallax_prompt_support import (
     OrderedDict,
     Path,
     PillowStatus,
-    REPO_ROOT,
+    TOOL_ROOT,
     SETTING_KEYS,
     json,
     re,
     subprocess,
     sys,
+    HistoryEntry,
 )
 def find_workspace_file() -> Path | None:
     """Return a VS Code workspace file from this repo's `_workspace/` folder, if any.
@@ -37,7 +38,7 @@ def find_workspace_file() -> Path | None:
     Repo-name-agnostic: picks the first `*.code-workspace` found, so the repo can be
     renamed freely. (`_workspace/` is local and gitignored.)
     """
-    workspace_dir = REPO_ROOT / "_workspace"
+    workspace_dir = TOOL_ROOT / "_workspace"
     if not workspace_dir.is_dir():
         return None
     workspaces = sorted(workspace_dir.glob("*.code-workspace"))
@@ -86,14 +87,14 @@ def expand_workspace_folder_vars(
     """Expand simple VS Code ${workspaceFolder} variables in path settings."""
     roots = workspace_folder_roots(workspace_data, workspace_path)
     if not roots:
-        roots["default"] = REPO_ROOT
+        roots["default"] = TOOL_ROOT
 
     def replace_match(match: re.Match[str]) -> str:
         """Resolve one workspaceFolder placeholder against named or default roots."""
         folder_name = match.group(1)
         if folder_name:
-            return str(roots.get(folder_name, REPO_ROOT))
-        return str(roots.get("default", REPO_ROOT))
+            return str(roots.get(folder_name, TOOL_ROOT))
+        return str(roots.get("default", TOOL_ROOT))
 
     return re.sub(r"\$\{workspaceFolder(?::([^}]+))?\}", replace_match, value)
 
@@ -101,12 +102,12 @@ def expand_workspace_folder_vars(
 def resolve_workspace_path(
     value: str, workspace_data: dict[str, object], workspace_path: Path
 ) -> Path:
-    """Expand workspace variables, but resolve any remaining relative path against ``REPO_ROOT``."""
+    """Expand workspace variables, but resolve any remaining relative path against ``TOOL_ROOT``."""
     expanded = expand_workspace_folder_vars(value.strip(), workspace_data, workspace_path)
     path = Path(expanded)
     if path.is_absolute():
         return path.resolve()
-    return (REPO_ROOT / path).resolve()
+    return (TOOL_ROOT / path).resolve()
 
 
 def discover_workspace_python() -> tuple[Path, str, Path | None, str]:

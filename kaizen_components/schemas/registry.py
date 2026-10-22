@@ -14,60 +14,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from kaizen_components.language_text import word
 from ..denials import KaizenDenied
-from ..orchestration.modes import CONTROLLERS, SESSION_MODES
-
-
 from .registry_vocabulary import (
-    AGENT_EVENT_KIND_MARKERS,
     COORD_EVENT_KIND_MARKERS,
     KAIZEN_ENUMS,
-    RESERVED_CLAUDE_EVENT_KINDS,
 )
 
+
+_RETIRED_RECORD_TYPES = frozenset({"agent_run", "agent_event"})
+
+# An evaluation answers one closed question. Priority levels come from KAIZEN_ENUMS.
+EVAL_VERDICTS: list[str] = ["yes", "no"]
+
 SCHEMAS: dict[str, dict[str, Any]] = {
-    "trace_event": {
-        "required": ["kind", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "task_id": {"type": "str"},
-            "trace_id": {"type": "str"},
-            "parent_event_id": {"type": "str"},
-            "kind": {"type": "str", "enum": KAIZEN_ENUMS["trace_kind"]},
-            "name": {"type": "str", "max_words": 40},
-            "level": {"type": "str", "enum": KAIZEN_ENUMS["trace_level"]},
-            "environment": {"type": "str", "max_words": 20},
-            "session_id": {"type": "str"},
-            "status": {"type": "str", "max_words": 20},
-            "status_message": {"type": "str", "max_words": 200},
-            "model": {"type": "str", "max_words": 20},
-            "provider": {"type": "str", "max_words": 20},
-            "prompt_tokens": {"type": "int", "min": 0},
-            "completion_tokens": {"type": "int", "min": 0},
-            "total_tokens": {"type": "int", "min": 0},
-            "cost": {"type": "float", "min": 0},
-            "latency_ms": {"type": "int", "min": 0},
-            "tags": {"type": "list"},
-            "input_ref": {"type": "str"},
-            "output_ref": {"type": "str"},
-            "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
-        },
-    },
-    "eval_score": {
-        "required": ["name", "value", "data_type", "source"],
-        "allow_extra": False,
-        "fields": {
-            "trace_event_id": {"type": "str"},
-            "eval_run_id": {"type": "str"},
-            "verification_id": {"type": "str"},
-            "name": {"type": "str", "max_words": 40},
-            "value": {"type": "any"},
-            "data_type": {"type": "str", "enum": KAIZEN_ENUMS["score_data_type"]},
-            "source": {"type": "str", "enum": KAIZEN_ENUMS["score_source"]},
-            "comment": {"type": "str", "max_words": 200},
-        },
-    },
     "verification": {
         "required": ["summary"],
         "allow_extra": False,
@@ -76,14 +36,35 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "proof_id": {"type": "str"},
             "conclusion": {"type": "str", "enum": KAIZEN_ENUMS["verification_conclusion"]},
             "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
+            "body": {"type": "str", "max_characters_key": "record_text.verification_body_character_limit"},
             "evidence": {"type": "list"},
             "findings": {"type": "list"},
             "remedies": {"type": "list"},
             "severity": {"type": "str", "max_words": 10},
             "scope_label": {"type": "str", "max_words": 10},
             "actionability": {"type": "str", "max_words": 10},
-            "artifact_ids": {"type": "list"},
+            "evidence_paths": {"type": "list"},
+        },
+    },
+    "learning": {
+        "required": ["title", "summary", "body"],
+        "allow_extra": False,
+        "fields": {
+            "title": {"type": "str", "max_characters_key": "record_text.learning_title_character_limit"},
+            "summary": {"type": "str", "summary": True},
+            "body": {"type": "str", "max_characters_key": "record_text.learning_body_character_limit"},
+            "scope": {"type": "str"},
+            "status": {"type": "str"},
+            "writer_role": {"type": "str"},
+            "task_id": {"type": "str"},
+            "category": {"type": "str", "enum": KAIZEN_ENUMS["learning_category"]},
+            "priority": {"type": "str", "enum": KAIZEN_ENUMS["priority"]},
+            "surfaced_by_command": {"type": "str"},
+            "exit_code": {"type": "int"},
+            "error_excerpt": {"type": "str"},
+            "commit_sha": {"type": "str"},
+            "commit_dirty": {"type": "int", "min": 0, "max": 1},
+            "repro": {"type": "str"},
         },
     },
     "gotcha": {
@@ -92,11 +73,10 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "fields": {
             "title": {"type": "str", "max_words": 40},
             "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
-            "scope": {"type": "str"},
+            "body": {"type": "str", "max_characters_key": "record_text.gotcha_body_character_limit"},
             "status": {"type": "str"},
-            "writer_role": {"type": "str"},
-            "task_id": {"type": "str"},
+            "source_learned_id": {"type": "str"},
+            "fix_plan_id": {"type": "str"},
         },
     },
     "source_lock": {
@@ -112,43 +92,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "license": {"type": "str", "max_words": 10},
             "supersedes": {"type": "str"},
             "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
-        },
-    },
-    "evidence_document": {
-        "required": ["origin_kind", "origin_ref", "backend", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "source_lock_id": {"type": "str"},
-            "task_id": {"type": "str"},
-            "origin_kind": {"type": "str", "enum": ["file", "web"]},
-            "origin_ref": {"type": "str"},
-            "media_type": {"type": "str"},
-            "backend": {"type": "str", "max_words": 10},
-            "backend_version": {"type": "str"},
-            "extraction_method": {"type": "str", "enum": KAIZEN_ENUMS["extraction_method"]},
-            "extraction_confidence": {"type": "float", "min": 0, "max": 1},
-            "block_count": {"type": "int", "min": 0},
-            "chunk_count": {"type": "int", "min": 0},
-            "summary": {"type": "str", "summary": True},
-        },
-    },
-    "evidence_chunk": {
-        "required": ["text", "chunk_index", "chunker"],
-        "allow_extra": False,
-        "fields": {
-            "document_id": {"type": "str"},
-            "source_lock_id": {"type": "str"},
-            "chunk_index": {"type": "int", "min": 0},
-            "text": {"type": "str", "max_words": 1000},
-            "start_index": {"type": "int", "min": 0},
-            "end_index": {"type": "int", "min": 0},
-            "token_count": {"type": "int", "min": 0},
-            "context": {"type": "str", "max_words": 60},
-            "chunker": {"type": "str", "enum": KAIZEN_ENUMS["chunker"]},
-            "backend": {"type": "str", "max_words": 10},
-            "neighbor_prev_id": {"type": "str"},
-            "neighbor_next_id": {"type": "str"},
+            "body": {"type": "str", "max_characters_key": "record_text.source_lock_body_character_limit"},
         },
     },
     "improvement_proposal": {
@@ -158,10 +102,11 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "contract": {"type": "str", "max_words": 20},
             "title": {"type": "str", "max_words": 40},
             "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
-            "metric": {"type": "str", "max_words": 20},
-            "baseline_score": {"type": "float"},
-            "candidate_score": {"type": "float"},
+            "body": {"type": "str", "max_characters_key": "record_text.improvement_proposal_body_character_limit"},
+            "verdict": {"type": "str", "enum": EVAL_VERDICTS},
+            "priority": {"type": "str", "enum": KAIZEN_ENUMS["priority"]},
+            "judge_verdict": {"type": "str", "enum": EVAL_VERDICTS},
+            "judge_priority": {"type": "str", "enum": KAIZEN_ENUMS["priority"]},
         },
     },
     "pii_scan": {
@@ -212,68 +157,6 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "payload": {"type": "dict"},
         },
     },
-    "gateway_event": {
-        "required": ["event_type", "status", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "event_type": {"type": "str", "enum": KAIZEN_ENUMS["gateway_event_type"]},
-            "status": {"type": "str", "max_words": 20},
-            "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
-            "payload": {"type": "dict"},
-        },
-    },
-    "agent_run": {
-        "required": ["agent_type", "surface", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "task_id": {"type": "str"},
-            "agent_type": {"type": "str", "enum": KAIZEN_ENUMS["agent_type"]},
-            "surface": {"type": "str", "enum": KAIZEN_ENUMS["surface"]},
-            "host": {"type": "str", "enum": KAIZEN_ENUMS["host"]},
-            "sandbox_mode": {"type": "str", "enum": KAIZEN_ENUMS["sandbox_mode"]},
-            "approval_mode": {"type": "str", "enum": KAIZEN_ENUMS["approval_mode"]},
-            "os": {"type": "str", "enum": KAIZEN_ENUMS["os"]},
-            "extension_version": {"type": "str", "max_words": 10},
-            "agent_version": {"type": "str", "max_words": 10},
-            "model": {"type": "str", "max_words": 20},
-            "worktree_path": {"type": "str"},
-            "cwd": {"type": "str"},
-            "git_branch": {"type": "str", "max_words": 20},
-            "git_commit": {"type": "str", "max_words": 10},
-            # v8 H2.1 conversation-profile fields (all optional; NULL on legacy rows). session_id soft-links
-            # the C1 envelope; model stays the EFFECTIVE model, requested_model the owner-selected one;
-            # permission_mode is the UI plan|ask|agent|full setting (distinct from the session's mode).
-            "session_id": {"type": "str", "max_words": 20},
-            "engine": {"type": "str", "max_words": 20},
-            "auth_mode": {"type": "str", "enum": KAIZEN_ENUMS["session_auth_mode"]},
-            "requested_model": {"type": "str", "max_words": 20},
-            "requested_reasoning_effort": {"type": "str", "max_words": 20},
-            "reasoning_effort": {"type": "str", "max_words": 20},
-            "permission_mode": {"type": "str", "enum": KAIZEN_ENUMS["permission_mode"]},
-            "profile_hash": {"type": "str", "max_words": 10},
-            # Immutable per-leg policy inputs for profile-switch continuation; optional on legacy T5s.
-            "policy_snapshot": {"type": "str"},
-            "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
-        },
-    },
-    "agent_event": {
-        "required": ["event_kind", "marker", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "agent_run_id": {"type": "str"},
-            "source_event_id": {"type": "str", "max_words": 20},
-            "correlation_id": {"type": "str", "max_words": 20},
-            "event_kind": {"type": "str", "enum": KAIZEN_ENUMS["agent_event_kind"]},
-            "marker": {"type": "str", "enum": KAIZEN_ENUMS["agent_event_marker"]},
-            "code": {"type": "str", "max_words": 20},
-            "name": {"type": "str", "max_words": 40},
-            "status_message": {"type": "str", "max_words": 200},
-            "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
-        },
-    },
     "agent_session": {
         "required": ["controller", "mode", "auth_mode", "summary"],
         "allow_extra": False,
@@ -290,16 +173,20 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "cwd": {"type": "str"},
             "git_branch": {"type": "str", "max_words": 20},
             "state": {"type": "str", "max_words": 20},
-            # v8 H2.1 conversation-profile fields (all optional; NULL on legacy rows). requested_model /
+            # conversation-profile fields (all optional; NULL on legacy rows). requested_model /
             # requested_reasoning_effort are the owner-selected values; permission_mode is the UI
             # plan|ask|agent|full setting (distinct from mode, which keeps orchestration semantics).
             "requested_model": {"type": "str", "max_words": 20},
             "requested_reasoning_effort": {"type": "str", "max_words": 20},
             "permission_mode": {"type": "str", "enum": KAIZEN_ENUMS["permission_mode"]},
             "profile_hash": {"type": "str", "max_words": 10},
-            # Nullable in storage / optional on legacy C1 payloads. Canonical whitespace and the
-            # 80-code-point limit are enforced by session_records (the compact schema supports words,
-            # not Unicode-code-point bounds).
+            # Profile and harness attribution: the immutable profile
+            # id the session runs under, and the controlling harness identity when known.
+            "profile_id": {"type": "str", "max_words": 10},
+            "harness_id": {"type": "str", "max_words": 10},
+            # Nullable in storage / optional on legacy session payloads. Canonical whitespace and the
+            # 80-code-point limit are enforced by session_record_store (the compact schema supports
+            # words, not Unicode-code-point bounds).
             "title": {"type": "str"},
             # The immutable PolicySnapshot JSON for daemon-restart continuation (policy.snapshot_to_json).
             "policy_snapshot": {"type": "str"},
@@ -311,19 +198,8 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "allow_extra": False,
         "fields": {
             "session_id": {"type": "str"},
-            "instruction": {"type": "str", "max_words": 1000},
+            "instruction": {"type": "str", "max_characters_key": "record_text.user_instruction_character_limit"},
             "summary": {"type": "str", "summary": True},
-        },
-    },
-    "goal": {
-        "required": ["session_id", "title", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "session_id": {"type": "str"},
-            "state": {"type": "str", "max_words": 20},
-            "title": {"type": "str", "max_words": 40},
-            "summary": {"type": "str", "summary": True},
-            "body": {"type": "str", "max_words": 1000},
         },
     },
     "approval_request": {
@@ -344,16 +220,16 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "allow_extra": False,
         "fields": {
             # profile_json is a per-engine extensible mapping serialized to a JSON string; validated
-            # per-engine at consume time (M-CLAUDE drops Claude's shape in with zero migration).
+            # per-engine at consume time (Claude's shape drops in with zero migration).
             "name": {"type": "str", "max_words": 40},
             "profile_json": {"type": "str"},
             "summary": {"type": "str", "summary": True},
         },
     },
     "authority_rule": {
-        # v8 M3 DB-overridable policy rule (loaded by orchestration.policy). rule_type/verb/match_kind are
+        # DB-overridable policy rule (loaded by orchestration.policy). rule_type/verb/match_kind are
         # enum-bound; pattern is the free-form normal-form command or canonical path prefix; engine is an
-        # optional scoping label (NULL = any engine). Rows layer UNDER the code INVARIANTS -- an allow row
+        # optional scoping label (NULL = any engine). Rows layer UNDER the code INVARIANTS, an allow row
         # can never widen a hard-deny.
         "required": ["rule_type", "verb", "match_kind", "pattern", "summary"],
         "allow_extra": False,
@@ -366,9 +242,9 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "summary": {"type": "str", "summary": True},
         },
     },
-    # v8 M9 fleet node registration payload (D1). role is enum-bound to node_role; tailnet_name is a
+    # `manage fleet register` payload. role is enum-bound to node_role; tailnet_name is a
     # MagicDNS name (never a raw IP). capabilities_json is an extensible mapping (has_gpu/model_endpoints/
-    # is_pinned) validated per-field at consume time (M13). os/arch are stamped from platform at write.
+    # is_pinned) validated per-field at consume time. os/arch are stamped from platform at write.
     "fleet_node": {
         "required": ["node_id", "role", "summary"],
         "allow_extra": False,
@@ -382,9 +258,9 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "summary": {"type": "str", "summary": True},
         },
     },
-    # v8 M9 coord_events append payload (fleet.db coordination ledger). event_kind is enum-bound to the
+    # coord_events append payload (fleet.db coordination ledger). event_kind is enum-bound to the
     # COORD_EVENT_KIND_MARKERS key set; the (kind x marker) PAIR is validated in the FleetStore append
-    # path (like T6) because the registry enum cannot express pairs. payload is an extensible mapping.
+    # path because the registry enum cannot express pairs. payload is an extensible mapping.
     "coord_event": {
         "required": ["node_id", "event_kind", "marker", "summary"],
         "allow_extra": False,
@@ -401,75 +277,13 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "summary": {"type": "str", "summary": True},
         },
     },
-    # v8 M10a D4 coordinator-role action payload (validated before coordination.py acts). action is the
-    # claim|transfer|release verb; to_node is the transfer target (required by the D4 handler for
-    # transfer); mode is the roaming|pinned role mode. The coord_events this drives are already in the
-    # COORD_EVENT_KIND_MARKERS coordinator/conflict matrices (M10a adds producers, no new kinds).
-    # M10b: iso (bool) requests an isolated claim/transfer that stamps the §B.3 iso: epoch sentinel on
-    # the coord_event payload (RECORD-level; reconcile is M15). assumed_epoch is the epoch fence the
-    # TRANSFER leg must declare; it is declared here (allow_extra is False) but NOT schema-required,
-    # because its absence is refused by the engine (DENIED_FENCE_EPOCH_REQUIRED) after the
-    # conflict/detected audit append -- a schema rejection would refuse without the audit trail.
-    "coordinator_action": {
-        "required": ["action", "node_id", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "action": {"type": "str", "enum": ["claim", "transfer", "release"]},
-            "node_id": {"type": "str", "max_words": 10},
-            "to_node": {"type": "str", "max_words": 10},
-            "mode": {"type": "str", "enum": ["roaming", "pinned"]},
-            "iso": {"type": "bool"},
-            "assumed_epoch": {"type": "int", "min": 0},
-            "summary": {"type": "str", "summary": True},
-        },
-    },
-    # v8 M10a D5 lease action payload (validated before coordination.py acts). action is the
-    # request|grant|renew|release|handoff verb; scope_key is the lease scope; holder is the grantee node
-    # (grantor grants on its behalf); ttl_s is the lease lifetime; mode is advisory|authoritative
-    # (authoritative is RECORDED but not enforced until M10b). Drives lease/handoff coord_events already
-    # in COORD_EVENT_KIND_MARKERS.
-    "lease_action": {
-        "required": ["action", "scope_key", "node_id", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "action": {"type": "str", "enum": ["request", "grant", "renew", "release", "handoff"]},
-            "scope_key": {"type": "str", "max_words": 40},
-            "node_id": {"type": "str", "max_words": 10},
-            "holder": {"type": "str", "max_words": 10},
-            "ttl_s": {"type": "int", "min": 0},
-            "mode": {"type": "str", "enum": ["advisory", "authoritative"]},
-            # The epoch fence the GRANT/RENEW legs must declare -- declared but not schema-required for
-            # the same reason as coordinator_action.assumed_epoch (the engine refuses its absence with
-            # DENIED_FENCE_EPOCH_REQUIRED after appending conflict/detected).
-            "assumed_epoch": {"type": "int", "min": 0},
-            "summary": {"type": "str", "summary": True},
-        },
-    },
-    # v8 M14 D7 remote-dispatch action payload (validated before dispatch_remote.py acts). action is the
-    # request|accept|start|complete|fail|cancel|apply|list verb; target_node/task/scope_key are the
-    # request fields; dispatch_id addresses an existing dispatch; reason is a short failure/cancel class
-    # (rides the synced payload -- never a home path). Drives dispatch coord_events already in
-    # COORD_EVENT_KIND_MARKERS (M14 adds a producer, no new kinds). summary is required like every D-op.
-    "remote_dispatch": {
-        "required": ["action", "summary"],
-        "allow_extra": False,
-        "fields": {
-            "action": {"type": "str", "enum": ["request", "accept", "start", "complete", "fail", "cancel", "apply", "list"]},
-            "target_node": {"type": "str", "max_words": 10},
-            "task": {"type": "str", "max_words": 40},
-            "scope_key": {"type": "str", "max_words": 40},
-            "dispatch_id": {"type": "str", "max_words": 20},
-            "reason": {"type": "str", "max_words": 60},
-            "summary": {"type": "str", "summary": True},
-        },
-    },
-    # v8 M15 D9 reconcile action payload (validated before reconcile.py acts). action is the
+    # `manage fleet reconcile` payload (validated before reconcile.py acts). action is the
     # reconcile|sweep|status leg; hub_remote is an optional operator-provided git remote for the
     # reconcile git-fetch/publish leg (transport-checked inside mirror.fetch_with_fallback);
-    # stale_after_s/skew_margin_s tune the orphan-sweep staleness window (§9 row 10 skew tolerance);
-    # allow_publish is bool (owner-gated -- the CLI records it False, never enables publication at M15).
-    # Drives lease/divergence/conflict/resolution coord_events already in COORD_EVENT_KIND_MARKERS (M15
-    # adds a producer, no new kinds). summary is required like every D-op.
+    # stale_after_s/skew_margin_s tune the orphan-sweep staleness window (clock-skew tolerance);
+    # allow_publish is bool (owner-gated, the CLI records it False, never enables publication).
+    # Drives lease/divergence/conflict/resolution coord_events already in COORD_EVENT_KIND_MARKERS
+    # (no new kinds). summary is required like every fleet payload.
     "fleet_reconcile": {
         "required": ["action", "summary"],
         "allow_extra": False,
@@ -482,7 +296,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "summary": {"type": "str", "summary": True},
         },
     },
-    # v8 M13 backend registry (B8) endpoint payload -- one remote model endpoint (plan §C.3). base_url is
+    # backend registry endpoint payload, one remote model endpoint. base_url is
     # the OpenAI-compatible endpoint; lanes is the capability list (subset of backend_lane, element-enum
     # enforced by backend_registry._clean_lanes since the compact list type cannot bound elements); model
     # is the model identity the endpoint serves (the embed-lane failover invariant is keyed off it);
@@ -509,7 +323,19 @@ def list_schemas() -> list[str]:
 
 
 def get_schema(record_type: str) -> dict[str, Any]:
-    """Returns the compact spec for record_type; raises KaizenDenied(DENIED_SCHEMA_UNKNOWN_TYPE, exit 2) when unknown."""
+    """Return the compact spec, explicitly denying retired generic execution records."""
+    if record_type in _RETIRED_RECORD_TYPES:
+        raise KaizenDenied(
+            "DENIED_LEGACY_EXECUTION_STREAM_RETIRED",
+            {
+                "record_type": record_type,
+                "message": word('runtime.schemas.answer.legacy_generic_execution_event'),
+                "required_action": (
+                    word('runtime.schemas.required_action.use_typed_session_turns')
+                ),
+            },
+            exit_code=2,
+        )
     spec = SCHEMAS.get(record_type)
     if spec is None:
         raise KaizenDenied(
@@ -517,7 +343,7 @@ def get_schema(record_type: str) -> dict[str, Any]:
             {
                 "record_type": record_type,
                 "known_types": list_schemas(),
-                "required_action": "pass a --kind from the known record types",
+                "required_action": word('runtime.schemas.required_action.pass_kind_known_record'),
             },
             exit_code=2,
         )

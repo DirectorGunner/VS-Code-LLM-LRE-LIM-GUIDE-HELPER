@@ -25,9 +25,12 @@ from nacl import pwhash, utils
 from nacl.exceptions import CryptoError
 from nacl.secret import SecretBox
 
+from kaizen_components.json_text import json_text
+from kaizen_components.language_text import word
 from . import db
 from .denials import KaizenDenied
 from .output import emit, emit_error
+from .paths import shown_path
 
 STATE_KEY_SETTING = "composer_profile_key_v1"
 STATE_CIPHERTEXT_SETTING = "composer_profile_state_v1"
@@ -49,10 +52,10 @@ _INVISIBLE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u
 
 def _absolute_path(value: object, code: str) -> Path:
     if not isinstance(value, str) or not value or "\x00" in value:
-        raise KaizenDenied(code, {"required_action": "select one absolute filesystem path"}, exit_code=2)
+        raise KaizenDenied(code, {"required_action": word('runtime.core.required_action.select_absolute_filesystem_path')}, exit_code=2)
     path = Path(value)
     if not path.is_absolute():
-        raise KaizenDenied(code, {"required_action": "select one absolute filesystem path"}, exit_code=2)
+        raise KaizenDenied(code, {"required_action": word('runtime.core.required_action.select_absolute_filesystem_path')}, exit_code=2)
     return path
 
 
@@ -60,14 +63,14 @@ def _passphrase(value: object) -> bytes:
     if not isinstance(value, str) or len(value) < MIN_PASSPHRASE_CODEPOINTS:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_PASSPHRASE",
-            {"minimumCharacters": MIN_PASSPHRASE_CODEPOINTS, "required_action": "enter a one-time transfer passphrase of at least 12 characters"},
+            {"minimumCharacters": MIN_PASSPHRASE_CODEPOINTS, "required_action": word('runtime.core.required_action.enter_time_transfer_passphrase')},
             exit_code=2,
         )
     encoded = value.encode("utf-8")
     if len(encoded) > MAX_PASSPHRASE_BYTES:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_PASSPHRASE",
-            {"maxBytes": MAX_PASSPHRASE_BYTES, "required_action": "use a shorter one-time transfer passphrase"},
+            {"maxBytes": MAX_PASSPHRASE_BYTES, "required_action": word('runtime.core.required_action.use_shorter_time_transfer')},
             exit_code=2,
         )
     return encoded
@@ -78,13 +81,13 @@ def _atomic_write(path: Path, data: bytes, *, allow_overwrite: bool) -> None:
     if not parent.is_dir():
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_DESTINATION",
-            {"path": str(path), "required_action": "select a destination in an existing directory"},
+            {"path": shown_path(path), "required_action": word('runtime.core.required_action.select_destination_existing_directory')},
             exit_code=2,
         )
     if path.exists() and not allow_overwrite:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_EXISTS",
-            {"path": str(path), "required_action": "confirm overwrite in the host or choose a new destination"},
+            {"path": shown_path(path), "required_action": word('runtime.core.required_action.confirm_overwrite_host_choose')},
             exit_code=2,
         )
     temporary = parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
@@ -98,7 +101,7 @@ def _atomic_write(path: Path, data: bytes, *, allow_overwrite: bool) -> None:
     except OSError as error:
         raise KaizenDenied(
             "DENIED_PROFILE_BUNDLE_WRITE",
-            {"path": str(path), "errorType": type(error).__name__, "required_action": "select a writable destination and retry"},
+            {"path": shown_path(path), "errorType": type(error).__name__, "required_action": word('runtime.core.required_action.select_writable_destination_retry')},
             exit_code=1,
         ) from error
     finally:
@@ -109,7 +112,7 @@ def _atomic_write(path: Path, data: bytes, *, allow_overwrite: bool) -> None:
 
 
 def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return json_text(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
 
 def _b64encode(value: bytes) -> str:
@@ -154,7 +157,7 @@ def _decode_workspace_key(value: str | None) -> bytes:
     if value is None:
         raise KaizenDenied(
             "DENIED_PROFILE_STATE_KEY_MISSING",
-            {"required_action": "restore the workspace database from a trusted backup or explicitly reset Profile state"},
+            {"required_action": word('runtime.core.required_action.restore_workspace_database_trusted')},
             exit_code=1,
         )
     try:
@@ -162,21 +165,59 @@ def _decode_workspace_key(value: str | None) -> bytes:
     except ValueError as error:
         raise KaizenDenied(
             "DENIED_PROFILE_STATE_KEY_INVALID",
-            {"required_action": "restore the workspace database from a trusted backup or explicitly reset Profile state"},
+            {"required_action": word('runtime.core.required_action.restore_workspace_database_trusted')},
             exit_code=1,
         ) from error
 
 
 __all__ = [
+    "AUTH_MODES",
+    "Any",
     "BUNDLE_FORMAT",
+    "CONFLICT_CHOICES",
+    "CONFLICT_POLICIES",
+    "Callable",
+    "CryptoError",
     "FORMAT_VERSION",
+    "KaizenDenied",
+    "MAX_BUNDLE_BYTES",
+    "MAX_ID_CODEPOINTS",
+    "MAX_PASSPHRASE_BYTES",
+    "MAX_PROFILE_COUNT",
+    "MAX_PROFILE_NAME_CODEPOINTS",
+    "MAX_REQUEST_BYTES",
+    "MIN_PASSPHRASE_CODEPOINTS",
+    "Path",
     "STATE_CIPHERTEXT_SETTING",
+    "STATE_FORMAT",
     "STATE_KEY_SETTING",
-    "empty_state",
-    "handle_request",
-    "load_workspace_state",
-    "normalize_state",
-    "profile_store_main",
-    "sanitize_profile_name",
-    "save_workspace_state",
+    "SecretBox",
+    "_INVISIBLE",
+    "__all__",
+    "_absolute_path",
+    "_atomic_write",
+    "_b64decode",
+    "_b64encode",
+    "_canonical_bytes",
+    "_clean_id",
+    "_clean_ids",
+    "_decode_workspace_key",
+    "_passphrase",
+    "_timestamp",
+    "annotations",
+    "argparse",
+    "base64",
+    "binascii",
+    "db",
+    "emit",
+    "emit_error",
+    "hashlib",
+    "json",
+    "os",
+    "pwhash",
+    "re",
+    "sys",
+    "unicodedata",
+    "utils",
+    "uuid",
 ]

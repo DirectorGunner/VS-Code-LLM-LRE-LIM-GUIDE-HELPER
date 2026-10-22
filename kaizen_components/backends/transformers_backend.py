@@ -1,22 +1,35 @@
 """In-process transformers text backend (opt-in, no server).
 
 Activated via ``KAIZEN_TEXT_BACKEND=transformers``. Runs a local instruct model for advisory text
-(B2) and the advisory LLM-judge (B4/O4) without an Ollama server, satisfying the same ``TextBackend``
+and the advisory judge without an Ollama server, satisfying the same ``TextBackend``
 protocol. The heavy import is deferred to first use; when the opt-in extra is not installed the
 backend denies cleanly (pointing at ``requirements-pytorch.txt``). GPU-first: ``KAIZEN_TORCH_DEVICE``
-= ``auto`` prefers CUDA and falls back to CPU, where configured model dtypes may be slower or unsupported. Generation is greedy (deterministic). Advisory only --
+= ``auto`` prefers CUDA and falls back to CPU, where configured model dtypes may be slower or unsupported. Generation is greedy (deterministic). Advisory only,
 never an acceptance authority.
 """
 
 from __future__ import annotations
 
+from kaizen_components.language_text import word
+from kaizen_components import message_display as display
+from kaizen_components.denial_display import attach_denial
+
 import os
 from typing import Any
 
 from ..denials import KaizenDenied
+from ..paths import shown_error
 
 _DEFAULT_MODEL = "Qwen/Qwen3.5-9B"  # apache-2.0; the lighter path is its GGUF Q4_K_M via Ollama
 _DEFAULT_MAX_NEW_TOKENS = 256
+
+
+def _backend_denial(code, fields, *, exit_code):
+    """Preserve canonical fields and project only explicitly owned human recipes."""
+    canonical = {name: value.canonical if isinstance(value, display.Message) else value
+                 for name, value in fields.items()}
+    return attach_denial(KaizenDenied(code, canonical, exit_code=exit_code),
+                         reason=fields.get('reason'), required_action=fields.get('required_action'))
 
 
 def _resolve_device(spec: str | None) -> str:
@@ -28,7 +41,7 @@ def _resolve_device(spec: str | None) -> str:
         import torch
 
         return "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:  # noqa: BLE001 -- torch absent -> CPU is the only option anyway
+    except Exception:  # noqa: BLE001 (torch absent -> CPU is the only option anyway)
         return "cpu"
 
 
@@ -55,7 +68,7 @@ class TransformersTextBackend:
         self._device: str | None = None
 
     def _load(self) -> None:
-        """Idempotent lazy load; two denials — `DENIED_BACKEND_UNAVAILABLE` (missing extra) vs `DENIED_BACKEND_MODEL` (bad name/download/OOM)."""
+        """Idempotent lazy load; two denials: `DENIED_BACKEND_UNAVAILABLE` (missing extra) vs `DENIED_BACKEND_MODEL` (bad name/download/OOM)."""
         if self._model_obj is not None:
             return
         from ..quiet import quiet_stderr
@@ -64,13 +77,13 @@ class TransformersTextBackend:
             with quiet_stderr("transformers"):
                 import torch  # noqa: F401
                 from transformers import AutoModelForCausalLM, AutoTokenizer
-        except Exception as error:  # noqa: BLE001 -- extra not installed
-            raise KaizenDenied(
+        except Exception as error:  # noqa: BLE001 (extra not installed)
+            raise _backend_denial(
                 "DENIED_BACKEND_UNAVAILABLE",
                 {
                     "backend": self.name,
-                    "reason": str(error),
-                    "required_action": "install the opt-in extra: pip install -r requirements-pytorch.txt (see setup/PYTORCH.md)",
+                    "reason": shown_error(error),
+                    "required_action": display.text('core.manage.backend_messages.transformers.extra'),
                 },
                 exit_code=2,
             ) from error
@@ -89,18 +102,18 @@ class TransformersTextBackend:
                 )
                 if self._device == "cpu":
                     self._model_obj = self._model_obj.to("cpu")
-        except Exception as error:  # noqa: BLE001 -- bad model name / download / OOM
-            raise KaizenDenied(
+        except Exception as error:  # noqa: BLE001 (bad model name / download / OOM)
+            raise _backend_denial(
                 "DENIED_BACKEND_MODEL",
                 {
                     "backend": self.name,
                     "model": self.model,
                     "device": self._device,
-                    "reason": str(error),
+                    "reason": shown_error(error),
                     "required_action": (
-                        "restore the exact persisted local snapshot and check the VRAM budget"
+                        word('runtime.backends.required_action.restore_exact_persisted_local')
                         if self.model_path else
-                        "check the model name and VRAM budget; first use downloads weights (set HF_HOME -- see setup/PYTORCH.md)"
+                        display.text('core.manage.backend_messages.transformers.model')
                     ),
                 },
                 exit_code=2,
@@ -118,9 +131,9 @@ class TransformersTextBackend:
             model_inputs = {key: value.to(self._model_obj.device) for key, value in encoded.items()}
             input_ids = model_inputs.get("input_ids")
             if input_ids is None:
-                raise KaizenDenied(
+                raise _backend_denial(
                     "DENIED_BACKEND_MALFORMED",
-                    {"backend": self.name, "reason": "tokenizer output omitted input_ids"},
+                    {"backend": self.name, "reason": display.text('core.manage.backend_messages.transformers.input')},
                     exit_code=2,
                 )
         else:
@@ -134,7 +147,7 @@ class TransformersTextBackend:
         if max_new <= 0:
             raise KaizenDenied(
                 "DENIED_BACKEND_OPTIONS",
-                {"max_new_tokens": max_new, "required_action": "max_tokens must be a positive integer"},
+                {"max_new_tokens": max_new, "required_action": word('runtime.backends.required_action.max_tokens_positive_integer')},
                 exit_code=2,
             )
         pad_token_id = self._tokenizer.eos_token_id
